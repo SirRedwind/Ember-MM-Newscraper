@@ -136,7 +136,7 @@ Namespace EmberTests
         <TestMethod()>
         Public Sub StringUtils_GenreFilter_NothingParam()
             'Arrange
-            APIXML.CacheXMLs()
+            APIXML.CacheAllXml()
             'Act
             Dim returnValue As String = StringUtils.GenreFilter(Nothing)
             'Assert
@@ -146,7 +146,7 @@ Namespace EmberTests
         <TestMethod()>
         Public Sub StringUtils_GenreFilter_BasicSingleItems()
             'Arrange
-            APIXML.CacheXMLs()
+            APIXML.CacheAllXml()
 
             Dim source As New List(Of String)
             With source
@@ -212,7 +212,7 @@ Namespace EmberTests
         <TestMethod()>
         Public Sub StringUtils_GenreFilter_BasicAllItems()
             'Arrange
-            APIXML.CacheXMLs()
+            APIXML.CacheAllXml()
 
             'Arrange
             Dim source = "Action/Adult/Adventure/Animation/Anime/Manga/Biography/Bollywood/Eastern/Children/Christmas/Comedy/Concert/Crime/Disaster/Documentary/Drama/Family/Fantasy/Film Noir/Halloween/Hentai/History/Horror/Splatter/Independent/Interview/Martial Arts/Mini-TV Series/Monster/Music/Musical/Mystery/Nature/Post-Apocalypse/Religion/Romance/Sci-Fi/Science-Fiction/Sport/Stageplay/Stand Up/Superhero/Supernatural/Thriller/War/Western/Wrestling/Short"
@@ -225,7 +225,7 @@ Namespace EmberTests
         <TestMethod()>
         Public Sub StringUtils_GenreFilter_SpecialConditions()
             'Arrange
-            APIXML.CacheXMLs()
+            APIXML.CacheAllXml()
 
             Dim source As New Dictionary(Of String, String)
             With source

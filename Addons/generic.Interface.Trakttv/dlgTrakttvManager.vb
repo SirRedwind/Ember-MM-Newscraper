@@ -1648,6 +1648,7 @@ Public Class dlgTrakttvManager
 
                     'Step 2: create new DBTag object to store current trakt list in
                     Dim currMovieTag As New Structures.DBMovieTag
+                    Dim oldMovieIds As New List(Of Long)
                     If listDBID = -1 Then
                         'if tag is new and doesn't exist in Ember, create new one with basic information!
                         currMovieTag.ID = -1
@@ -1657,6 +1658,7 @@ Public Class dlgTrakttvManager
                         'tag already in DB, just edit it! 
                         'load tag from database
                         currMovieTag = Master.DB.Load_Tag_Movie(listDBID)
+                        oldMovieIds.AddRange(currMovieTag.Movies.Select(Function(f) f.ID))
                         'delete existing movies from tag (we will add again in next step!)
                         If currMovieTag.Movies IsNot Nothing AndAlso currMovieTag.Movies.Count > 0 Then
                             'clear all movies!
@@ -1676,12 +1678,17 @@ Public Class dlgTrakttvManager
                         Next
                     Next
 
-                    'Step 4: save tag to DB
-                    If listDBID > -1 Then
-                        Master.DB.Save_Tag_Movie(currMovieTag, False, False, True, True)
-                    Else
-                        Master.DB.Save_Tag_Movie(currMovieTag, True, False, True, True)
-                    End If
+                    'Step 4: save the tag through the media items. Tags are maintained by Save_Movie.
+                    Dim newMovieIds = currMovieTag.Movies.Select(Function(f) f.ID).ToList
+                    For Each movieId In oldMovieIds.Union(newMovieIds)
+                        Dim movie = Master.DB.Load_Movie(movieId)
+                        If newMovieIds.Contains(movieId) Then
+                            movie.Movie.AddTag(currMovieTag.Title)
+                        Else
+                            movie.Movie.Tags.Remove(currMovieTag.Title)
+                        End If
+                        Master.DB.Save_Movie(movie, False, True, False, True, False)
+                    Next
                     Exit For
                 End If
             Next
