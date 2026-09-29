@@ -1952,7 +1952,7 @@ Public Class Settings
         ''' <value></value>
         ''' <returns></returns>
         ''' <remarks></remarks>
-        Public Property LabelID As UInteger = 1
+        Public Property LabelID As Integer = 1
         ''' <summary>
         ''' Default text for the LabelID in Master.eLangs.GetString
         ''' </summary>

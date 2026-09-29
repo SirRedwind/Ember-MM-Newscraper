@@ -94,6 +94,11 @@ Public Class clsXmlTranslations
         Return defaultValue
     End Function
 
+    Public Function GetString(ByVal id As Integer, ByVal defaultValue As String) As String
+        If id < 0 Then Return defaultValue
+        Return GetString(CUInt(id), defaultValue)
+    End Function
+
 #End Region 'Methods
 
 #Region "Nested Types"
