@@ -544,13 +544,18 @@ Public Class Scraper
                 nTrailers = _Fallback_Movie.Videos.Results
             End If
 
-            For Each aTrailer In nTrailers
-                Dim nTrailer = YouTube.Scraper.GetVideoDetails(aTrailer.Key)
-                If nTrailer IsNot Nothing Then
-                    nMovie.Trailer = nTrailer.UrlForNfo
-                    Exit For
-                End If
-            Next
+            Dim nTrailer = nTrailers.FirstOrDefault(Function(aTrailer) aTrailer IsNot Nothing AndAlso
+                                                        String.Equals(aTrailer.Site, "YouTube", StringComparison.OrdinalIgnoreCase) AndAlso
+                                                        String.Equals(aTrailer.Type, "Trailer", StringComparison.OrdinalIgnoreCase) AndAlso
+                                                        Not String.IsNullOrEmpty(aTrailer.Key))
+            If nTrailer Is Nothing Then
+                nTrailer = nTrailers.FirstOrDefault(Function(aTrailer) aTrailer IsNot Nothing AndAlso
+                                                        String.Equals(aTrailer.Site, "YouTube", StringComparison.OrdinalIgnoreCase) AndAlso
+                                                        Not String.IsNullOrEmpty(aTrailer.Key))
+            End If
+            If nTrailer IsNot Nothing Then
+                nMovie.Trailer = String.Concat("http://www.youtube.com/watch?v=", nTrailer.Key)
+            End If
         End If
 
         If bwTMDB.CancellationPending Then Return Nothing
