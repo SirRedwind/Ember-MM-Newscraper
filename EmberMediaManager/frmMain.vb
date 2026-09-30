@@ -3972,33 +3972,28 @@ Public Class frmMain
         Return If(lsColumn Is Nothing, True, lsColumn.Hide)
     End Function
 
-    Private Function DataGridView_ColumnAnyInfoValue(ByVal dgView As DataGridView, ByVal row As Integer) As Boolean
-        If dgView IsNot Nothing AndAlso row >= 0 Then
+    Private Function DataGridView_ColumnAnyInfoValue(ByVal dgView As DataGridView, ByVal rowNo As Integer) As Boolean
+        If dgView IsNot Nothing AndAlso rowNo >= 0 AndAlso dgView.Rows.Count > rowNo Then
+            Dim dgRow As DataGridViewRow = dgView.Rows(rowNo)
             Return _
-                DataGridView_ColumnHasValue(dgView, "BannerPath", row) OrElse
-                DataGridView_ColumnHasValue(dgView, "CharacterArtPath", row) OrElse
-                DataGridView_ColumnHasValue(dgView, "ClearArtPath", row) OrElse
-                DataGridView_ColumnHasValue(dgView, "ClearLogoPath", row) OrElse
-                DataGridView_ColumnHasValue(dgView, "DiscArtPath", row) OrElse
-                DataGridView_ColumnHasValue(dgView, "FanartPath", row) OrElse
-                DataGridView_ColumnHasValue(dgView, "KeyartPath", row) OrElse
-                DataGridView_ColumnHasValue(dgView, "LandscapePath", row) OrElse
-                DataGridView_ColumnHasValue(dgView, "NfoPath", row) OrElse
-                DataGridView_ColumnHasValue(dgView, "PosterPath", row)
+                DataGridView_ColumnHasValue(dgView, "BannerPath", dgRow) OrElse
+                DataGridView_ColumnHasValue(dgView, "CharacterArtPath", dgRow) OrElse
+                DataGridView_ColumnHasValue(dgView, "ClearArtPath", dgRow) OrElse
+                DataGridView_ColumnHasValue(dgView, "ClearLogoPath", dgRow) OrElse
+                DataGridView_ColumnHasValue(dgView, "DiscArtPath", dgRow) OrElse
+                DataGridView_ColumnHasValue(dgView, "FanartPath", dgRow) OrElse
+                DataGridView_ColumnHasValue(dgView, "KeyartPath", dgRow) OrElse
+                DataGridView_ColumnHasValue(dgView, "LandscapePath", dgRow) OrElse
+                DataGridView_ColumnHasValue(dgView, "NfoPath", dgRow) OrElse
+                DataGridView_ColumnHasValue(dgView, "PosterPath", dgRow)
         End If
         Return False
     End Function
 
-    Private Function DataGridView_ColumnExists(ByVal dgView As DataGridView, ByVal columnName As String) As Boolean
-        If dgView IsNot Nothing AndAlso Not String.IsNullOrEmpty(columnName) Then
-            Return dgView.Columns.Contains(columnName)
-        End If
-        Return False
-    End Function
-
-    Private Function DataGridView_ColumnHasValue(ByVal dgView As DataGridView, ByVal columnName As String, ByVal row As Integer) As Boolean
-        If dgView IsNot Nothing AndAlso Not String.IsNullOrEmpty(columnName) AndAlso row >= 0 Then
-            Return DataGridView_ColumnExists(dgView, columnName) AndAlso Not String.IsNullOrEmpty(dgView.Item(columnName, row).Value.ToString)
+    Private Function DataGridView_ColumnHasValue(ByVal dgView As DataGridView, ByVal columnName As String, ByVal dgRow As DataGridViewRow) As Boolean
+        If dgView IsNot Nothing AndAlso Not String.IsNullOrEmpty(columnName) AndAlso dgRow IsNot Nothing AndAlso dgView.Columns.Contains(columnName) Then
+            Dim dgCell As DataGridViewCell = dgRow.Cells(columnName)
+            Return dgCell IsNot Nothing AndAlso dgCell.Value IsNot Nothing AndAlso Not String.IsNullOrEmpty(dgCell.Value.ToString)
         End If
         Return False
     End Function

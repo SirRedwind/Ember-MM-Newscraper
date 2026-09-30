@@ -199,6 +199,18 @@ The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c
 - **Fix:** Use `item.Attributes.HasFlag(FileAttributes.Directory)` so the directory bit is recognized when combined with other filesystem attributes.
 - **Scope:** MediaFileManager path handling only; no other filesystem, provider, database, or scraper behavior is changed.
 
+## Harden DataGridView information-column checks
+
+**Status: COMPLETED / VALIDATED.**
+
+- **Date:** 2026-09-30
+- **Source / inspiration:** Dyster commit `0542705` (`remove redundant checks and simplify column value checks to avoid null reference exceptions`).
+- **Problem:** A selection event could retain a stale or out-of-range row index while a content grid was being refreshed, and an existing information column could contain a `Nothing` cell value. The former could index beyond `Rows.Count`; the latter was dereferenced with `Value.ToString`, causing a `NullReferenceException`.
+- **Fix:** Validate the grid and row bounds before obtaining one `DataGridViewRow`, then verify the requested column, cell, and cell value before converting the value to text. The now-redundant `DataGridView_ColumnExists` helper was removed.
+- **Affected grids:** Movies, movie sets, TV episodes, TV seasons, and TV shows.
+- **Runtime validation:** Selection and information-panel behavior was exercised across movies, movie sets, TV shows, seasons, and episodes with no exceptions or UI regressions observed.
+- **Scope:** Defensive selection/info-panel checks in `frmMain` only; no grid population, database, scraper, or provider behavior is changed.
+
 # Known / Deferred Issues
 
 ## Verified issues
