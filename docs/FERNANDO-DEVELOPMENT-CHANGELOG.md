@@ -189,6 +189,16 @@ The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c
 - **Behavior intentionally unchanged:** Scrape ordering, provider behavior, image selection and download behavior, database handling, and the existing placement of the image dialog remain unchanged.
 - **Deferred follow-up:** `dlgImgSelect.ShowDialog` still runs from scraper worker threads. Moving it to the main UI thread with an explicit owner and replacing the broader `Application.DoEvents` architecture are intentionally deferred.
 
+## Correct MediaFileManager directory attribute detection
+
+**Status: COMPLETED / VALIDATED.**
+
+- **Date:** 2026-09-30
+- **Source / inspiration:** Dyster commit `305f9362` (`Fix filesystem attribute bug where directory not detected when having more than one attribute`).
+- **Problem:** MediaFileManager compared a filesystem item's complete attribute value with `FileAttributes.Directory`. A directory carrying any additional attribute was therefore not detected as a directory.
+- **Fix:** Use `item.Attributes.HasFlag(FileAttributes.Directory)` so the directory bit is recognized when combined with other filesystem attributes.
+- **Scope:** MediaFileManager path handling only; no other filesystem, provider, database, or scraper behavior is changed.
+
 # Known / Deferred Issues
 
 ## Verified issues
