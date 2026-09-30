@@ -25,6 +25,7 @@ Partial Class dlgTVDBSearchResults
         Dim resources As System.ComponentModel.ComponentResourceManager = New System.ComponentModel.ComponentResourceManager(GetType(dlgTVDBSearchResults))
         Me.OK_Button = New System.Windows.Forms.Button()
         Me.Cancel_Button = New System.Windows.Forms.Button()
+        Me.SkipProvider_Button = New System.Windows.Forms.Button()
         Me.tvResults = New System.Windows.Forms.TreeView()
         Me.pbPoster = New System.Windows.Forms.PictureBox()
         Me.lblTitle = New System.Windows.Forms.Label()
@@ -81,6 +82,15 @@ Partial Class dlgTVDBSearchResults
         Me.Cancel_Button.Size = New System.Drawing.Size(67, 22)
         Me.Cancel_Button.TabIndex = 1
         Me.Cancel_Button.Text = "Cancel"
+        '
+        'SkipProvider_Button
+        '
+        Me.SkipProvider_Button.Font = New System.Drawing.Font("Segoe UI", 8.25!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(0, Byte))
+        Me.SkipProvider_Button.Location = New System.Drawing.Point(398, 431)
+        Me.SkipProvider_Button.Name = "SkipProvider_Button"
+        Me.SkipProvider_Button.Size = New System.Drawing.Size(97, 22)
+        Me.SkipProvider_Button.TabIndex = 2
+        Me.SkipProvider_Button.Text = "Skip Provider"
         '
         'tvResults
         '
@@ -405,6 +415,7 @@ Partial Class dlgTVDBSearchResults
         Me.Controls.Add(Me.txtFileName)
         Me.Controls.Add(Me.pnlLoading)
         Me.Controls.Add(Me.pnlPicStatus)
+        Me.Controls.Add(Me.SkipProvider_Button)
         Me.Controls.Add(Me.Cancel_Button)
         Me.Controls.Add(Me.OK_Button)
         Me.Controls.Add(Me.btnSearch)
@@ -448,6 +459,7 @@ Partial Class dlgTVDBSearchResults
     End Sub
     Friend WithEvents OK_Button As System.Windows.Forms.Button
     Friend WithEvents Cancel_Button As System.Windows.Forms.Button
+    Friend WithEvents SkipProvider_Button As System.Windows.Forms.Button
     Friend WithEvents tvResults As System.Windows.Forms.TreeView
     Friend WithEvents pbPoster As System.Windows.Forms.PictureBox
     Friend WithEvents lblTitle As System.Windows.Forms.Label

@@ -1214,7 +1214,9 @@ Public Class ModulesManager
     ''' <remarks>Note that if no movie scrapers are enabled, a silent warning is generated.</remarks>
     Public Function ScrapeData_TVShow(ByRef DBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByVal ScrapeType As Enums.ScrapeType, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal showMessage As Boolean) As Boolean
         logger.Trace(String.Format("[ModulesManager] [ScrapeData_TVShow] [Start] {0}", DBElement.TVShow.Title))
-        If DBElement.IsOnline OrElse FileUtils.Common.CheckOnlineStatus_TVShow(DBElement, showMessage) Then
+        ScrapeModifiers.TVShowIdentityEstablished = False
+        Try
+            If DBElement.IsOnline OrElse FileUtils.Common.CheckOnlineStatus_TVShow(DBElement, showMessage) Then
             Dim modules As IEnumerable(Of _externalScraperModuleClass_Data_TV) = externalScrapersModules_Data_TV.Where(Function(e) e.ProcessorModule.ScraperEnabled).OrderBy(Function(e) e.ModuleOrder)
             Dim ret As Interfaces.ModuleResult_Data_TVShow
             Dim ScrapedList As New List(Of MediaContainers.TVShow)
@@ -1265,6 +1267,7 @@ Public Class ModulesManager
                         'set new informations for following scrapers
                         If ret.Result.UniqueIDsSpecified Then
                             oShow.TVShow.UniqueIDs.AddRange(ret.Result.UniqueIDs)
+                            ScrapeModifiers.TVShowIdentityEstablished = True
                         End If
                         If ret.Result.OriginalTitleSpecified Then
                             oShow.TVShow.OriginalTitle = ret.Result.OriginalTitle
@@ -1296,10 +1299,13 @@ Public Class ModulesManager
                 Return True 'TODO: need a new trigger
             End If
             Return ret.Cancelled
-        Else
-            logger.Trace(String.Format("[ModulesManager] [ScrapeData_TVShow] [Abort] [Offline] {0}", DBElement.TVShow.Title))
-            Return True 'Cancelled
-        End If
+            Else
+                logger.Trace(String.Format("[ModulesManager] [ScrapeData_TVShow] [Abort] [Offline] {0}", DBElement.TVShow.Title))
+                Return True 'Cancelled
+            End If
+        Finally
+            ScrapeModifiers.TVShowIdentityEstablished = False
+        End Try
     End Function
     ''' <summary>
     ''' Request that enabled movie image scrapers perform their functions on the supplied movie

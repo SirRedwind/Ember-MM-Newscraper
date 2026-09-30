@@ -285,16 +285,25 @@ Public Class TVDB_Data
         End If
 
         If ScrapeType = Enums.ScrapeType.SingleScrape OrElse ScrapeType = Enums.ScrapeType.SingleAuto Then
-            If Not oDBTV.TVShow.UniqueIDs.TVDbIdSpecified Then
+            If Not oDBTV.TVShow.UniqueIDs.TVDbIdSpecified AndAlso
+                Not ScrapeModifiers.TVShowIdentityEstablished Then
                 Using dlgSearch As New dlgTVDBSearchResults(Settings, _scraper)
-                    If dlgSearch.ShowDialog(oDBTV.TVShow.Title, oDBTV.ShowPath, ScrapeModifiers, FilteredOptions) = DialogResult.OK Then
-                        nTVShow = _scraper.GetTVShowInfo(dlgSearch.Result.UniqueIDs.TVDbId.ToString, ScrapeModifiers, FilteredOptions, False)
-                        'if a tvshow is found, set DoSearch back to "false" for following scrapers
-                        ScrapeModifiers.DoSearch = False
-                    Else
-                        logger.Trace("[TVDB_Data] [Scraper_TV] [Abort] [Cancelled] Cancelled by user")
-                        Return New Interfaces.ModuleResult_Data_TVShow With {.Cancelled = True, .Result = Nothing}
-                    End If
+                    Select Case dlgSearch.ShowDialog(oDBTV.TVShow.Title, oDBTV.ShowPath, ScrapeModifiers, FilteredOptions)
+                        Case DialogResult.OK
+                            If Not dlgSearch.Result.UniqueIDs.TVDbIdSpecified Then
+                                logger.Trace("[TVDB_Data] [Scraper_TV] [Skip] No usable search result")
+                                Return New Interfaces.ModuleResult_Data_TVShow With {.Result = Nothing}
+                            End If
+                            nTVShow = _scraper.GetTVShowInfo(dlgSearch.Result.UniqueIDs.TVDbId.ToString, ScrapeModifiers, FilteredOptions, False)
+                            'if a tvshow is found, set DoSearch back to "false" for following scrapers
+                            ScrapeModifiers.DoSearch = False
+                        Case DialogResult.Ignore
+                            logger.Trace("[TVDB_Data] [Scraper_TV] [Skip] Provider skipped by user")
+                            Return New Interfaces.ModuleResult_Data_TVShow With {.Result = Nothing}
+                        Case Else
+                            logger.Trace("[TVDB_Data] [Scraper_TV] [Abort] [Cancelled] Cancelled by user")
+                            Return New Interfaces.ModuleResult_Data_TVShow With {.Cancelled = True, .Result = Nothing}
+                    End Select
                 End Using
             End If
         End If

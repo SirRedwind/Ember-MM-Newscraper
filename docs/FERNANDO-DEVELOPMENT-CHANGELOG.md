@@ -165,6 +165,18 @@ The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c
 - **Why this approach was chosen:** Process isolation is the smallest reliable boundary for a native parser crash. JSON uses the repository's existing Newtonsoft.Json dependency and preserves the established managed metadata pipeline.
 - **Known limitations / deferred follow-up:** The new warning notification respects Ember's existing warning-notification preference. The legacy 17.12 DLL and P/Invoke wrapper remain for disc paths and require a later, separate migration. Deterministic-failure caching is not included. Multiview/3D behavior remains untested.
 
+## Preserve successful TV identity across data providers
+
+**Status: COMPLETED / VALIDATED.**
+
+- **Date:** 2026-09-30
+- **Problem / observed behavior:** In the *Billion Pound Cruise* reproduction, TMDB successfully identified the TV show, but TMDB legitimately supplied no external IMDb ID. The subsequently enabled IMDb TV scraper opened a redundant fuzzy-search dialog, found no matches, and converted the user's only practical exit through Cancel into `Cancelled=True`, aborting the complete provider chain. A second reproduction with *Inside IKEA* showed the same dead end when the interactive TVDB provider returned no matches.
+- **Verified root cause:** The TVDB, TMDB, and IMDb TV search dialogs represented zero matches only as visible text while leaving the dialog open. With no result to accept, Cancel was the only practical exit, and each provider translated every non-OK result into whole-operation cancellation. Separately, later providers had no reliable operation-local indication that an earlier enabled provider had already established identity.
+- **Files/components changed:** `EmberAPI/clsAPICommon.vb`, `EmberAPI/clsAPIModules.vb`, and the TVDB, TMDB, and IMDb TV data-provider/search-dialog files.
+- **Rejected first approach:** A simple guard based on `IMDbIdSpecified`, `TMDbIdSpecified`, and `TVDbIdSpecified` was rejected before finalization. Persisted IDs can come from the database, an NFO, an import, or an earlier scrape and do not prove that their provider is enabled or succeeded during the current operation. Such dormant IDs could incorrectly suppress an enabled IMDb provider.
+- **Solution:** `ScrapeData_TVShow` resets an operation-local identity signal at entry, sets it only after an earlier enabled provider returns a non-`Nothing` result containing usable unique IDs, and clears it on every exit. All three interactive identity providers consult that signal before opening a redundant fuzzy search. Their dialogs now provide an explicit **Skip Provider** action, distinct from Cancel: Skip returns `DialogResult.Ignore` and maps to `Result=Nothing, Cancelled=False`, while Cancel remains `Cancelled=True`. Search retry and manual provider-ID entry remain available. An OK result without a usable provider ID is also treated as a nonfatal no-result. No database, external API, provider-order, or scraper result-interface redesign is included.
+- **Known limitations / deferred follow-up:** Safe provider/API failures still require containment at their narrow request boundaries. If every enabled provider returns no result, `ScrapeData_TVShow` still uses its existing outer `True` return, which conflates terminal no-result with cancellation; that broader ambiguity is intentionally deferred.
+
 # Known / Deferred Issues
 
 ## Verified issues

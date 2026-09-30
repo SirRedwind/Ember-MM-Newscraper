@@ -169,6 +169,15 @@ Public Class dlgTMDBSearchResults_TV
         DialogResult = DialogResult.Cancel
     End Sub
 
+    Private Sub SkipProvider_Button_Click(ByVal sender As Object, ByVal e As EventArgs) Handles SkipProvider_Button.Click
+        If _TMDB.bwTMDB.IsBusy Then
+            _TMDB.CancelAsync()
+        End If
+        _tmpTVShow = New MediaContainers.TVShow
+
+        DialogResult = DialogResult.Ignore
+    End Sub
+
     Private Sub chkManual_CheckedChanged(ByVal sender As Object, ByVal e As EventArgs) Handles chkManual.CheckedChanged
         ClearInfo()
         OK_Button.Enabled = False
@@ -320,6 +329,7 @@ Public Class dlgTMDBSearchResults_TV
     Private Sub SetUp()
         OK_Button.Text = Master.eLang.GetString(179, "OK")
         Cancel_Button.Text = Master.eLang.GetString(167, "Cancel")
+        SkipProvider_Button.Text = "Skip Provider"
         Label2.Text = Master.eLang.GetString(951, "View details of each result to find the proper TV show.")
         Label1.Text = Master.eLang.GetString(948, "TV Search Results")
         chkManual.Text = Master.eLang.GetString(926, "Manual TMDB Entry:")

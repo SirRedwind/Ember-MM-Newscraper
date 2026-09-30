@@ -1733,6 +1733,7 @@ Public Class Structures
         Dim SeasonLandscape As Boolean
         Dim SeasonNFO As Boolean
         Dim SeasonPoster As Boolean
+        Dim TVShowIdentityEstablished As Boolean
         Dim withEpisodes As Boolean
         Dim withSeasons As Boolean
 
