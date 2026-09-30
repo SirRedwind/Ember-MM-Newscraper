@@ -714,6 +714,8 @@ Public Class Enums
         Added_TVShow
         CleaningDatabase
         CurrentSource
+        MediaInfoWarning
+        MediaInfoWarningSummary
         PreliminaryTasks
         Refresh_TVShow
         ScannerEnded

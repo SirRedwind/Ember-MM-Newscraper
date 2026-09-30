@@ -35,6 +35,7 @@ Public Class Scanner
     Public TVShowPaths As New Hashtable
 
     Friend WithEvents bwPrelim As New System.ComponentModel.BackgroundWorker
+    Private _mediaInfoOperationContext As MediaInfoOperationContext
 
 #End Region 'Fields
 
@@ -638,12 +639,12 @@ Public Class Scanner
         If DBMovie.NfoPathSpecified Then
             DBMovie.Movie = NFO.LoadFromNFO_Movie(DBMovie.NfoPath, DBMovie.IsSingle)
             If Not DBMovie.Movie.FileInfoSpecified AndAlso DBMovie.Movie.TitleSpecified AndAlso Master.eSettings.MovieScraperMetaDataScan Then
-                MediaInfo.UpdateMediaInfo(DBMovie)
+                UpdateMediaInfo_Movie(DBMovie)
             End If
         Else
             DBMovie.Movie = NFO.LoadFromNFO_Movie(DBMovie.Filename, DBMovie.IsSingle)
             If Not DBMovie.Movie.FileInfoSpecified AndAlso DBMovie.Movie.TitleSpecified AndAlso Master.eSettings.MovieScraperMetaDataScan Then
-                MediaInfo.UpdateMediaInfo(DBMovie)
+                UpdateMediaInfo_Movie(DBMovie)
             End If
         End If
 
@@ -794,7 +795,7 @@ Public Class Scanner
                 End If
 
                 If Not cEpisode.TVEpisode.FileInfoSpecified AndAlso cEpisode.TVEpisode.TitleSpecified AndAlso Master.eSettings.TVScraperMetaDataScan Then
-                    MediaInfo.UpdateTVMediaInfo(cEpisode)
+                    UpdateMediaInfo_TVEpisode(cEpisode)
                 End If
             Else
                 If isNew AndAlso cEpisode.TVShow.UniqueIDsSpecified AndAlso cEpisode.ShowIDSpecified Then
@@ -812,7 +813,7 @@ Public Class Scanner
 
                             'if we had info for it (based on title) and mediainfo scanning is enabled
                             If Master.eSettings.TVScraperMetaDataScan Then
-                                MediaInfo.UpdateTVMediaInfo(cEpisode)
+                                UpdateMediaInfo_TVEpisode(cEpisode)
                             End If
                         End If
                     End If
@@ -1611,11 +1612,41 @@ Public Class Scanner
     End Sub
 
     Public Sub Start(ByVal Scan As Structures.ScanOrClean, ByVal SourceIDs As List(Of Long), ByVal Folder As String)
+        _mediaInfoOperationContext = New MediaInfoOperationContext
         bwPrelim = New System.ComponentModel.BackgroundWorker With {
             .WorkerReportsProgress = True,
             .WorkerSupportsCancellation = True
         }
         bwPrelim.RunWorkerAsync(New Arguments With {.Scan = Scan, .SourceIDs = SourceIDs, .Folder = Folder})
+    End Sub
+
+    Private Sub UpdateMediaInfo_Movie(ByRef dbMovie As Database.DBElement)
+        If _mediaInfoOperationContext Is Nothing Then
+            MediaInfo.UpdateMediaInfo(dbMovie)
+            Return
+        End If
+        Dim previousFailureCount As Integer = _mediaInfoOperationContext.FailureCount
+        MediaInfo.UpdateMediaInfo(dbMovie, _mediaInfoOperationContext)
+        ReportMediaInfoFailure(dbMovie.Filename, previousFailureCount)
+    End Sub
+
+    Private Sub UpdateMediaInfo_TVEpisode(ByRef dbEpisode As Database.DBElement)
+        If _mediaInfoOperationContext Is Nothing Then
+            MediaInfo.UpdateTVMediaInfo(dbEpisode)
+            Return
+        End If
+        Dim previousFailureCount As Integer = _mediaInfoOperationContext.FailureCount
+        MediaInfo.UpdateTVMediaInfo(dbEpisode, _mediaInfoOperationContext)
+        ReportMediaInfoFailure(dbEpisode.Filename, previousFailureCount)
+    End Sub
+
+    Private Sub ReportMediaInfoFailure(ByVal filePath As String, ByVal previousFailureCount As Integer)
+        If _mediaInfoOperationContext.FailureCount > previousFailureCount Then
+            bwPrelim.ReportProgress(-1, New ProgressValue With {
+                .EventType = Enums.ScannerEventType.MediaInfoWarning,
+                .Message = String.Format("Media metadata failed: {0} - continuing...", Path.GetFileName(filePath))
+            })
+        End If
     End Sub
 
     ''' <summary>
@@ -1855,7 +1886,14 @@ Public Class Scanner
                 End If
             End If
         Finally
+            If _mediaInfoOperationContext IsNot Nothing AndAlso _mediaInfoOperationContext.FailureCount > 0 Then
+                RaiseEvent ProgressUpdate(New ProgressValue With {
+                    .EventType = Enums.ScannerEventType.MediaInfoWarningSummary,
+                    .Message = String.Format("{0} media metadata warning{1}. See log for details.", _mediaInfoOperationContext.FailureCount, If(_mediaInfoOperationContext.FailureCount = 1, String.Empty, "s"))
+                })
+            End If
             RaiseEvent ProgressUpdate(New ProgressValue With {.EventType = Enums.ScannerEventType.ScannerEnded})
+            _mediaInfoOperationContext = Nothing
         End Try
     End Sub
 

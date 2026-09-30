@@ -34,6 +34,11 @@ mono_crash.*
 [Rr]eleases/
 x64/
 x86/
+!EmberAPI/x86/
+!EmberAPI/x86/MediaInfo.exe
+!EmberAPI/x86/LIBCURL.DLL
+!EmberAPI/x86/MediaInfo-LICENSE.txt
+!EmberAPI/x86/CURL-LICENSE.txt
 [Aa][Rr][Mm]/
 [Aa][Rr][Mm]64/
 bld/

@@ -19,9 +19,11 @@
 ' ################################################################################
 
 Imports System.IO
+Imports System.Globalization
 Imports System.Runtime.InteropServices
 Imports System.Text
 Imports System.Text.RegularExpressions
+Imports Newtonsoft.Json.Linq
 Imports System.Xml.Serialization
 Imports NLog
 
@@ -77,6 +79,10 @@ Public Class MediaInfo
     End Function
 
     Public Shared Sub UpdateMediaInfo(ByRef miMovie As Database.DBElement)
+        UpdateMediaInfo(miMovie, Nothing)
+    End Sub
+
+    Public Shared Sub UpdateMediaInfo(ByRef miMovie As Database.DBElement, ByVal operationContext As MediaInfoOperationContext)
         Try
             'DON'T clear it out
             'miMovie.Movie.FileInfo = New MediaInfo.Fileinfo
@@ -87,7 +93,7 @@ Public Class MediaInfo
                pExt = ".img" OrElse pExt = ".bin" OrElse pExt = ".cue" OrElse pExt = ".nrg" OrElse pExt = ".rar") Then
                 Dim MI As New MediaInfo
                 'MI.GetMIFromPath(miMovie.Movie.FileInfo, miMovie.Filename, False)
-                MI.GetMIFromPath(tinfo, miMovie.Filename, False)
+                MI.GetMIFromPath(tinfo, miMovie.Filename, False, operationContext)
                 If tinfo.StreamDetails.Video.Count > 0 OrElse tinfo.StreamDetails.Audio.Count > 0 OrElse tinfo.StreamDetails.Subtitle.Count > 0 Then
                     ' overwrite only if it get something from Mediainfo 
 
@@ -149,6 +155,10 @@ Public Class MediaInfo
     End Sub
 
     Public Shared Sub UpdateTVMediaInfo(ByRef miTV As Database.DBElement)
+        UpdateTVMediaInfo(miTV, Nothing)
+    End Sub
+
+    Public Shared Sub UpdateTVMediaInfo(ByRef miTV As Database.DBElement, ByVal operationContext As MediaInfoOperationContext)
         Try
             'DON't clear it out
             'miTV.TVEp.FileInfo = New MediaInfo.Fileinfo
@@ -159,7 +169,7 @@ Public Class MediaInfo
                pExt = ".img" OrElse pExt = ".bin" OrElse pExt = ".cue" OrElse pExt = ".nrg" OrElse pExt = ".rar") Then
                 Dim MI As New MediaInfo
                 'MI.GetMIFromPath(miTV.TVEp.FileInfo, miTV.Filename, True)
-                MI.GetMIFromPath(tinfo, miTV.Filename, False)
+                MI.GetMIFromPath(tinfo, miTV.Filename, False, operationContext)
                 If tinfo.StreamDetails.Video.Count > 0 OrElse tinfo.StreamDetails.Audio.Count > 0 OrElse tinfo.StreamDetails.Subtitle.Count > 0 Then
                     ' overwrite only if it get something from Mediainfo 
 
@@ -219,6 +229,10 @@ Public Class MediaInfo
     End Sub
 
     Public Sub GetMIFromPath(ByRef fiInfo As MediaContainers.Fileinfo, ByVal sPath As String, ByVal ForTV As Boolean)
+        GetMIFromPath(fiInfo, sPath, ForTV, Nothing)
+    End Sub
+
+    Public Sub GetMIFromPath(ByRef fiInfo As MediaContainers.Fileinfo, ByVal sPath As String, ByVal ForTV As Boolean, ByVal operationContext As MediaInfoOperationContext)
         If Not String.IsNullOrEmpty(sPath) AndAlso File.Exists(sPath) Then
             Dim sExt As String = Path.GetExtension(sPath).ToLower
             Dim fiOut As New MediaContainers.Fileinfo
@@ -338,7 +352,7 @@ Public Class MediaInfo
                         'handles movie.cd1.ext, movie.cd2.ext and movie.extras.ext
                         'disregards movie.extras.ext in this case
                         If bIsVTS OrElse (oFile = FileUtils.Common.RemoveStackingMarkers(File)) Then
-                            tInfo = ScanMI(File)
+                            tInfo = ScanMI(File, operationContext)
 
                             tVideo = NFO.GetBestVideo(tInfo)
                             tAudio = NFO.GetBestAudio(tInfo, ForTV)
@@ -374,7 +388,7 @@ Public Class MediaInfo
                     logger.Error(ex, New StackFrame().GetMethod().Name)
                 End Try
             Else
-                fiInfo = ScanMI(sPath)
+                fiInfo = ScanMI(sPath, operationContext)
             End If
 
             'finally go through all the video streams and reformat the duration
@@ -691,7 +705,7 @@ Public Class MediaInfo
     ''' Use MediaInfo to get/scan subtitle, audio Stream and video information of videofile
     ''' </summary>
     ''' <returns>Mediainfo-Scanresults as MediainfoFileInfoObject</returns>
-    Private Function ScanMI(ByVal sPath As String) As MediaContainers.Fileinfo
+    Private Function ScanMI(ByVal sPath As String, ByVal operationContext As MediaInfoOperationContext) As MediaContainers.Fileinfo
         Dim fiOut As New MediaContainers.Fileinfo
         Dim fiIFO As New MediaContainers.Fileinfo
         Try
@@ -709,6 +723,10 @@ Public Class MediaInfo
                 Dim sExt As String = Path.GetExtension(sPath).ToLower
                 Dim alternativeIFOFile As String = String.Empty
                 Dim strCommandUnmount As String = String.Empty
+
+                If Not (sExt = ".iso" OrElse FileUtils.Common.isVideoTS(sPath) OrElse FileUtils.Common.isBDRip(sPath)) Then
+                    Return ScanMIProcess(sPath, operationContext)
+                End If
 
                 'New ISO Handling -> Use either DAEMON Tools or VitualCloneDrive to mount ISO!
                 If sExt = ".iso" OrElse FileUtils.Common.isVideoTS(sPath) OrElse FileUtils.Common.isBDRip(sPath) Then
@@ -959,6 +977,152 @@ Public Class MediaInfo
         End Try
         Return fiOut
     End Function
+
+    Private Function ScanMIProcess(ByVal sPath As String, ByVal operationContext As MediaInfoOperationContext) As MediaContainers.Fileinfo
+        Dim fiOut As New MediaContainers.Fileinfo
+        Dim processResult As MediaInfoProcessRunner.ProcessResult = MediaInfoProcessRunner.Run(sPath)
+
+        If Not processResult.Status = MediaInfoProcessRunner.CompletionStatus.Success Then
+            If operationContext IsNot Nothing Then operationContext.RecordFailure()
+            Return fiOut
+        End If
+
+        Try
+            Dim document As JObject = JObject.Parse(processResult.StandardOutput)
+            Dim tracks As JArray = TryCast(document.SelectToken("media.track"), JArray)
+            If tracks Is Nothing Then
+                LogMalformedMediaInfoOutput(sPath, processResult, "JSON does not contain media.track")
+                If operationContext IsNot Nothing Then operationContext.RecordFailure()
+                Return fiOut
+            End If
+
+            Dim generalTrack As JObject = tracks.OfType(Of JObject)().FirstOrDefault(Function(f) String.Equals(GetJSONValue(f, "@type"), "General", StringComparison.OrdinalIgnoreCase))
+            Dim generalFileSize As Double = ParseJSONDouble(GetJSONValue(generalTrack, "FileSize"))
+
+            For Each track As JObject In tracks.OfType(Of JObject)()
+                Select Case GetJSONValue(track, "@type").ToLowerInvariant()
+                    Case "video"
+                        Dim miVideo As New MediaContainers.Video With {
+                            .Aspect = GetJSONValue(track, "DisplayAspectRatio", "DisplayAspectRatio/String"),
+                            .Bitrate = GetJSONBitrate(track),
+                            .Codec = ConvertVFormat(GetJSONValue(track, "CodecID"), GetJSONValue(track, "Format"), GetJSONValue(track, "Format_Version")),
+                            .Duration = GetJSONDuration(track, generalTrack),
+                            .Filesize = generalFileSize,
+                            .Height = GetJSONValue(track, "Height"),
+                            .MultiViewCount = GetJSONValue(track, "MultiView_Count"),
+                            .MultiViewLayout = GetJSONValue(track, "MultiView_Layout"),
+                            .Scantype = GetJSONValue(track, "ScanType"),
+                            .Width = GetJSONValue(track, "Width")
+                        }
+                        SetJSONLanguage(miVideo.Language, miVideo.LongLanguage, track)
+                        miVideo.StereoMode = ConvertVStereoMode(miVideo.MultiViewLayout)
+                        fiOut.StreamDetails.Video.Add(miVideo)
+
+                    Case "audio"
+                        Dim miAudio As New MediaContainers.Audio With {
+                            .Bitrate = GetJSONBitrate(track),
+                            .Channels = FormatAudioChannel(GetJSONValue(track, "Channels_Original", "Channel(s)_Original", "Channels", "Channel(s)")),
+                            .Codec = ConvertAFormat(GetJSONValue(track, "CodecID"), GetJSONValue(track, "Format"), GetJSONValue(track, "CodecID/Hint", "CodecID_Hint"), GetJSONValue(track, "Format_Profile"))
+                        }
+                        SetJSONLanguage(miAudio.Language, miAudio.LongLanguage, track)
+                        fiOut.StreamDetails.Audio.Add(miAudio)
+
+                    Case "text"
+                        Dim language As String = String.Empty
+                        Dim longLanguage As String = String.Empty
+                        SetJSONLanguage(language, longLanguage, track)
+                        If Not String.IsNullOrEmpty(language) Then
+                            fiOut.StreamDetails.Subtitle.Add(New MediaContainers.Subtitle With {
+                                .Forced = FormatBoolean(GetJSONValue(track, "Forced", "Forced/String")),
+                                .Language = language,
+                                .LongLanguage = longLanguage,
+                                .Type = "Embedded"
+                            })
+                        End If
+                End Select
+            Next
+
+            If fiOut.StreamDetails.Video.Count = 0 AndAlso fiOut.StreamDetails.Audio.Count = 0 AndAlso fiOut.StreamDetails.Subtitle.Count = 0 Then
+                processResult.Status = MediaInfoProcessRunner.CompletionStatus.NoMetadata
+                logger.Warn(String.Format("[MediaInfo] [Failed] [NoMetadata] {0}{1}No supported media streams were returned. Media metadata skipped/preserved; processing continued.", sPath, Environment.NewLine))
+                If operationContext IsNot Nothing Then operationContext.RecordFailure()
+            Else
+                logger.Trace(String.Format("[MediaInfo] [Success] {0} ({1} ms)", sPath, processResult.ElapsedMilliseconds))
+            End If
+        Catch ex As Exception
+            processResult.Status = MediaInfoProcessRunner.CompletionStatus.MalformedOutput
+            logger.Warn(ex, String.Format("[MediaInfo] [Failed] [MalformedOutput] {0}{1}Media metadata skipped/preserved; processing continued.", sPath, Environment.NewLine))
+            If operationContext IsNot Nothing Then operationContext.RecordFailure()
+            Return New MediaContainers.Fileinfo
+        End Try
+
+        Return fiOut
+    End Function
+
+    Private Shared Function GetJSONBitrate(ByVal track As JObject) As String
+        Dim formattedValue As String = GetJSONValue(track, "BitRate/String", "BitRate_String")
+        If Not String.IsNullOrEmpty(formattedValue) Then Return FormatBitrate(formattedValue)
+
+        Dim bitsPerSecond As Double = ParseJSONDouble(GetJSONValue(track, "BitRate"))
+        If bitsPerSecond <= 0 Then Return String.Empty
+        Return Math.Round(bitsPerSecond / 1000, 0, MidpointRounding.AwayFromZero).ToString(CultureInfo.InvariantCulture)
+    End Function
+
+    Private Shared Function GetJSONDuration(ByVal track As JObject, ByVal generalTrack As JObject) As String
+        Dim formattedValue As String = GetJSONValue(track, "Duration/String1", "Duration_String1")
+        If String.IsNullOrEmpty(formattedValue) Then formattedValue = GetJSONValue(generalTrack, "Duration/String1", "Duration_String1")
+        If Not String.IsNullOrEmpty(formattedValue) Then Return formattedValue
+
+        Dim seconds As Double = ParseJSONDouble(GetJSONValue(track, "Duration"))
+        If seconds <= 0 Then seconds = ParseJSONDouble(GetJSONValue(generalTrack, "Duration"))
+        If seconds <= 0 Then Return String.Empty
+
+        Dim wholeSeconds As Long = CLng(Math.Truncate(seconds))
+        Dim duration As TimeSpan = TimeSpan.FromSeconds(wholeSeconds)
+        Return String.Format(CultureInfo.InvariantCulture, "{0}h {1}min {2}s", CLng(Math.Floor(duration.TotalHours)), duration.Minutes, duration.Seconds)
+    End Function
+
+    Private Shared Function GetJSONValue(ByVal track As JObject, ParamArray ByVal propertyNames As String()) As String
+        If track Is Nothing Then Return String.Empty
+
+        For Each propertyName As String In propertyNames
+            Dim value As JToken = track.GetValue(propertyName, StringComparison.OrdinalIgnoreCase)
+            If value IsNot Nothing AndAlso Not value.Type = JTokenType.Null Then Return value.ToString.Trim
+        Next
+
+        Return String.Empty
+    End Function
+
+    Private Shared Sub LogMalformedMediaInfoOutput(ByVal sPath As String, ByVal processResult As MediaInfoProcessRunner.ProcessResult, ByVal reason As String)
+        processResult.Status = MediaInfoProcessRunner.CompletionStatus.MalformedOutput
+        logger.Warn(String.Format("[MediaInfo] [Failed] [MalformedOutput] {0}{1}{2}. Media metadata skipped/preserved; processing continued.", sPath, Environment.NewLine, reason))
+    End Sub
+
+    Private Shared Function ParseJSONDouble(ByVal value As String) As Double
+        Dim parsedValue As Double
+        If Double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, parsedValue) Then Return parsedValue
+        Return 0
+    End Function
+
+    Private Shared Sub SetJSONLanguage(ByRef language As String, ByRef longLanguage As String, ByVal track As JObject)
+        Dim languageCode As String = GetJSONValue(track, "Language")
+        longLanguage = GetJSONValue(track, "Language/String", "Language_String")
+
+        Try
+            If String.IsNullOrEmpty(longLanguage) AndAlso languageCode.Length = 2 Then longLanguage = Localization.Languages.Get_Name_By_Alpha2(languageCode)
+            If String.IsNullOrEmpty(longLanguage) AndAlso languageCode.Length = 3 Then longLanguage = Localization.Languages.Get_Name_By_Alpha3(languageCode)
+
+            If languageCode.Length = 2 Then
+                language = Localization.Languages.Get_Alpha3_T_By_Alpha2(languageCode)
+            ElseIf languageCode.Length = 3 Then
+                language = languageCode
+            ElseIf Not String.IsNullOrEmpty(longLanguage) Then
+                language = Localization.Languages.Get_Alpha3_T_By_Name(longLanguage)
+            End If
+        Catch
+            language = String.Empty
+        End Try
+    End Sub
 
     Public Shared Function FormatBitrate(ByVal rawbitrate As String) As String
         'now consider bitrate number and calculate all values in KB instead of MB/KB

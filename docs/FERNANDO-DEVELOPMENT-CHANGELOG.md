@@ -1,0 +1,216 @@
+# Fernando Development Technical Change Record
+
+This document is a technical handover for the `fernando-development` branch. It records the reason for each maintenance change, the evidence used, and the remaining risks. It is intentionally more detailed than a release changelog.
+
+The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`. The final section describes uncommitted work and must not be treated as released or merged behavior.
+
+## Restore reproducible baseline build
+
+- **Date:** 2026-09-28
+- **Commit:** `75ee9986d86c08b32e116a79c54b6d829c8abd3a`
+- **Commit message:** `Restore reproducible baseline build`
+- **Problem / observed behavior:** The current solution was internally inconsistent and could not be built from a clean checkout. It referenced an external `..\TheTVDBApi\src\TVDB\TVDB.csproj`, retained an obsolete Tag Manager addon in the solution, used stale `CacheXMLs` calls after that method had become `CacheAllXml`, and contained cleanup regressions in common API types. The Trakt interface still called the removed `Save_Tag_Movie` API.
+- **Verified root cause:**
+  - Cleanup commit `2242d24064d55e843e4670ca1e4d8476445397ca` removed `System.Windows.Forms` and `Enums.ScraperEventType` although `clsAPICommon.vb` still consumed their types.
+  - Cleanup commit `c72350613fe466c563dc6d06a40874a77aaa91c3` changed the video-source mapping list to the incompatible `TableItem` type.
+  - Commit `d08f4dae745770d7eb0dec5905114ed45c16c7f6` introduced the built-in Tag Manager and removed old database tag methods, but left the obsolete addon project and the Trakt caller behind.
+  - Both TVDB scraper projects referenced a sibling source checkout that was not part of this repository. Package/history evidence identified `TheTVDBApi` 1.2.0.0 as the intended dependency.
+- **Files/components changed:**
+  - `Ember Media Manager.sln`
+  - `EmberAPI/clsAPICommon.vb`
+  - `EmberAPI/clsAPIXML.vb`
+  - `EmberMediaManager/ApplicationEvents.vb`
+  - `EmberAPI_Test/Test_clsAPIStringUtils.vb`
+  - `Addons/scraper.Data.TVDB/{packages.config,scraper.Data.TVDB.vbproj}`
+  - `Addons/scraper.Image.TVDB/{packages.config,scraper.Image.TVDB.vbproj}`
+  - `Addons/generic.Interface.Trakttv/dlgTrakttvManager.vb`
+  - `KodiAPI/KodiAPI.csproj`
+- **Solution implemented:** Restored the missing import and enum, restored the correct advanced-settings table type, updated stale XML-cache callers, removed the obsolete Tag Manager and external TVDB projects from the solution, restored TVDB through NuGet, converted Trakt tag synchronization to the current per-movie tag/save model, and retained the Visual Studio retargeting of KodiAPI to .NET Framework 4.8.
+- **Why this approach was chosen:** Tag `1.11.0` (`e5a653e3da1de687fa2eadf3ead486752a11a4ee`), current architecture, and intervening history supported repairing the incomplete migration rather than restoring large deleted database APIs or requiring a developer-specific sibling checkout.
+- **Validation/testing performed:** A completely fresh local clone at this commit restored all packages normally, including `TheTVDBApi` 1.2.0.0, and built the full solution as Debug|x86.
+- **Result:** Clean-clone build succeeded with 0 errors and 208 warnings. No manual/local dependency or inherited package cache was required.
+- **Known limitations / deferred follow-up:** Existing warnings, old rulesets, package metadata, and dependency age were deliberately not modernized in this baseline commit.
+
+## Align Trakt projects on Newtonsoft.Json 13.0.1
+
+- **Date:** 2026-09-28
+- **Commit:** `c5cf23fa7b4402e44c283e31c9bd051856eed66e`
+- **Commit message:** `Align Trakt projects on Newtonsoft.Json 13.0.1`
+- **Problem / observed behavior:** The two Trakt addon projects brought Newtonsoft.Json 12.0.3 into a solution that already used 13.0.1, producing assembly-version conflicts. NuGet also reported the known high-severity `NU1903` advisory for 12.0.3.
+- **Verified root cause:** Both `generic.Interface.Trakttv` and `scraper.Trakttv.Data` explicitly pinned package 12.0.3, referenced its `net45` DLL, and redirected to assembly version 12.0.0.0. No dependent package required that exact Newtonsoft.Json version.
+- **Files/components changed:** Both Trakt projects' `packages.config`, project reference/HintPath, and `app.config` binding redirect.
+- **Solution implemented:** Aligned only those two projects to the repository's existing Newtonsoft.Json 13.0.1 package and assembly version 13.0.0.0.
+- **Why this approach was chosen:** It was the smallest dependency-only alignment, reused a version already exercised by the repository, and avoided a broad package upgrade.
+- **Validation/testing performed:** Clean restore and Debug|x86 solution rebuild; output was checked for a single Newtonsoft.Json DLL and the prior 12.x/13.x conflict and 12.0.3 advisory.
+- **Result:** Build remained successful; the Newtonsoft.Json 12.0.3 `NU1903` and assembly conflict were removed.
+- **Known limitations / deferred follow-up:** No other packages or target-framework metadata were changed.
+
+## Restore Settings.xml compatibility
+
+- **Date:** 2026-09-28
+- **Commit:** `c4c0dc8b50bbe3afae2e9173bcb1d0313b3eda4b`
+- **Commit message:** `Restore Settings.xml compatibility`
+- **Problem / observed behavior:** A valid production 1.11.1 `Settings.xml` containing `<LabelID>-1</LabelID>` failed with `ParseUInt32`/`FormatException` after loading the development build.
+- **Verified root cause:** Released 1.11.1 represented `Settings.ListSorting.LabelID` as `Integer`; current source had regressed it to `UInteger`. Restoring the signed property exposed five settings-dialog calls to a localization API that accepted only `UInteger`.
+- **Files/components changed:** `EmberAPI/clsAPISettings.vb` and `EmberAPI/XML Serialization/clsXmlTranslations.vb`.
+- **Solution implemented:** Restored `LabelID As Integer`. Added a narrow `GetString(Integer, defaultValue)` overload that returns the supplied label text for negative IDs and delegates nonnegative values to the existing `UInteger` overload.
+- **Why this approach was chosen:** It preserves the released serialization contract and the intentional `-1` sentinel without casting a negative value to an unsigned integer or changing translation storage.
+- **Validation/testing performed:** Debug|x86 build and runtime loading of the production settings file.
+- **Result:** Settings loaded without the repair/default-settings error; existing `dlgSettings` call sites continued to use their label-text fallback.
+- **Known limitations / deferred follow-up:** No broader settings schema migration was introduced.
+
+## Fix scraper result handling
+
+- **Date:** 2026-09-28
+- **Commit:** `48c785021765267a1123e1b460aa4575b694704f`
+- **Commit message:** `Fix scraper result handling`
+- **Problem / observed behavior:** Successful movie metadata scrapes were immediately logged as cancelled, and successful image-provider calls skipped the image-selection block. Equivalent paths affected movie sets and TV items.
+- **Verified root cause:** `ModulesManager.ScrapeData_*` returns `True` for cancellation, while `ScrapeImage_*` returns `False` for successful completion. Eight data-call conditions and five image-call conditions in `frmMain.vb` tested those contracts backwards. Runtime traces showed provider completion followed by caller-side cancellation; tag 1.11.1 showed the correct image condition.
+- **Files/components changed:** `EmberMediaManager/frmMain.vb`.
+- **Solution implemented:** Corrected only the inverted conditions for movie, movie set, TV episode, TV season, and TV show scraper paths. Return-value contracts and scraper implementations were not changed.
+- **Why this approach was chosen:** Direct source inspection established the contracts, so correcting callers was safer than changing shared return semantics.
+- **Validation/testing performed:** Debug|x86 build plus runtime movie scraping through metadata, image providers, image selection, and persistence.
+- **Result:** Movie scraping worked end-to-end again; actual cancellations still stop their operations.
+- **Known limitations / deferred follow-up:** No concurrency, progress, caching, or completion-handler changes were included here.
+
+## Speed up TMDB movie trailer metadata scraping
+
+- **Date:** 2026-09-28
+- **Commit:** `a57ffd35a56e51069860cc1381684c83ad3bb48c`
+- **Commit message:** `Speed up TMDB movie trailer metadata scraping`
+- **Problem / observed behavior:** `TMDB_Data.Scraper_Movie` spent almost nine seconds before the image dialog while validating eight TMDb video candidates through sequential YouTube detail requests.
+- **Verified root cause:** Performance instrumentation measured TMDb movie/details work at 84 ms and eight `YouTube.Scraper.GetVideoDetails` calls at roughly 0.86–1.87 seconds each. Seven failed and the eighth succeeded. Total network time was 8,965 ms of a total 8,977 ms. Disabling trailer metadata eliminated all YouTube calls and reduced the same path to 183 ms.
+- **Files/components changed:** `Addons/scraper.TMDB.Data/Scraper/clsScrapeTMDB.vb`.
+- **Solution implemented:** When `bMainTrailer` is enabled, select a non-null TMDb video whose site is YouTube, preferring type `Trailer`, then falling back to the first valid YouTube entry. Construct the existing NFO URL form directly from the TMDb key. Dedicated trailer scraper modules were untouched.
+- **Why this approach was chosen:** TMDb's bundled `Videos` response already contained the provider, type, and stable key needed for metadata. Full stream/detail resolution belongs in the later trailer-scraper stage.
+- **Validation/testing performed:** Runtime A/B measurement on *13 Going on 30*.
+- **Result:** `TMDB_Data` fell from 8,977 ms to 108 ms; trailer selection took 0 ms, issued no YouTube detail requests, and persisted the trailer URL to the movie NFO.
+- **Known limitations / deferred follow-up:** The selection does not perform remote YouTube availability validation. Dedicated trailer scraping behavior was intentionally unchanged.
+
+## Harden BackgroundWorker completion handling
+
+- **Date:** 2026-09-29
+- **Commit:** `8d576aecc7e94475dfee47d33ecbc487985e0124`
+- **Commit message:** `Harden background worker completion handling`
+- **Problem / observed behavior:** Completion handlers could access `e.Result` while `e.Error` was present, causing a second exception and leaving loading indicators, cancellation controls, filters, or general controls stuck after worker failure.
+- **Verified root cause:** The five scraper handlers cast `e.Result` before checking native BackgroundWorker error/cancellation state. Scanner completion also accessed the result and only raised `ScannerEnded` on a non-cancelled path. Clean Database had no distinct error/cancel path or guaranteed cleanup.
+- **Files/components changed:** `EmberMediaManager/frmMain.vb` and `EmberAPI/clsAPIScanner.vb`.
+- **Solution implemented:** Each handler checks `e.Error`, then `e.Cancelled`, and accesses `e.Result` only on success. Local `Try...Finally` cleanup restores controls and progress UI. Scanner always emits `ScannerEnded` but skips successful addon hooks after error/cancellation. Clean Database refreshes only on success and always restores its UI state.
+- **Why this approach was chosen:** Localized handler changes made failure cleanup deterministic without introducing a new busy-state architecture or changing worker bodies.
+- **Validation/testing performed:** Debug|x86 build. Subsequent TV scan failures demonstrated that the original exception was logged and Ember recovered instead of remaining busy.
+- **Result:** Worker exceptions no longer trigger unsafe `e.Result` access, and terminal success, cancellation, and error paths recover the UI.
+- **Known limitations / deferred follow-up:** Global operation coordination and remaining worker-body error containment were explicitly deferred. The TV episode completion handler's wrong-grid selection remains a separate known bug.
+
+## Harden TV scraper provider failure handling
+
+- **Date:** 2026-09-29
+- **Commit:** `cea256fe3a8758eeb57cbed08bba8bae42c49e5c`
+- **Commit message:** `Harden TV scraper provider failure handling`
+- **Problem / observed behavior:** TV source scans produced repeated provider `NullReferenceException`s. TMDbLib 1.9.1 could itself throw from `RestResponse.Dispose` during season or episode requests, allowing a provider/transport failure to terminate the scan worker.
+- **Verified root cause:**
+  - TVDB's `Results.Series` is lazily deserialized; evaluating it can throw in `DeserializeSeries`, `DeserializeBanners`, or `DeserializeActors`.
+  - TVDB image code assumed initialized API/mirror objects, non-null results/series/episodes/banners, and non-null banner paths.
+  - TMDB image code assumed tasks, results, image collections, entries, season results, and image configuration were all present.
+  - TMDB data methods read `Task.Result` before safely resolving fault/cancellation state. Runtime stacks identified `GetTvSeasonAsync` and later `GetTvEpisodeAsync` failing in TMDbLib's `RestResponse.Dispose`.
+- **Files/components changed:**
+  - `Addons/scraper.Image.TVDB/Scraper/clsScrapeTVDB.vb`
+  - `Addons/scraper.TMDB.Poster/Scraper/clsScrapeTMDB.vb`
+  - `Addons/scraper.TMDB.Data/Scraper/clsScrapeTMDB.vb`
+- **Solution implemented:** Added narrow response-boundary validation for TVDB/TMDB image calls; evaluated lazy `Results.Series` once behind a narrow exception boundary; skipped null entries and invalid paths; and introduced `ResolveTVRequest` for the verified TV metadata/fallback requests. Cancellation continues to propagate, while non-cancellation provider failures are logged with IDs/language/season/episode context and return the existing empty/`Nothing` result.
+- **Why this approach was chosen:** The changes contain verified external provider and library failure boundaries without hiding unrelated programming/database errors or changing scraper Boolean contracts.
+- **Validation/testing performed:** Debug|x86 build; runtime scanning passed the formerly terminal *La Casa De Papel* season request and the later *Marvel Studios: Assembled* episode failure after the corresponding request boundaries were covered. A subsequent full TV scan was reported complete without the former terminal provider crash.
+- **Result:** Incomplete/malformed provider data and the observed TMDbLib request defect no longer abort the whole scan; processing can continue with empty/partial provider results.
+- **Known limitations / deferred follow-up:** Provider-side malformed data can still omit images. Any new TMDB image failure requires its exact runtime stack before widening containment. TMDbLib was not upgraded.
+
+## Completed — MediaInfo native crash isolation
+
+**Status: COMPLETED / VALIDATED.**
+
+- **Date:** 2026-09-30
+- **Commit:** `Isolate and modernize MediaInfo processing`
+- **Problem / observed behavior:** Scraping the TV show *Pixar Popcorn* deterministically terminated both production and development Ember immediately after image scraping. Windows Event Log identified native exception `0xC0000005` in MediaInfo 17.12 at `MediaInfo_Open`, reached through `ScanMI`, `GetMIFromPath`, `UpdateTVMediaInfo`, and `Scraper_DoWork_TVShow`.
+- **Verified reproduction evidence:**
+  - Failing recovered file: `C:\Examples\CrashSamples\MediaInfoCrash.mkv`.
+  - Both MediaInfo 17.12 and official MediaInfo CLI 26.05 crash on the original file.
+  - `ffprobe` successfully parses the same container.
+  - The original contains an embedded attachment named `kodi-metadata` with MIME type `application/xml`.
+  - A remux with the attachment removed parses successfully.
+  - A managed `Try...Catch` cannot reliably contain an unmanaged access violation that terminates the process.
+- **Files/components currently changed:**
+  - New `EmberAPI/clsAPIMediaInfoProcess.vb`
+  - `EmberAPI/clsAPIMediaInfo.vb`
+  - `EmberAPI/EmberAPI.vbproj`
+  - Existing temporary diagnostic in `EmberMediaManager/frmMain.vb`
+  - Official x86 CLI runtime files under `EmberAPI/x86`
+  - MediaInfo BSD-2-Clause and curl license texts under `EmberAPI/x86`
+- **Solution being implemented:** Ordinary physical-file MediaInfo parsing runs in a child `MediaInfo.exe` process using `--Output=JSON --ParseSpeed=0`. The runner captures output, error, elapsed time, path, and exit code and classifies success, no metadata, missing file, start failure, timeout, parser failure, native crash, or malformed output. It maps only Ember's existing video/audio/subtitle fields into `MediaContainers.Fileinfo`. Existing public update flow, stacked-file aggregation, normalization, runtime selection, and database/NFO/UI consumers remain in place. Existing in-process MediaInfo DLL behavior remains for DVD/IFO/ISO paths.
+- **Timeout:** 120 seconds, chosen conservatively for NAS-hosted media. On timeout the child is killed and processing continues without retry.
+- **Crash-dialog suppression:** Around `Process.Start`, the runner temporarily adds `SEM_NOGPFAULTERRORBOX` to Ember's process error mode so the child inherits it. The previous mode is restored immediately in `Finally`; a private lock serializes this process-wide inheritance window. No registry or system-wide WER configuration is changed.
+- **Deployment:** The runner resolves only `<Ember application directory>\Bin\MediaInfo.exe`; it does not search `PATH`. The official MediaInfo CLI 26.05 Intel x86 `MediaInfo.exe` and packaged `LIBCURL.DLL` are staged under `EmberAPI/x86`, following the existing platform-binary convention. `EmberAPI`'s established post-build copy deploys them to the output `Bin` directory. The legacy `MediaInfo.dll` remains present for existing disc-image paths.
+- **Validation/testing performed so far:**
+  - Bad file through the actual runner: `NativeCrash`, signed exit `-1073741819` / `0xC0000005`, exact path retained, no stdout, parent remained alive, control returned normally, and no Application Error dialog appeared.
+  - Known-good `Pixar Popcorn S01E02.mkv`: `Success`, exit 0, valid JSON with General/Video/Audio/Text tracks.
+  - Remuxed `Pixar Popcorn S01E03.mkv`: exit 0 with valid General/Video/Audio/Text/Menu JSON.
+  - After repository integration, the CLI copied by the Debug|x86 build identified itself as MediaInfoLib 26.05. The runner was launched with the build output as its application base, proving it used `EmberMM - Debug - x86\Bin\MediaInfo.exe`: S01E02 returned `Success` with 30,440 bytes of JSON; the recovered bad file returned `NativeCrash` / `0xC0000005` with no popup, and the parent continued normally.
+  - A real development-build TV-show scrape encountered the original bad `Pixar Popcorn S01E03.mkv` in the library. The child exited with `0xC0000005`; Ember logged the exact filename and that metadata was skipped while processing continued, remained alive, displayed no Windows crash popup, and immediately continued with S01E04 and later episodes. The repaired/remuxed S01E03 was restored to the TV source afterward; the deterministic bad sample remains outside the scanned library at `C:\Examples\CrashSamples\MediaInfoCrash.mkv`.
+  - An operation-context harness parsed the good S01E02 with one video, one audio, and five subtitle streams and zero warnings. Processing the bad regression sample twice in the same context returned normally and produced cumulative warning counts of one and then two.
+  - Clean Debug|x86 solution build after bundled deployment: 0 errors and 206 warnings.
+  - Performance investigation measured child-process startup at approximately 12 ms, establishing that process creation is not the bottleneck. Cold NAS parsing is the dominant cost: `--Full`/default parsing can read the complete media file, while `--ParseSpeed=0` reduced tested MKV reads to a small fraction of the file.
+  - A 15-file representative comparison covered MKV, MP4, and AVI; H.264/AVC, HEVC/H.265, and MPEG-4 Visual/Xvid; AAC, AC-3, E-AC-3, DTS, and MP3; multiple audio streams; embedded and forced subtitles; and files ranging from small TV episodes through an 8.75 GB movie. `--ParseSpeed=0` caused no meaningful loss of Ember metadata. Two AVI files omitted the optional MP3 codec hint, but retained `CodecID=55`, `Format=MPEG Audio`, and `Format_Profile=Layer 3`, so Ember's existing fallback still produces `mp3`.
+  - The 8.75 GB movie completed in 80 ms with `--ParseSpeed=0` versus 515 ms with `--Full` in the measured warm-cache run; logical reads were approximately 97 KB versus 24.1 MB on a repeat run, with all meaningful Ember metadata retained.
+  - `--ParseSpeed=0` commonly emits numeric fractional-second durations instead of formatted duration strings. Numeric duration conversion now truncates fractional seconds before formatting, preserving the effective whole-second behavior of the established formatted-duration path instead of introducing one-second rounding changes.
+  - No multiview/3D sample exists in the isolated DevTest database; that edge case remains untested and no speculative handling was added.
+  - Final real-application validation used MediaInfo 26.05 out of process with `--Output=JSON --ParseSpeed=0`. A development-build scrape of the repaired *Pixar Popcorn* show completed normally with no MediaInfo errors, no warning notification, normal-looking episode media metadata, and no obvious recurrence of the previous 4–9 second per-episode pauses.
+- **Recoverable-failure UX decision:** Detailed per-file classification, full path, exit/crash/timeout information, and continuation behavior remain in the permanent log. No per-file modal or toast is shown. Scanner and scraper workers accumulate failures in an operation-owned context, send brief immediate status text through their existing UI-thread progress channel, and emit at most one existing non-blocking warning notification at operation completion: `Completed with N media metadata warning(s). See log for details.` Zero failures produce no added notification.
+- **Why this approach was chosen:** Process isolation is the smallest reliable boundary for a native parser crash. JSON uses the repository's existing Newtonsoft.Json dependency and preserves the established managed metadata pipeline.
+- **Known limitations / deferred follow-up:** The new warning notification respects Ember's existing warning-notification preference. The legacy 17.12 DLL and P/Invoke wrapper remain for disc paths and require a later, separate migration. Deterministic-failure caching is not included. Multiview/3D behavior remains untested.
+
+# Known / Deferred Issues
+
+## Verified issues
+
+### TVDB lazy deserialization and provider image failures
+
+TVDB responses have thrown while lazily materializing `Results.Series` and its banners/actors. Current containment logs the failure and returns empty/partial results, so the application survives, but the requested artwork may be absent. Residual failures should be diagnosed from an exact new stack rather than hidden behind a broad catch.
+
+### TMDB TV episode image failure stack still pending
+
+TMDB image response boundaries now validate known null results and collections, but no additional task-resolution catch should be added until a runtime stack identifies the exact remaining `GetTvEpisodeImagesAsync` or related failure boundary.
+
+### Source-scan progress and notification volume
+
+Long TV scans expose little meaningful current/total progress and can emit large numbers of per-item notifications/log entries. Work totals exist at several enumeration boundaries, but no progress redesign has been implemented.
+
+### Season artwork rewrites during TV scans
+
+The scanner can revisit existing shows and write season artwork—including reuse/copy behavior—even when NFO timestamps do not change. This contributes filesystem and NAS work during scans. The persistence rules have not yet been changed.
+
+### Missing global major-operation coordinator
+
+Background workers and local flags do not provide one authoritative busy state. Incompatible commands can remain available during scan, clean, or scrape operations, creating reentrancy and shared-state risk. Completion cleanup is hardened, but operation admission is not coordinated.
+
+### Update Library and Clean Database behavior/performance
+
+Update Library is oriented toward discovering media and does not perform the same missing-file removal as Clean Database. Clean Database performs broader validation and UI refresh work, is slower, and can freeze the UI more severely. Neither has meaningful end-to-end progress instrumentation yet.
+
+### TV episode wrong-grid selection
+
+`Scraper_RunWorkerCompleted_TVEpisode` checks `dgvTVEpisodes.SelectedRows` but selects using `dgvTVShows.SelectedRows(0).Index`. This verified source defect was explicitly excluded from the completion-hardening commit.
+
+### Build-warning and dependency debt
+
+The solution still emits approximately 206 baseline warnings, including missing `MinimumRecommendedRules.ruleset`, framework/reference conflicts, retargeted-package metadata, obsolete APIs, generated KodiAPI warnings, and async/lambda warnings. Broad package or ruleset modernization remains deferred.
+
+### Legacy MediaInfo DLL cleanup
+
+Ordinary files are moving to the isolated 26.05 CLI, but the 17.12 native DLL and P/Invoke wrapper remain for DVD/IFO/ISO behavior. Upgrading or removing that path requires separate disc-image regression testing.
+
+## Hypotheses / needs reproduction
+
+### Mark/Lock persistence loss
+
+TV Mark (`Ctrl+M`) and Lock (`Ctrl+L`) status has reportedly disappeared after some TV operations. Audited replacement/reload flows provide plausible overwrite paths, but an exact deterministic operation and before/after database evidence are still required before assigning a root cause.
+
+### Popup-loop interaction with scan failures
+
+The repeated “path is no longer available” Retry/Cancel dialog and provider image errors occurred during the same scan, but available evidence did not establish that they share a cause. The popup loop should be reproduced and fixed independently from provider containment.

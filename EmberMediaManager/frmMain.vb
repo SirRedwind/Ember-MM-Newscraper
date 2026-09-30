@@ -14395,6 +14395,10 @@ Public Class frmMain
                 SetStatus(Master.eLang.GetString(644, "Cleaning Database..."))
             Case Enums.ScannerEventType.CurrentSource
                 SetStatus(String.Concat(String.Concat(Master.eLang.GetString(1131, "Scanning Source"), ":"), " ", eProgressValue.Message))
+            Case Enums.ScannerEventType.MediaInfoWarning
+                SetStatus(eProgressValue.Message)
+            Case Enums.ScannerEventType.MediaInfoWarningSummary
+                Notifications.NewNotification(Notifications.Type.Warning, "Media metadata warning", eProgressValue.Message)
             Case Enums.ScannerEventType.PreliminaryTasks
                 SetStatus(Master.eLang.GetString(116, "Performing Preliminary Tasks (Gathering Data)..."))
             Case Enums.ScannerEventType.Refresh_TVShow
@@ -15149,6 +15153,7 @@ Public Class frmMain
         Dim Args As Arguments = DirectCast(e.Argument, Arguments)
         Dim Cancelled As Boolean = False
         Dim DBScrapeMovie As New Database.DBElement(Enums.ContentType.Movie)
+        Dim mediaInfoContext As New MediaInfoOperationContext
 
         logger.Trace(String.Format("[Movie Scraper] [Start] Movies Count [{0}]", Args.ScrapeList.Count.ToString))
 
@@ -15211,7 +15216,11 @@ Public Class frmMain
             If Not Cancelled Then
                 If Master.eSettings.MovieScraperMetaDataScan AndAlso tScrapeItem.ScrapeModifiers.MainMeta Then
                     bwMovieScraper.ReportProgress(-3, String.Concat(Master.eLang.GetString(140, "Scanning Meta Data"), ":"))
-                    MediaInfo.UpdateMediaInfo(DBScrapeMovie)
+                    Dim previousFailureCount As Integer = mediaInfoContext.FailureCount
+                    MediaInfo.UpdateMediaInfo(DBScrapeMovie, mediaInfoContext)
+                    If mediaInfoContext.FailureCount > previousFailureCount Then
+                        bwMovieScraper.ReportProgress(-4, String.Format("Media metadata failed: {0} - continuing...", Path.GetFileName(DBScrapeMovie.Filename)))
+                    End If
                 End If
                 If bwMovieScraper.CancellationPending Then Exit For
 
@@ -15312,7 +15321,7 @@ Public Class frmMain
             End If
         Next
 
-        e.Result = New Results With {.DBElement = DBScrapeMovie, .ScrapeType = Args.ScrapeType, .Cancelled = bwMovieScraper.CancellationPending}
+        e.Result = New Results With {.DBElement = DBScrapeMovie, .ScrapeType = Args.ScrapeType, .Cancelled = bwMovieScraper.CancellationPending, .MediaInfoWarningCount = mediaInfoContext.FailureCount}
         logger.Trace(String.Format("[Movie Scraper] [Done] Scraping"))
     End Sub
 
@@ -15434,6 +15443,7 @@ Public Class frmMain
         Dim Args As Arguments = DirectCast(e.Argument, Arguments)
         Dim Cancelled As Boolean = False
         Dim DBScrapeEpisode As New Database.DBElement(Enums.ContentType.TVEpisode)
+        Dim mediaInfoContext As New MediaInfoOperationContext
 
         logger.Trace(String.Format("[TVEpisode] [Start] Episodes Count [{0}]", Args.ScrapeList.Count.ToString))
 
@@ -15488,7 +15498,11 @@ Public Class frmMain
 
             If Not Cancelled Then
                 If Master.eSettings.TVScraperMetaDataScan AndAlso tScrapeItem.ScrapeModifiers.EpisodeMeta Then
-                    MediaInfo.UpdateTVMediaInfo(DBScrapeEpisode)
+                    Dim previousFailureCount As Integer = mediaInfoContext.FailureCount
+                    MediaInfo.UpdateTVMediaInfo(DBScrapeEpisode, mediaInfoContext)
+                    If mediaInfoContext.FailureCount > previousFailureCount Then
+                        bwTVEpisodeScraper.ReportProgress(-4, String.Format("Media metadata failed: {0} - continuing...", Path.GetFileName(DBScrapeEpisode.Filename)))
+                    End If
                 End If
                 If bwTVEpisodeScraper.CancellationPending Then Exit For
 
@@ -15531,7 +15545,7 @@ Public Class frmMain
             logger.Trace(String.Concat("Ended scraping: ", OldEpisodeTitle))
         Next
 
-        e.Result = New Results With {.DBElement = DBScrapeEpisode, .ScrapeType = Args.ScrapeType, .Cancelled = bwTVEpisodeScraper.CancellationPending}
+        e.Result = New Results With {.DBElement = DBScrapeEpisode, .ScrapeType = Args.ScrapeType, .Cancelled = bwTVEpisodeScraper.CancellationPending, .MediaInfoWarningCount = mediaInfoContext.FailureCount}
         logger.Trace("Ended EPISODE scrape")
     End Sub
 
@@ -15629,6 +15643,7 @@ Public Class frmMain
         Dim Args As Arguments = DirectCast(e.Argument, Arguments)
         Dim Cancelled As Boolean = False
         Dim DBScrapeShow As New Database.DBElement(Enums.ContentType.TVShow)
+        Dim mediaInfoContext As New MediaInfoOperationContext
 
         logger.Trace(String.Format("[TVScraper] [Start] TV Shows Count [{0}]", Args.ScrapeList.Count.ToString))
 
@@ -15738,7 +15753,11 @@ Public Class frmMain
                 If tScrapeItem.ScrapeModifiers.withEpisodes AndAlso tScrapeItem.ScrapeModifiers.EpisodeMeta AndAlso Master.eSettings.TVScraperMetaDataScan Then
                     bwTVScraper.ReportProgress(-3, String.Concat(Master.eLang.GetString(140, "Scanning Meta Data"), ":"))
                     For Each tEpisode In DBScrapeShow.Episodes.Where(Function(f) f.FilenameSpecified)
-                        MediaInfo.UpdateTVMediaInfo(tEpisode)
+                        Dim previousFailureCount As Integer = mediaInfoContext.FailureCount
+                        MediaInfo.UpdateTVMediaInfo(tEpisode, mediaInfoContext)
+                        If mediaInfoContext.FailureCount > previousFailureCount Then
+                            bwTVScraper.ReportProgress(-4, String.Format("Media metadata failed: {0} - continuing...", Path.GetFileName(tEpisode.Filename)))
+                        End If
                     Next
                 End If
 
@@ -15754,7 +15773,7 @@ Public Class frmMain
             logger.Trace(String.Concat("Ended scraping: ", OldTitle))
         Next
 
-        e.Result = New Results With {.DBElement = DBScrapeShow, .ScrapeType = Args.ScrapeType, .Cancelled = bwTVScraper.CancellationPending}
+        e.Result = New Results With {.DBElement = DBScrapeShow, .ScrapeType = Args.ScrapeType, .Cancelled = bwTVScraper.CancellationPending, .MediaInfoWarningCount = mediaInfoContext.FailureCount}
         logger.Trace("Ended TV SHOW scrape")
     End Sub
 
@@ -15765,6 +15784,8 @@ Public Class frmMain
             DataGridView_Row_Update_Movie(CLng(e.UserState))
         ElseIf e.ProgressPercentage = -3 Then
             tslLoading.Text = e.UserState.ToString
+        ElseIf e.ProgressPercentage = -4 Then
+            SetStatus(e.UserState.ToString)
         Else
             tspbLoading.Value += e.ProgressPercentage
             SetStatus(e.UserState.ToString)
@@ -15791,6 +15812,8 @@ Public Class frmMain
             DataGridView_Row_Update_TVEpisode(CLng(e.UserState))
         ElseIf e.ProgressPercentage = -3 Then
             tslLoading.Text = e.UserState.ToString
+        ElseIf e.ProgressPercentage = -4 Then
+            SetStatus(e.UserState.ToString)
         Else
             tspbLoading.Value += e.ProgressPercentage
             SetStatus(e.UserState.ToString)
@@ -15817,6 +15840,8 @@ Public Class frmMain
             DataGridView_Row_Update_TVShow(CLng(e.UserState))
         ElseIf e.ProgressPercentage = -3 Then
             tslLoading.Text = e.UserState.ToString
+        ElseIf e.ProgressPercentage = -4 Then
+            SetStatus(e.UserState.ToString)
         Else
             tspbLoading.Value += e.ProgressPercentage
             SetStatus(e.UserState.ToString)
@@ -15831,6 +15856,7 @@ Public Class frmMain
                 logger.Trace("[Movie Scraper] [Cancelled] BackgroundWorker")
             Else
                 Dim Res As Results = DirectCast(e.Result, Results)
+                ShowMediaInfoWarningSummary(Res.MediaInfoWarningCount)
 
                 If Res.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso Not Res.Cancelled Then
                     Scraper_Finishing_Movie(Res.DBElement)
@@ -15898,6 +15924,7 @@ Public Class frmMain
                 logger.Trace("[TVEpisode Scraper] [Cancelled] BackgroundWorker")
             Else
                 Dim Res As Results = DirectCast(e.Result, Results)
+                ShowMediaInfoWarningSummary(Res.MediaInfoWarningCount)
 
                 If Res.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso Not Res.Cancelled Then
                     Scraper_Finishing_TVEpisode(Res.DBElement)
@@ -15964,6 +15991,7 @@ Public Class frmMain
                 logger.Trace("[TVShow Scraper] [Cancelled] BackgroundWorker")
             Else
                 Dim Res As Results = DirectCast(e.Result, Results)
+                ShowMediaInfoWarningSummary(Res.MediaInfoWarningCount)
 
                 If Res.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso Not Res.Cancelled Then
                     Scraper_Finishing_TVShow(Res.DBElement)
@@ -15987,6 +16015,15 @@ Public Class frmMain
             pnlCancel.Visible = False
             SetControlsEnabled(True)
         End Try
+    End Sub
+
+    Private Sub ShowMediaInfoWarningSummary(ByVal warningCount As Integer)
+        If warningCount > 0 Then
+            Notifications.NewNotification(
+                Notifications.Type.Warning,
+                "Media metadata warning",
+                String.Format("{0} media metadata warning{1}. See log for details.", warningCount, If(warningCount = 1, String.Empty, "s")))
+        End If
     End Sub
 
     Private Sub Scraper_Finishing_Movie(ByRef DBMovie As Database.DBElement)
@@ -18998,6 +19035,7 @@ Public Class frmMain
         Dim doFill As Boolean
         Dim fileInfo As String
         Dim IsTV As Boolean
+        Dim MediaInfoWarningCount As Integer
         Dim DBElement As Database.DBElement
         Dim MovieInSetPosters As List(Of MovieInSetPoster)
         Dim ScrapeOptions As Structures.ScrapeOptions
