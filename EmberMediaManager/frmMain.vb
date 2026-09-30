@@ -170,6 +170,7 @@ Public Class frmMain
     Private _SelectedScrapeType As String = String.Empty
     Private _SelectedScrapeTypeMode As String = String.Empty
     Private _SelectedContentType As String = String.Empty
+    Private _scrapeStartPending As Boolean = False
 
     Private oldStatus As String = String.Empty
 
@@ -1390,6 +1391,28 @@ Public Class frmMain
 #End Region 'Dialog
 
 #Region "Methods"
+
+    Private Function AnyPrimaryScraperIsBusy() As Boolean
+        Return bwMovieScraper.IsBusy OrElse
+            bwMovieSetScraper.IsBusy OrElse
+            bwTVScraper.IsBusy OrElse
+            bwTVSeasonScraper.IsBusy OrElse
+            bwTVEpisodeScraper.IsBusy
+    End Function
+
+    Private Function TryBeginPrimaryScrape() As Boolean
+        If _scrapeStartPending OrElse AnyPrimaryScraperIsBusy() Then
+            ShowScrapeAlreadyRunningMessage()
+            Return False
+        End If
+
+        _scrapeStartPending = True
+        Return True
+    End Function
+
+    Private Sub ShowScrapeAlreadyRunningMessage()
+        MessageBox.Show("A scrape is already running. Please wait for the current scrape to finish.", "Scrape in Progress", MessageBoxButtons.OK, MessageBoxIcon.Information)
+    End Sub
 
     Private Sub AboutToolStripMenuItem_Click(ByVal sender As Object, ByVal e As EventArgs) Handles mnuMainHelpAbout.Click
         Using dAbout As New dlgAbout
@@ -14418,6 +14441,9 @@ Public Class frmMain
     End Sub
 
     Private Sub Scraper_CreateList_Movie(ByVal sType As Enums.ScrapeType, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal ScrapeModifiers As Structures.ScrapeModifiers)
+        If Not TryBeginPrimaryScrape() Then Return
+
+        Try
         Dim DataRowList As New List(Of DataRow)
         Dim ScrapeList As New List(Of ScrapeItem)
 
@@ -14568,11 +14594,21 @@ Public Class frmMain
             Application.DoEvents()
             bwMovieScraper.WorkerSupportsCancellation = True
             bwMovieScraper.WorkerReportsProgress = True
+            If AnyPrimaryScraperIsBusy() Then
+                ShowScrapeAlreadyRunningMessage()
+                Return
+            End If
             bwMovieScraper.RunWorkerAsync(New Arguments With {.ScrapeOptions = ScrapeOptions, .ScrapeList = ScrapeList, .ScrapeType = sType})
         End If
+        Finally
+            _scrapeStartPending = False
+        End Try
     End Sub
 
     Private Sub Scraper_CreateList_Movieset(ByVal sType As Enums.ScrapeType, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal ScrapeModifiers As Structures.ScrapeModifiers)
+        If Not TryBeginPrimaryScrape() Then Return
+
+        Try
         Dim DataRowList As New List(Of DataRow)
         Dim ScrapeList As New List(Of ScrapeItem)
 
@@ -14709,11 +14745,21 @@ Public Class frmMain
             Application.DoEvents()
             bwMovieSetScraper.WorkerSupportsCancellation = True
             bwMovieSetScraper.WorkerReportsProgress = True
+            If AnyPrimaryScraperIsBusy() Then
+                ShowScrapeAlreadyRunningMessage()
+                Return
+            End If
             bwMovieSetScraper.RunWorkerAsync(New Arguments With {.ScrapeOptions = ScrapeOptions, .ScrapeList = ScrapeList, .ScrapeType = sType})
         End If
+        Finally
+            _scrapeStartPending = False
+        End Try
     End Sub
 
     Private Sub Scraper_CreateList_TVEpisode(ByVal sType As Enums.ScrapeType, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal ScrapeModifiers As Structures.ScrapeModifiers)
+        If Not TryBeginPrimaryScrape() Then Return
+
+        Try
         Dim DataRowList As New List(Of DataRow)
         Dim ScrapeList As New List(Of ScrapeItem)
 
@@ -14835,11 +14881,21 @@ Public Class frmMain
             Application.DoEvents()
             bwTVEpisodeScraper.WorkerSupportsCancellation = True
             bwTVEpisodeScraper.WorkerReportsProgress = True
+            If AnyPrimaryScraperIsBusy() Then
+                ShowScrapeAlreadyRunningMessage()
+                Return
+            End If
             bwTVEpisodeScraper.RunWorkerAsync(New Arguments With {.ScrapeOptions = ScrapeOptions, .ScrapeList = ScrapeList, .ScrapeType = sType})
         End If
+        Finally
+            _scrapeStartPending = False
+        End Try
     End Sub
 
     Private Sub Scraper_CreateList_TVSeason(ByVal sType As Enums.ScrapeType, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal ScrapeModifiers As Structures.ScrapeModifiers)
+        If Not TryBeginPrimaryScrape() Then Return
+
+        Try
         Dim DataRowList As New List(Of DataRow)
         Dim ScrapeList As New List(Of ScrapeItem)
 
@@ -14970,11 +15026,21 @@ Public Class frmMain
             Application.DoEvents()
             bwTVSeasonScraper.WorkerSupportsCancellation = True
             bwTVSeasonScraper.WorkerReportsProgress = True
+            If AnyPrimaryScraperIsBusy() Then
+                ShowScrapeAlreadyRunningMessage()
+                Return
+            End If
             bwTVSeasonScraper.RunWorkerAsync(New Arguments With {.ScrapeOptions = ScrapeOptions, .ScrapeList = ScrapeList, .ScrapeType = sType})
         End If
+        Finally
+            _scrapeStartPending = False
+        End Try
     End Sub
 
     Private Sub Scraper_CreateList_TVShow(ByVal sType As Enums.ScrapeType, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal ScrapeModifiers As Structures.ScrapeModifiers)
+        If Not TryBeginPrimaryScrape() Then Return
+
+        Try
         Dim DataRowList As New List(Of DataRow)
         Dim ScrapeList As New List(Of ScrapeItem)
 
@@ -15145,8 +15211,15 @@ Public Class frmMain
             Application.DoEvents()
             bwTVScraper.WorkerSupportsCancellation = True
             bwTVScraper.WorkerReportsProgress = True
+            If AnyPrimaryScraperIsBusy() Then
+                ShowScrapeAlreadyRunningMessage()
+                Return
+            End If
             bwTVScraper.RunWorkerAsync(New Arguments With {.ScrapeOptions = ScrapeOptions, .ScrapeList = ScrapeList, .ScrapeType = sType})
         End If
+        Finally
+            _scrapeStartPending = False
+        End Try
     End Sub
 
     Private Sub Scraper_DoWork_Movie(ByVal sender As Object, ByVal e As System.ComponentModel.DoWorkEventArgs) Handles bwMovieScraper.DoWork

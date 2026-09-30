@@ -30,6 +30,10 @@ Public Class dlgImgSelect
     Friend WithEvents bwImgDefaults As New System.ComponentModel.BackgroundWorker
     Friend WithEvents bwImgDownload As New System.ComponentModel.BackgroundWorker
 
+    Private _allowClose As Boolean = False
+    Private _closeRequested As Boolean = False
+    Private _pendingDialogResult As DialogResult = DialogResult.Cancel
+
     Public Delegate Sub LoadImage(ByVal sDescription As String, ByVal iIndex As Integer, ByVal isChecked As Boolean, poster As MediaContainers.Image, ByVal text As String)
     Public Delegate Sub Delegate_MeActivate()
 
@@ -180,6 +184,8 @@ Public Class dlgImgSelect
     Public Sub New()
         ' This call is required by the designer.
         InitializeComponent()
+        'Closing is deferred until the image workers have stopped.
+        btnCancel.DialogResult = DialogResult.None
         Left = Master.AppPos.Left + (Master.AppPos.Width - Width) \ 2
         Top = Master.AppPos.Top + (Master.AppPos.Height - Height) \ 2
         StartPosition = FormStartPosition.Manual
@@ -243,6 +249,8 @@ Public Class dlgImgSelect
     End Sub
 
     Private Sub dlgImgSelect_Shown(ByVal sender As Object, ByVal e As EventArgs) Handles Me.Shown
+        If _closeRequested Then Return
+
         Activate()
         lblStatus.Text = Master.eLang.GetString(953, "(Down)Loading Default Images...")
         pbStatus.Style = ProgressBarStyle.Marquee
@@ -251,7 +259,18 @@ Public Class dlgImgSelect
 
         bwImgDefaults.WorkerReportsProgress = False
         bwImgDefaults.WorkerSupportsCancellation = True
-        bwImgDefaults.RunWorkerAsync()
+        If Not bwImgDefaults.IsBusy Then
+            bwImgDefaults.RunWorkerAsync()
+        End If
+    End Sub
+
+    Private Sub dlgImgSelect_FormClosing(ByVal sender As Object, ByVal e As FormClosingEventArgs) Handles Me.FormClosing
+        If _allowClose Then Return
+
+        If bwImgDefaults.IsBusy OrElse bwImgDownload.IsBusy Then
+            e.Cancel = True
+            RequestDialogClose(DialogResult.Cancel)
+        End If
     End Sub
 
     Private Sub AddExtraImage(ByVal tTag As iTag)
@@ -531,20 +550,44 @@ Public Class dlgImgSelect
     End Sub
 
     Private Sub btnCancel_Click(ByVal sender As Object, ByVal e As EventArgs) Handles btnCancel.Click
-        If bwImgDefaults.IsBusy Then bwImgDefaults.CancelAsync()
-        If bwImgDownload.IsBusy Then bwImgDownload.CancelAsync()
+        RequestDialogClose(DialogResult.Cancel)
+    End Sub
 
+    Private Sub CancelImageWorkers()
+        If bwImgDefaults.IsBusy AndAlso bwImgDefaults.WorkerSupportsCancellation Then bwImgDefaults.CancelAsync()
+        If bwImgDownload.IsBusy AndAlso bwImgDownload.WorkerSupportsCancellation Then bwImgDownload.CancelAsync()
+    End Sub
+
+    Private Sub RequestDialogClose(ByVal result As DialogResult)
+        If Not _closeRequested Then
+            _closeRequested = True
+            _pendingDialogResult = result
+        End If
+
+        btnOK.Enabled = False
+        btnCancel.Enabled = False
         lblStatus.Text = Master.eLang.GetString(99, "Canceling All Processes...")
         pbStatus.Style = ProgressBarStyle.Marquee
         lblStatus.Visible = True
         pbStatus.Visible = True
 
-        While bwImgDefaults.IsBusy OrElse bwImgDownload.IsBusy
-            Application.DoEvents()
-            Threading.Thread.Sleep(50)
-        End While
+        CancelImageWorkers()
+        TryCompleteRequestedClose()
+    End Sub
 
-        DialogResult = DialogResult.Cancel
+    Private Sub TryCompleteRequestedClose()
+        If Not _closeRequested OrElse bwImgDefaults.IsBusy OrElse bwImgDownload.IsBusy Then Return
+
+        _allowClose = True
+        DialogResult = _pendingDialogResult
+    End Sub
+
+    Private Sub ShowImageWorkerError()
+        lblStatus.Text = "Unable to load images. See the log for details."
+        lblStatus.Visible = True
+        pbStatus.Visible = False
+        btnOK.Enabled = False
+        btnCancel.Enabled = True
     End Sub
 
     Private Sub btnExtrafanarts_Click(sender As Object, e As EventArgs) Handles btnExtrafanarts.Click
@@ -602,15 +645,22 @@ Public Class dlgImgSelect
     End Sub
 
     Private Sub bwImgDefaults_RunWorkerCompleted(ByVal sender As Object, ByVal e As System.ComponentModel.RunWorkerCompletedEventArgs) Handles bwImgDefaults.RunWorkerCompleted
-        If Not e.Cancelled Then
+        If e.Error IsNot Nothing Then
+            logger.Error(e.Error, "[dlgImgSelect] [Default Images]")
+            If Not _closeRequested Then ShowImageWorkerError()
+        ElseIf Not e.Cancelled AndAlso Not _closeRequested Then
             CreateTopImages()
 
             lblStatus.Text = Master.eLang.GetString(954, "(Down)Loading New Images...")
             pbStatus.Style = ProgressBarStyle.Continuous
             bwImgDownload.WorkerReportsProgress = True
             bwImgDownload.WorkerSupportsCancellation = True
-            bwImgDownload.RunWorkerAsync()
+            If Not bwImgDownload.IsBusy Then
+                bwImgDownload.RunWorkerAsync()
+            End If
         End If
+
+        TryCompleteRequestedClose()
     End Sub
 
     Private Sub bwImgDownload_DoWork(ByVal sender As Object, ByVal e As System.ComponentModel.DoWorkEventArgs) Handles bwImgDownload.DoWork
@@ -618,6 +668,8 @@ Public Class dlgImgSelect
     End Sub
 
     Private Sub bwImgDownload_ProgressChanged(ByVal sender As Object, ByVal e As System.ComponentModel.ProgressChangedEventArgs) Handles bwImgDownload.ProgressChanged
+        If _closeRequested Then Return
+
         If e.UserState.ToString = "progress" Then
             pbStatus.Value = e.ProgressPercentage
         ElseIf e.UserState.ToString = "max" Then
@@ -631,8 +683,15 @@ Public Class dlgImgSelect
     End Sub
 
     Private Sub bwImgDownload_RunWorkerCompleted(ByVal sender As Object, ByVal e As System.ComponentModel.RunWorkerCompletedEventArgs) Handles bwImgDownload.RunWorkerCompleted
-        lblStatus.Visible = False
-        pbStatus.Visible = False
+        If e.Error IsNot Nothing Then
+            logger.Error(e.Error, "[dlgImgSelect] [Candidate Images]")
+            If Not _closeRequested Then ShowImageWorkerError()
+        ElseIf Not _closeRequested Then
+            lblStatus.Visible = False
+            pbStatus.Visible = False
+        End If
+
+        TryCompleteRequestedClose()
     End Sub
 
     Private Sub ClearListImages()
@@ -1343,13 +1402,14 @@ Public Class dlgImgSelect
         pnlTopImages.Enabled = False
         pnlLoading.Visible = False
 
-        If bwImgDefaults.IsBusy Then bwImgDefaults.CancelAsync()
-        If bwImgDownload.IsBusy Then bwImgDownload.CancelAsync()
+        CancelImageWorkers()
 
         While bwImgDefaults.IsBusy OrElse bwImgDownload.IsBusy
             Application.DoEvents()
             Threading.Thread.Sleep(50)
         End While
+
+        If _closeRequested Then Return
 
         lblStatus.Text = Master.eLang.GetString(952, "Downloading Fullsize Image(s)...")
         pbStatus.Style = ProgressBarStyle.Marquee

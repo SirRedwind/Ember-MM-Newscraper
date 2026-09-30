@@ -177,6 +177,18 @@ The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c
 - **Solution:** `ScrapeData_TVShow` resets an operation-local identity signal at entry, sets it only after an earlier enabled provider returns a non-`Nothing` result containing usable unique IDs, and clears it on every exit. All three interactive identity providers consult that signal before opening a redundant fuzzy search. Their dialogs now provide an explicit **Skip Provider** action, distinct from Cancel: Skip returns `DialogResult.Ignore` and maps to `Result=Nothing, Cancelled=False`, while Cancel remains `Cancelled=True`. Search retry and manual provider-ID entry remain available. An OK result without a usable provider ID is also treated as a nonfatal no-result. No database, external API, provider-order, or scraper result-interface redesign is included.
 - **Known limitations / deferred follow-up:** Safe provider/API failures still require containment at their narrow request boundaries. If every enabled provider returns no result, `ScrapeData_TVShow` still uses its existing outer `True` return, which conflates terminal no-result with cancellation; that broader ambiguity is intentionally deferred.
 
+## Prevent overlapping scrapes and image-dialog worker disposal
+
+**Status: COMPLETED / VALIDATED.**
+
+- **Date:** 2026-09-30
+- **Problem / observed behavior:** Repeated Ctrl+I or another overlapping scrape command could reach one of Ember's shared scrape `BackgroundWorker` instances while it was already active, producing "This BackgroundWorker is currently busy and cannot run multiple tasks concurrently." A related reproduced failure occurred when `dlgImgSelect` was disposed while its default-image worker was still completing; `bwImgDefaults_RunWorkerCompleted` then failed inside `ToolStripProgressBar.Style` while accessing the disposed status-strip control.
+- **Affected operations:** Movie, movie set, TV show, TV season, and TV episode scraping share the same unguarded operation-start pattern and common image-selection dialog.
+- **Solution:** The five shared scrape-list boundaries now use one localized admission check covering all five primary scrape workers plus a short-lived pre-start latch. This rejects same-type and cross-type overlap before list construction or UI changes, while a second check immediately before each `RunWorkerAsync` protects the existing `Application.DoEvents` transition. `dlgImgSelect` now defers every cancellation/close path until its two image workers have stopped, centralizes cancellation, and prevents completion/progress callbacks from starting more work or touching dialog UI after closing begins. Worker errors are logged and contained inside the dialog.
+- **Runtime validation:** Repeated Ctrl+I during active TV-show and movie scrapes no longer started a duplicate worker or raised an exception, and repeated/cross-operation attempts did not destabilize Ember. Closing `dlgImgSelect` with either X or Alt+F4 during default-image loading completed without an exception, and Ember remained open and usable afterward.
+- **Behavior intentionally unchanged:** Scrape ordering, provider behavior, image selection and download behavior, database handling, and the existing placement of the image dialog remain unchanged.
+- **Deferred follow-up:** `dlgImgSelect.ShowDialog` still runs from scraper worker threads. Moving it to the main UI thread with an explicit owner and replacing the broader `Application.DoEvents` architecture are intentionally deferred.
+
 # Known / Deferred Issues
 
 ## Verified issues
