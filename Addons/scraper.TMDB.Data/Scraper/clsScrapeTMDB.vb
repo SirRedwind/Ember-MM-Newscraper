@@ -183,6 +183,35 @@ Public Class Scraper
         End Try
     End Function
 
+    Private Function ResolveTVRequest(Of T As Class)(ByVal request As Func(Of Task(Of T)), ByVal context As String) As T
+        Try
+            Dim APIResult As Task(Of T) = Task.Run(request)
+
+            If APIResult Is Nothing Then
+                _Logger.Error(String.Format("[TMDB_Data] [{0}] No API task returned", context))
+                Return Nothing
+            ElseIf APIResult.IsCanceled Then
+                Throw New TaskCanceledException(APIResult)
+            ElseIf APIResult.IsFaulted Then
+                Dim taskException As AggregateException = APIResult.Exception.Flatten()
+                For Each innerException As Exception In taskException.InnerExceptions
+                    If TypeOf innerException Is OperationCanceledException Then Throw New OperationCanceledException(innerException.Message, innerException)
+                Next
+
+                Dim originalException As Exception = If(taskException.InnerExceptions.Count > 0, taskException.InnerExceptions(0), taskException)
+                _Logger.Error(originalException, String.Format("[TMDB_Data] [{0}] Request failed", context))
+                Return Nothing
+            End If
+
+            Return APIResult.GetAwaiter().GetResult()
+        Catch ex As OperationCanceledException
+            Throw
+        Catch ex As Exception
+            _Logger.Error(ex, String.Format("[TMDB_Data] [{0}] Request failed", context))
+            Return Nothing
+        End Try
+    End Function
+
     Private Sub bwTMDB_DoWork(ByVal sender As Object, ByVal e As System.ComponentModel.DoWorkEventArgs) Handles bwTMDB.DoWork
         Dim Args As Arguments = DirectCast(e.Argument, Arguments)
         '' The rule is that if there is a tt is an IMDB otherwise is a TMDB
@@ -621,15 +650,13 @@ Public Class Scraper
         Dim nTVEpisode As New MediaContainers.EpisodeDetails
         Dim ShowInfo As TMDbLib.Objects.TvShows.TvShow
 
-        Dim showAPIResult As Task(Of TMDbLib.Objects.TvShows.TvShow) = Task.Run(Function() _client.GetTvShowAsync(showId))
-
-        ShowInfo = showAPIResult.Result
+        ShowInfo = ResolveTVRequest(Function() _client.GetTvShowAsync(showId), String.Format("GetInfo_TVEpisodeByAirDate/GetTvShow: tmdbID={0}, Language={1}", showId, If(_client IsNot Nothing, _client.DefaultLanguage, String.Empty)))
+        If ShowInfo Is Nothing OrElse ShowInfo.Seasons Is Nothing Then Return Nothing
 
         For Each aSeason As TMDbLib.Objects.Search.SearchTvSeason In ShowInfo.Seasons
-            Dim seasonAPIResult As Task(Of TMDbLib.Objects.TvShows.TvSeason)
-            seasonAPIResult = Task.Run(Function() _client.GetTvSeasonAsync(showId, aSeason.SeasonNumber, TMDbLib.Objects.TvShows.TvSeasonMethods.Credits Or TMDbLib.Objects.TvShows.TvSeasonMethods.ExternalIds))
-
-            Dim SeasonInfo As TMDbLib.Objects.TvShows.TvSeason = seasonAPIResult.Result
+            If aSeason Is Nothing Then Continue For
+            Dim SeasonInfo As TMDbLib.Objects.TvShows.TvSeason = ResolveTVRequest(Function() _client.GetTvSeasonAsync(showId, aSeason.SeasonNumber, TMDbLib.Objects.TvShows.TvSeasonMethods.Credits Or TMDbLib.Objects.TvShows.TvSeasonMethods.ExternalIds), String.Format("GetInfo_TVEpisodeByAirDate/GetTvSeason: tmdbID={0}, Season={1}, Language={2}", showId, aSeason.SeasonNumber, If(_client IsNot Nothing, _client.DefaultLanguage, String.Empty)))
+            If SeasonInfo Is Nothing OrElse SeasonInfo.Episodes Is Nothing Then Continue For
             Dim EpisodeList As IEnumerable(Of TMDbLib.Objects.Search.TvSeasonEpisode) = SeasonInfo.Episodes.Where(Function(f) CBool(f.AirDate = CDate(aired)))
             If EpisodeList IsNot Nothing AndAlso EpisodeList.Count = 1 Then
                 Return GetInfo_TVEpisode(showId, EpisodeList(0).SeasonNumber, EpisodeList(0).EpisodeNumber, filteredOptions)
@@ -643,14 +670,13 @@ Public Class Scraper
 
     Public Function GetInfo_TVEpisode(ByVal showId As Integer, ByVal seasonNumber As Integer, ByVal episodeNumber As Integer, ByRef filteredOptions As Structures.ScrapeOptions) As MediaContainers.EpisodeDetails
         _Fallback_TVEpisode = Nothing
-        Dim APIResult As Task(Of TMDbLib.Objects.TvShows.TvEpisode) = Task.Run(Function() _client.GetTvEpisodeAsync(showId, seasonNumber, episodeNumber, TMDbLib.Objects.TvShows.TvEpisodeMethods.Credits Or TMDbLib.Objects.TvShows.TvEpisodeMethods.ExternalIds))
+        Dim Result As TMDbLib.Objects.TvShows.TvEpisode = ResolveTVRequest(Function() _client.GetTvEpisodeAsync(showId, seasonNumber, episodeNumber, TMDbLib.Objects.TvShows.TvEpisodeMethods.Credits Or TMDbLib.Objects.TvShows.TvEpisodeMethods.ExternalIds), String.Format("GetInfo_TVEpisode: tmdbID={0}, Season={1}, Episode={2}, Language={3}", showId, seasonNumber, episodeNumber, If(_client IsNot Nothing, _client.DefaultLanguage, String.Empty)))
 
-        If APIResult Is Nothing OrElse APIResult.Result Is Nothing OrElse APIResult.Result.Id Is Nothing OrElse APIResult.Exception IsNot Nothing Then
+        If Result Is Nothing OrElse Result.Id Is Nothing Then
             _Logger.Error(String.Format("Can't scrape or episode not found: tmdbID={0}, Season{1}, Episode{2}", showId, seasonNumber, episodeNumber))
             Return Nothing
         End If
 
-        Dim Result As TMDbLib.Objects.TvShows.TvEpisode = APIResult.Result
         Dim nTVEpisode As New MediaContainers.EpisodeDetails With {.Scrapersource = "TMDB"}
 
         'IDs
@@ -762,14 +788,12 @@ Public Class Scraper
 
     Public Sub GetInfo_TVSeason(ByRef tvShow As MediaContainers.TVShow, ByVal showId As Integer, ByVal seasonNumber As Integer, ByRef scrapeModifiers As Structures.ScrapeModifiers, ByRef filteredOptions As Structures.ScrapeOptions)
         _Fallback_TVSeason = Nothing
-        Dim APIResult As Task(Of TMDbLib.Objects.TvShows.TvSeason) = Task.Run(Function() _client.GetTvSeasonAsync(showId, seasonNumber, TMDbLib.Objects.TvShows.TvSeasonMethods.Credits Or TMDbLib.Objects.TvShows.TvSeasonMethods.ExternalIds))
+        Dim Result As TMDbLib.Objects.TvShows.TvSeason = ResolveTVRequest(Function() _client.GetTvSeasonAsync(showId, seasonNumber, TMDbLib.Objects.TvShows.TvSeasonMethods.Credits Or TMDbLib.Objects.TvShows.TvSeasonMethods.ExternalIds), String.Format("GetInfo_TVSeason/TVShow: tmdbID={0}, Season={1}, Language={2}", showId, seasonNumber, If(_client IsNot Nothing, _client.DefaultLanguage, String.Empty)))
 
-        If APIResult Is Nothing OrElse APIResult.Result Is Nothing OrElse APIResult.Result.Id Is Nothing OrElse APIResult.Exception IsNot Nothing Then
+        If Result Is Nothing OrElse Result.Id Is Nothing Then
             _Logger.Error(String.Format("Can't scrape or season not found: ShowID={0}, Season={1}", showId, seasonNumber))
             Return
         End If
-
-        Dim Result As TMDbLib.Objects.TvShows.TvSeason = APIResult.Result
 
         If scrapeModifiers.withSeasons Then
             Dim nTVSeason As New MediaContainers.SeasonDetails With {.Scrapersource = "TMDB"}
@@ -827,14 +851,13 @@ Public Class Scraper
 
     Public Function GetInfo_TVSeason(ByVal showId As Integer, ByVal seasonNumber As Integer, ByRef filteredOptions As Structures.ScrapeOptions) As MediaContainers.SeasonDetails
         _Fallback_TVSeason = Nothing
-        Dim APIResult As Task(Of TMDbLib.Objects.TvShows.TvSeason) = Task.Run(Function() _client.GetTvSeasonAsync(showId, seasonNumber, TMDbLib.Objects.TvShows.TvSeasonMethods.Credits Or TMDbLib.Objects.TvShows.TvSeasonMethods.ExternalIds))
+        Dim Result As TMDbLib.Objects.TvShows.TvSeason = ResolveTVRequest(Function() _client.GetTvSeasonAsync(showId, seasonNumber, TMDbLib.Objects.TvShows.TvSeasonMethods.Credits Or TMDbLib.Objects.TvShows.TvSeasonMethods.ExternalIds), String.Format("GetInfo_TVSeason: tmdbID={0}, Season={1}, Language={2}", showId, seasonNumber, If(_client IsNot Nothing, _client.DefaultLanguage, String.Empty)))
 
-        If APIResult Is Nothing OrElse APIResult.Result Is Nothing OrElse APIResult.Result.Id Is Nothing OrElse APIResult.Exception IsNot Nothing Then
+        If Result Is Nothing OrElse Result.Id Is Nothing Then
             _Logger.Error(String.Format("Can't scrape or season not found: tmdbID={0}, Season={1}", showId, seasonNumber))
             Return Nothing
         End If
 
-        Dim Result As TMDbLib.Objects.TvShows.TvSeason = APIResult.Result
         Dim nTVSeason As New MediaContainers.SeasonDetails With {.Scrapersource = "TMDB"}
 
         'IDs
@@ -891,14 +914,13 @@ Public Class Scraper
 
         If bwTMDB.CancellationPending Then Return Nothing
 
-        Dim APIResult As Task(Of TMDbLib.Objects.TvShows.TvShow) = Task.Run(Function() _client.GetTvShowAsync(showId, TMDbLib.Objects.TvShows.TvShowMethods.ContentRatings Or TMDbLib.Objects.TvShows.TvShowMethods.Credits Or TMDbLib.Objects.TvShows.TvShowMethods.ExternalIds))
+        Dim Result As TMDbLib.Objects.TvShows.TvShow = ResolveTVRequest(Function() _client.GetTvShowAsync(showId, TMDbLib.Objects.TvShows.TvShowMethods.ContentRatings Or TMDbLib.Objects.TvShows.TvShowMethods.Credits Or TMDbLib.Objects.TvShows.TvShowMethods.ExternalIds), String.Format("GetInfo_TVShow: tmdbID={0}, Language={1}", showId, If(_client IsNot Nothing, _client.DefaultLanguage, String.Empty)))
 
-        If APIResult Is Nothing OrElse APIResult.Result Is Nothing OrElse Not APIResult.Result.Id > 0 OrElse APIResult.Exception IsNot Nothing Then
+        If Result Is Nothing OrElse Not Result.Id > 0 Then
             _Logger.Error(String.Format("Can't scrape or tv show not found: [{0}]", showId))
             Return Nothing
         End If
 
-        Dim Result As TMDbLib.Objects.TvShows.TvShow = APIResult.Result
         Dim nTVShow As New MediaContainers.TVShow With {.Scrapersource = "TMDB"}
 
         'IDs
@@ -1300,8 +1322,7 @@ Public Class Scraper
     Private Function RunFallback_TVEpisode(ByVal showId As Integer, ByVal seasonNumber As Integer, ByVal episodeNumber As Integer) As Boolean
         If Not _addonSettings.FallBackEng Then Return False
         If _Fallback_TVEpisode Is Nothing Then
-            Dim APIResultE = Task.Run(Function() _clientE.GetTvEpisodeAsync(showId, seasonNumber, episodeNumber, TMDbLib.Objects.TvShows.TvEpisodeMethods.Credits Or TMDbLib.Objects.TvShows.TvEpisodeMethods.ExternalIds))
-            _Fallback_TVEpisode = APIResultE.Result
+            _Fallback_TVEpisode = ResolveTVRequest(Function() _clientE.GetTvEpisodeAsync(showId, seasonNumber, episodeNumber, TMDbLib.Objects.TvShows.TvEpisodeMethods.Credits Or TMDbLib.Objects.TvShows.TvEpisodeMethods.ExternalIds), String.Format("RunFallback_TVEpisode: tmdbID={0}, Season={1}, Episode={2}, Language={3}", showId, seasonNumber, episodeNumber, If(_clientE IsNot Nothing, _clientE.DefaultLanguage, String.Empty)))
             Return _Fallback_TVEpisode IsNot Nothing
         Else
             Return True
@@ -1311,8 +1332,7 @@ Public Class Scraper
     Private Function RunFallback_TVSeason(ByVal showId As Integer, ByVal seasonNumber As Integer) As Boolean
         If Not _addonSettings.FallBackEng Then Return False
         If _Fallback_TVSeason Is Nothing Then
-            Dim APIResultE = Task.Run(Function() _clientE.GetTvSeasonAsync(showId, seasonNumber, TMDbLib.Objects.TvShows.TvSeasonMethods.Credits Or TMDbLib.Objects.TvShows.TvSeasonMethods.ExternalIds))
-            _Fallback_TVSeason = APIResultE.Result
+            _Fallback_TVSeason = ResolveTVRequest(Function() _clientE.GetTvSeasonAsync(showId, seasonNumber, TMDbLib.Objects.TvShows.TvSeasonMethods.Credits Or TMDbLib.Objects.TvShows.TvSeasonMethods.ExternalIds), String.Format("RunFallback_TVSeason: tmdbID={0}, Season={1}, Language={2}", showId, seasonNumber, If(_clientE IsNot Nothing, _clientE.DefaultLanguage, String.Empty)))
             Return _Fallback_TVSeason IsNot Nothing
         Else
             Return True
@@ -1322,8 +1342,7 @@ Public Class Scraper
     Private Function RunFallback_TVShow(ByVal showId As Integer) As Boolean
         If Not _addonSettings.FallBackEng Then Return False
         If _Fallback_TVShow Is Nothing Then
-            Dim APIResultE = Task.Run(Function() _clientE.GetTvShowAsync(showId, TMDbLib.Objects.TvShows.TvShowMethods.ContentRatings Or TMDbLib.Objects.TvShows.TvShowMethods.Credits Or TMDbLib.Objects.TvShows.TvShowMethods.ExternalIds))
-            _Fallback_TVShow = APIResultE.Result
+            _Fallback_TVShow = ResolveTVRequest(Function() _clientE.GetTvShowAsync(showId, TMDbLib.Objects.TvShows.TvShowMethods.ContentRatings Or TMDbLib.Objects.TvShows.TvShowMethods.Credits Or TMDbLib.Objects.TvShows.TvShowMethods.ExternalIds), String.Format("RunFallback_TVShow: tmdbID={0}, Language={1}", showId, If(_clientE IsNot Nothing, _clientE.DefaultLanguage, String.Empty)))
             Return _Fallback_TVShow IsNot Nothing
         Else
             Return True

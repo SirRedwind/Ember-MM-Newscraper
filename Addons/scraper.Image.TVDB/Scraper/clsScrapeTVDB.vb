@@ -80,19 +80,35 @@ Namespace TVDBs
             Dim alImagesContainer As New MediaContainers.SearchResultsContainer
 
             Try
+                If _TVDBApi Is Nothing OrElse _TVDBMirror Is Nothing Then
+                    _Logger.Warn("[TVDB_Image] [GetImages_TV] [Abort] TVDB API or mirror is not initialized")
+                    Return alImagesContainer
+                End If
+
                 Dim APIResult As Task(Of TVDB.Model.SeriesDetails) = Task.Run(Function() GetFullSeriesById(tvdbId, language))
                 If APIResult Is Nothing OrElse APIResult.Result Is Nothing Then
+                    _Logger.Warn(String.Format("[TVDB_Image] [GetImages_TV] [Abort] No result for TVDB ID {0}", tvdbId))
                     Return alImagesContainer
                 End If
                 Dim Results = APIResult.Result
 
                 If bwTVDB.CancellationPending Then Return alImagesContainer
 
+                Dim tSeries As TVDB.Model.Series = Nothing
+                If filteredModifiers.EpisodePoster Then
+                    Try
+                        tSeries = Results.Series
+                    Catch ex As Exception
+                        _Logger.Error(ex, String.Format("[TVDB_Image] [GetImages_TV] Failed to deserialize series for TVDB ID {0}, Language={1}", tvdbId, language))
+                        Return alImagesContainer
+                    End Try
+                End If
+
                 If Results.Banners IsNot Nothing Then
 
                     'EpisodePoster
-                    If filteredModifiers.EpisodePoster AndAlso Results.Series.Episodes IsNot Nothing Then
-                        For Each tEpisode As TVDB.Model.Episode In Results.Series.Episodes.Where(Function(f) f.PictureFilename IsNot Nothing)
+                    If filteredModifiers.EpisodePoster AndAlso tSeries IsNot Nothing AndAlso tSeries.Episodes IsNot Nothing Then
+                        For Each tEpisode As TVDB.Model.Episode In tSeries.Episodes.Where(Function(f) f IsNot Nothing AndAlso f.PictureFilename IsNot Nothing)
                             Dim img As New MediaContainers.Image With {
                                 .Episode = tEpisode.Number,
                                 .Height = CStr(tEpisode.ThumbHeight),
@@ -110,7 +126,7 @@ Namespace TVDBs
 
                     'MainBanner
                     If filteredModifiers.MainBanner Then
-                        For Each image As TVDB.Model.Banner In Results.Banners.Where(Function(f) f.Type = TVDB.Model.BannerTyp.series)
+                        For Each image As TVDB.Model.Banner In Results.Banners.Where(Function(f) f IsNot Nothing AndAlso f.Type = TVDB.Model.BannerTyp.series)
                             Dim img As New MediaContainers.Image With {
                                 .Height = "140",
                                 .LongLang = If(image.Language IsNot Nothing, Localization.Languages.Get_Name_By_Alpha2(image.Language), String.Empty),
@@ -129,7 +145,7 @@ Namespace TVDBs
 
                     'SeasonBanner
                     If filteredModifiers.SeasonBanner Then
-                        For Each image As TVDB.Model.Banner In Results.Banners.Where(Function(f) f.Type = TVDB.Model.BannerTyp.season AndAlso f.BannerPath.Contains("seasonswide"))
+                        For Each image As TVDB.Model.Banner In Results.Banners.Where(Function(f) f IsNot Nothing AndAlso f.Type = TVDB.Model.BannerTyp.season AndAlso Not String.IsNullOrEmpty(f.BannerPath) AndAlso f.BannerPath.Contains("seasonswide"))
                             Dim img As New MediaContainers.Image With {
                                 .Height = "140",
                                 .LongLang = If(image.Language IsNot Nothing, Localization.Languages.Get_Name_By_Alpha2(image.Language), String.Empty),
@@ -148,7 +164,7 @@ Namespace TVDBs
 
                     'MainFanart
                     If filteredModifiers.MainFanart Then
-                        For Each image As TVDB.Model.Banner In Results.Banners.Where(Function(f) f.Type = TVDB.Model.BannerTyp.fanart)
+                        For Each image As TVDB.Model.Banner In Results.Banners.Where(Function(f) f IsNot Nothing AndAlso f.Type = TVDB.Model.BannerTyp.fanart)
                             alImagesContainer.MainFanarts.Add(New MediaContainers.Image With {
                                                               .Height = StringUtils.StringToSize(image.Dimension).Height.ToString,
                                                               .LongLang = If(image.Language IsNot Nothing, Localization.Languages.Get_Name_By_Alpha2(image.Language), String.Empty),
@@ -166,7 +182,7 @@ Namespace TVDBs
 
                     'MainPoster / MainKeyart
                     If filteredModifiers.MainPoster OrElse filteredModifiers.MainKeyart Then
-                        For Each image As TVDB.Model.Banner In Results.Banners.Where(Function(f) f.Type = TVDB.Model.BannerTyp.poster)
+                        For Each image As TVDB.Model.Banner In Results.Banners.Where(Function(f) f IsNot Nothing AndAlso f.Type = TVDB.Model.BannerTyp.poster)
                             Dim img As New MediaContainers.Image With {
                                 .Height = StringUtils.StringToSize(image.Dimension).Height.ToString,
                                 .LongLang = If(image.Language IsNot Nothing, Localization.Languages.Get_Name_By_Alpha2(image.Language), String.Empty),
@@ -185,7 +201,7 @@ Namespace TVDBs
 
                     'SeasonPoster
                     If filteredModifiers.SeasonPoster Then
-                        For Each image As TVDB.Model.Banner In Results.Banners.Where(Function(f) f.Type = TVDB.Model.BannerTyp.season AndAlso Not f.BannerPath.Contains("seasonswide"))
+                        For Each image As TVDB.Model.Banner In Results.Banners.Where(Function(f) f IsNot Nothing AndAlso f.Type = TVDB.Model.BannerTyp.season AndAlso Not String.IsNullOrEmpty(f.BannerPath) AndAlso Not f.BannerPath.Contains("seasonswide"))
                             Dim img As New MediaContainers.Image With {
                                 .Height = "578",
                                 .LongLang = If(image.Language IsNot Nothing, Localization.Languages.Get_Name_By_Alpha2(image.Language), String.Empty),
@@ -215,28 +231,44 @@ Namespace TVDBs
             Dim alImagesContainer As New MediaContainers.SearchResultsContainer
 
             Try
+                If _TVDBApi Is Nothing OrElse _TVDBMirror Is Nothing Then
+                    _Logger.Warn("[TVDB_Image] [GetImages_TVEpisode] [Abort] TVDB API or mirror is not initialized")
+                    Return alImagesContainer
+                End If
+
                 Dim APIResult As Task(Of TVDB.Model.SeriesDetails) = Task.Run(Function() GetFullSeriesById(tvdbId, "en"))
                 If APIResult Is Nothing OrElse APIResult.Result Is Nothing Then
+                    _Logger.Warn(String.Format("[TVDB_Image] [GetImages_TVEpisode] [Abort] No result for TVDB ID {0}", tvdbId))
                     Return alImagesContainer
                 End If
                 Dim Results = APIResult.Result
 
                 If bwTVDB.CancellationPending Then Return alImagesContainer
 
+                Dim tSeries As TVDB.Model.Series = Nothing
+                If filteredModifiers.EpisodePoster Then
+                    Try
+                        tSeries = Results.Series
+                    Catch ex As Exception
+                        _Logger.Error(ex, String.Format("[TVDB_Image] [GetImages_TVEpisode] Failed to deserialize series for TVDB ID {0}, Language=en, Season={1}, Episode={2}", tvdbId, iSeason, iEpisode))
+                        Return alImagesContainer
+                    End Try
+                End If
+
                 'EpisodePoster
-                If filteredModifiers.EpisodePoster AndAlso Results.Series.Episodes IsNot Nothing Then
+                If filteredModifiers.EpisodePoster AndAlso tSeries IsNot Nothing AndAlso tSeries.Episodes IsNot Nothing Then
                     Dim ieEpisodes As IEnumerable(Of TVDB.Model.Episode) = Nothing
                     Select Case tEpisodeOrdering
                         Case Enums.EpisodeOrdering.Absolute
-                            ieEpisodes = Results.Series.Episodes.Where(Function(f) f.AbsoluteNumber = iEpisode)
+                            ieEpisodes = tSeries.Episodes.Where(Function(f) f IsNot Nothing AndAlso f.AbsoluteNumber = iEpisode)
                         Case Enums.EpisodeOrdering.DVD
-                            ieEpisodes = Results.Series.Episodes.Where(Function(f) f.DVDSeason = iSeason And f.DVDEpisodeNumber = iEpisode)
+                            ieEpisodes = tSeries.Episodes.Where(Function(f) f IsNot Nothing AndAlso f.DVDSeason = iSeason And f.DVDEpisodeNumber = iEpisode)
                         Case Enums.EpisodeOrdering.Standard
-                            ieEpisodes = Results.Series.Episodes.Where(Function(f) f.SeasonNumber = iSeason And f.Number = iEpisode)
+                            ieEpisodes = tSeries.Episodes.Where(Function(f) f IsNot Nothing AndAlso f.SeasonNumber = iSeason And f.Number = iEpisode)
                     End Select
 
                     If ieEpisodes IsNot Nothing Then
-                        For Each tEpisode As TVDB.Model.Episode In ieEpisodes.Where(Function(f) f.PictureFilename IsNot Nothing)
+                        For Each tEpisode As TVDB.Model.Episode In ieEpisodes.Where(Function(f) f IsNot Nothing AndAlso f.PictureFilename IsNot Nothing)
                             Dim img As New MediaContainers.Image With {
                                 .Episode = iEpisode,
                                 .Height = CStr(tEpisode.ThumbHeight),

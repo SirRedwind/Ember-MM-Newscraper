@@ -113,18 +113,29 @@ Public Class clsAPITMDB
         Dim alImagesContainer As New MediaContainers.SearchResultsContainer
 
         Try
+            If _client Is Nothing OrElse _client.Config Is Nothing OrElse _client.Config.Images Is Nothing OrElse String.IsNullOrEmpty(_client.Config.Images.BaseUrl) Then
+                logger.Warn("[TMDB_Image] [GetImages_TVShow] [Abort] TMDB client image configuration is not initialized")
+                Return alImagesContainer
+            End If
+
             Dim APIResult As Task(Of TMDbLib.Objects.TvShows.TvShow)
             APIResult = Task.Run(Function() _client.GetTvShowAsync(tmdbID, TMDbLib.Objects.TvShows.TvShowMethods.Images))
 
             If APIResult Is Nothing Then
+                logger.Warn(String.Format("[TMDB_Image] [GetImages_TVShow] [Abort] No API task for TMDB ID {0}", tmdbID))
                 Return alImagesContainer
             End If
 
             Dim Result As TMDbLib.Objects.TvShows.TvShow = APIResult.Result
+            If Result Is Nothing Then
+                logger.Warn(String.Format("[TMDB_Image] [GetImages_TVShow] [Abort] No result for TMDB ID {0}", tmdbID))
+                Return alImagesContainer
+            End If
 
             'MainFanart
-            If FilteredModifiers.MainFanart AndAlso Result.Images.Backdrops IsNot Nothing Then
+            If FilteredModifiers.MainFanart AndAlso Result.Images IsNot Nothing AndAlso Result.Images.Backdrops IsNot Nothing Then
                 For Each tImage In Result.Images.Backdrops
+                    If tImage Is Nothing Then Continue For
                     Dim newImage As New MediaContainers.Image With {
                         .Height = tImage.Height.ToString,
                         .Likes = 0,
@@ -142,8 +153,9 @@ Public Class clsAPITMDB
             End If
 
             'MainPoster / MainKeyart
-            If (FilteredModifiers.MainPoster OrElse FilteredModifiers.MainKeyart) AndAlso Result.Images.Posters IsNot Nothing Then
+            If (FilteredModifiers.MainPoster OrElse FilteredModifiers.MainKeyart) AndAlso Result.Images IsNot Nothing AndAlso Result.Images.Posters IsNot Nothing Then
                 For Each tImage In Result.Images.Posters
+                    If tImage Is Nothing Then Continue For
                     Dim newImage As New MediaContainers.Image With {
                         .Height = tImage.Height.ToString,
                         .Likes = 0,
@@ -163,15 +175,21 @@ Public Class clsAPITMDB
             'SeasonPoster
             If (FilteredModifiers.SeasonPoster OrElse FilteredModifiers.EpisodePoster) AndAlso Result.Seasons IsNot Nothing Then
                 For Each tSeason In Result.Seasons
+                    If tSeason Is Nothing Then Continue For
                     Dim APIResult_Season As Task(Of TMDbLib.Objects.TvShows.TvSeason)
                     APIResult_Season = Task.Run(Function() _client.GetTvSeasonAsync(tmdbID, tSeason.SeasonNumber, TMDbLib.Objects.TvShows.TvSeasonMethods.Images))
 
                     If APIResult_Season IsNot Nothing Then
                         Dim Result_Season As TMDbLib.Objects.TvShows.TvSeason = APIResult_Season.Result
+                        If Result_Season Is Nothing Then
+                            logger.Warn(String.Format("[TMDB_Image] [GetImages_TVShow] No result for TMDB ID {0}, season {1}", tmdbID, tSeason.SeasonNumber))
+                            Continue For
+                        End If
 
                         'SeasonPoster
-                        If FilteredModifiers.SeasonPoster AndAlso Result_Season.Images.Posters IsNot Nothing Then
+                        If FilteredModifiers.SeasonPoster AndAlso Result_Season.Images IsNot Nothing AndAlso Result_Season.Images.Posters IsNot Nothing Then
                             For Each tImage In Result_Season.Images.Posters
+                                If tImage Is Nothing Then Continue For
                                 Dim newImage As New MediaContainers.Image With {
                                     .Height = tImage.Height.ToString,
                                     .Likes = 0,
@@ -191,6 +209,7 @@ Public Class clsAPITMDB
 
                         If FilteredModifiers.EpisodePoster AndAlso Result_Season.Episodes IsNot Nothing Then
                             For Each tEpisode In Result_Season.Episodes
+                                If tEpisode Is Nothing Then Continue For
 
                                 'EpisodePoster
                                 If FilteredModifiers.EpisodePoster AndAlso tEpisode.StillPath IsNot Nothing Then
@@ -221,18 +240,29 @@ Public Class clsAPITMDB
         Dim alImagesContainer As New MediaContainers.SearchResultsContainer
 
         Try
+            If _client Is Nothing OrElse _client.Config Is Nothing OrElse _client.Config.Images Is Nothing OrElse String.IsNullOrEmpty(_client.Config.Images.BaseUrl) Then
+                logger.Warn("[TMDB_Image] [GetImages_TVEpisode] [Abort] TMDB client image configuration is not initialized")
+                Return alImagesContainer
+            End If
+
             Dim Results As TMDbLib.Objects.General.StillImages = Nothing
             Dim APIResult As Task(Of TMDbLib.Objects.General.StillImages)
             APIResult = Task.Run(Function() _client.GetTvEpisodeImagesAsync(tmdbID, iSeason, iEpisode))
+            If APIResult Is Nothing Then
+                logger.Warn(String.Format("[TMDB_Image] [GetImages_TVEpisode] [Abort] No API task for TMDB ID {0}, S{1}E{2}", tmdbID, iSeason, iEpisode))
+                Return alImagesContainer
+            End If
             Results = APIResult.Result
 
             If Results Is Nothing Then
+                logger.Warn(String.Format("[TMDB_Image] [GetImages_TVEpisode] [Abort] No result for TMDB ID {0}, S{1}E{2}", tmdbID, iSeason, iEpisode))
                 Return alImagesContainer
             End If
 
             'EpisodePoster
             If FilteredModifiers.EpisodePoster AndAlso Results.Stills IsNot Nothing Then
                 For Each tImage In Results.Stills
+                    If tImage Is Nothing Then Continue For
                     Dim newImage As New MediaContainers.Image With {
                         .Episode = iEpisode,
                         .Height = tImage.Height.ToString,
