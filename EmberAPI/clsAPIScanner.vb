@@ -1838,18 +1838,25 @@ Public Class Scanner
     End Sub
 
     Private Sub bwPrelim_RunWorkerCompleted(ByVal sender As Object, ByVal e As System.ComponentModel.RunWorkerCompletedEventArgs) Handles bwPrelim.RunWorkerCompleted
-        If Not e.Cancelled Then
-            Dim Args As Arguments = DirectCast(e.Result, Arguments)
-            If Args.Scan.Movies Then
-                Dim params As New List(Of Object)(New Object() {False, False, False, True, Args.SourceIDs})
-                ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.AfterUpdateDB_Movie, params, Nothing)
+        Try
+            If e.Error IsNot Nothing Then
+                logger.Error(e.Error, "bwPrelim_RunWorkerCompleted")
+            ElseIf e.Cancelled Then
+                logger.Trace("[Scanner] [Cancelled]")
+            Else
+                Dim Args As Arguments = DirectCast(e.Result, Arguments)
+                If Args.Scan.Movies Then
+                    Dim params As New List(Of Object)(New Object() {False, False, False, True, Args.SourceIDs})
+                    ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.AfterUpdateDB_Movie, params, Nothing)
+                End If
+                If Args.Scan.TV Then
+                    Dim params As New List(Of Object)(New Object() {False, False, False, True, Args.SourceIDs})
+                    ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.AfterUpdateDB_TV, params, Nothing)
+                End If
             End If
-            If Args.Scan.TV Then
-                Dim params As New List(Of Object)(New Object() {False, False, False, True, Args.SourceIDs})
-                ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.AfterUpdateDB_TV, params, Nothing)
-            End If
+        Finally
             RaiseEvent ProgressUpdate(New ProgressValue With {.EventType = Enums.ScannerEventType.ScannerEnded})
-        End If
+        End Try
     End Sub
 
 #End Region 'Methods

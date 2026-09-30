@@ -3900,10 +3900,28 @@ Public Class frmMain
     End Sub
 
     Private Sub Database_Clean_RunWorkerCompleted(ByVal sender As Object, ByVal e As System.ComponentModel.RunWorkerCompletedEventArgs) Handles bwCleanDB.RunWorkerCompleted
-        SetStatus(String.Empty)
-        tspbLoading.Visible = False
-
-        DataGridView_FillList_Main(True, True, True)
+        Dim SuccessRefreshCompleted As Boolean = False
+        Try
+            If e.Error IsNot Nothing Then
+                logger.Error(e.Error, "Database_Clean")
+            ElseIf e.Cancelled Then
+                logger.Trace("[Database Clean] [Cancelled]")
+            Else
+                DataGridView_FillList_Main(True, True, True)
+                SuccessRefreshCompleted = True
+            End If
+        Finally
+            SetStatus(String.Empty)
+            tslLoading.Visible = False
+            tspbLoading.Visible = False
+            tspbLoading.Value = 0
+            If Not SuccessRefreshCompleted Then
+                Filter_Enable_Movie(True)
+                Filter_Enable_Movieset(True)
+                Filter_Enable_TVShow(True)
+                SetControlsEnabled(True)
+            End If
+        End Try
     End Sub
 
     Private Function DataGridView_CheckColumnHide_Movie(ByVal ColumnName As String) As Boolean
@@ -15806,27 +15824,29 @@ Public Class frmMain
     End Sub
 
     Private Sub Scraper_RunWorkerCompleted_Movie(ByVal sender As Object, ByVal e As System.ComponentModel.RunWorkerCompletedEventArgs) Handles bwMovieScraper.RunWorkerCompleted
-        Dim Res As Results = DirectCast(e.Result, Results)
-
-        If Res.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso Not Res.Cancelled Then
-            Scraper_Finishing_Movie(Res.DBElement)
-        ElseIf Res.Cancelled Then
-            'Reload last partially scraped Movie from disk to get clean informations in DB
-            ReloadContent_Movie(Res.DBElement.ID, False, True)
-            tslLoading.Visible = False
-            tspbLoading.Visible = False
-            btnCancel.Visible = False
-            lblCanceling.Visible = False
-            prbCanceling.Visible = False
-            pnlCancel.Visible = False
-            SetControlsEnabled(True)
-        Else
-            DataGridView_FillList_Main(False, True, False)
-            If dgvMovies.SelectedRows.Count > 0 Then
-                DataGridView_Row_Select_Movie(dgvMovies.SelectedRows(0).Index)
+        Try
+            If e.Error IsNot Nothing Then
+                logger.Error(e.Error, "Scraper_RunWorkerCompleted_Movie")
+            ElseIf e.Cancelled Then
+                logger.Trace("[Movie Scraper] [Cancelled] BackgroundWorker")
             Else
-                InfoScreen_Clear()
+                Dim Res As Results = DirectCast(e.Result, Results)
+
+                If Res.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso Not Res.Cancelled Then
+                    Scraper_Finishing_Movie(Res.DBElement)
+                ElseIf Res.Cancelled Then
+                    'Reload last partially scraped Movie from disk to get clean informations in DB
+                    ReloadContent_Movie(Res.DBElement.ID, False, True)
+                Else
+                    DataGridView_FillList_Main(False, True, False)
+                    If dgvMovies.SelectedRows.Count > 0 Then
+                        DataGridView_Row_Select_Movie(dgvMovies.SelectedRows(0).Index)
+                    Else
+                        InfoScreen_Clear()
+                    End If
+                End If
             End If
+        Finally
             tslLoading.Visible = False
             tspbLoading.Visible = False
             btnCancel.Visible = False
@@ -15834,30 +15854,32 @@ Public Class frmMain
             prbCanceling.Visible = False
             pnlCancel.Visible = False
             SetControlsEnabled(True)
-        End If
+        End Try
     End Sub
 
     Private Sub Scraper_RunWorkerCompleted_Movieset(ByVal sender As Object, ByVal e As System.ComponentModel.RunWorkerCompletedEventArgs) Handles bwMovieSetScraper.RunWorkerCompleted
-        Dim Res As Results = DirectCast(e.Result, Results)
-
-        If Res.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso Not Res.Cancelled Then
-            Scraper_Finishing_Movieset(Res.DBElement)
-        ElseIf Res.Cancelled Then
-            'Reload last partially scraped MovieSet from disk to get clean informations in DB
-            ReloadContent_Movieset(Res.DBElement.ID)
-            tslLoading.Visible = False
-            tspbLoading.Visible = False
-            btnCancel.Visible = False
-            lblCanceling.Visible = False
-            prbCanceling.Visible = False
-            pnlCancel.Visible = False
-            SetControlsEnabled(True)
-        Else
-            If dgvMovieSets.SelectedRows.Count > 0 Then
-                DataGridView_Row_Select_Movieset(dgvMovieSets.SelectedRows(0).Index)
+        Try
+            If e.Error IsNot Nothing Then
+                logger.Error(e.Error, "Scraper_RunWorkerCompleted_Movieset")
+            ElseIf e.Cancelled Then
+                logger.Trace("[MovieSet Scraper] [Cancelled] BackgroundWorker")
             Else
-                InfoScreen_Clear()
+                Dim Res As Results = DirectCast(e.Result, Results)
+
+                If Res.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso Not Res.Cancelled Then
+                    Scraper_Finishing_Movieset(Res.DBElement)
+                ElseIf Res.Cancelled Then
+                    'Reload last partially scraped MovieSet from disk to get clean informations in DB
+                    ReloadContent_Movieset(Res.DBElement.ID)
+                Else
+                    If dgvMovieSets.SelectedRows.Count > 0 Then
+                        DataGridView_Row_Select_Movieset(dgvMovieSets.SelectedRows(0).Index)
+                    Else
+                        InfoScreen_Clear()
+                    End If
+                End If
             End If
+        Finally
             tslLoading.Visible = False
             tspbLoading.Visible = False
             btnCancel.Visible = False
@@ -15865,30 +15887,32 @@ Public Class frmMain
             prbCanceling.Visible = False
             pnlCancel.Visible = False
             SetControlsEnabled(True)
-        End If
+        End Try
     End Sub
 
     Private Sub Scraper_RunWorkerCompleted_TVEpisode(ByVal sender As Object, ByVal e As System.ComponentModel.RunWorkerCompletedEventArgs) Handles bwTVEpisodeScraper.RunWorkerCompleted
-        Dim Res As Results = DirectCast(e.Result, Results)
-
-        If Res.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso Not Res.Cancelled Then
-            Scraper_Finishing_TVEpisode(Res.DBElement)
-        ElseIf Res.Cancelled Then
-            'Reload last partially scraped Episode from disk to get clean informations in DB
-            ReloadContent_TVEpisode(Res.DBElement.ID, False, True)
-            tslLoading.Visible = False
-            tspbLoading.Visible = False
-            btnCancel.Visible = False
-            lblCanceling.Visible = False
-            prbCanceling.Visible = False
-            pnlCancel.Visible = False
-            SetControlsEnabled(True)
-        Else
-            If dgvTVEpisodes.SelectedRows.Count > 0 Then
-                DataGridView_Row_Select_TVEpisode(dgvTVShows.SelectedRows(0).Index)
+        Try
+            If e.Error IsNot Nothing Then
+                logger.Error(e.Error, "Scraper_RunWorkerCompleted_TVEpisode")
+            ElseIf e.Cancelled Then
+                logger.Trace("[TVEpisode Scraper] [Cancelled] BackgroundWorker")
             Else
-                InfoScreen_Clear()
+                Dim Res As Results = DirectCast(e.Result, Results)
+
+                If Res.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso Not Res.Cancelled Then
+                    Scraper_Finishing_TVEpisode(Res.DBElement)
+                ElseIf Res.Cancelled Then
+                    'Reload last partially scraped Episode from disk to get clean informations in DB
+                    ReloadContent_TVEpisode(Res.DBElement.ID, False, True)
+                Else
+                    If dgvTVEpisodes.SelectedRows.Count > 0 Then
+                        DataGridView_Row_Select_TVEpisode(dgvTVShows.SelectedRows(0).Index)
+                    Else
+                        InfoScreen_Clear()
+                    End If
+                End If
             End If
+        Finally
             tslLoading.Visible = False
             tspbLoading.Visible = False
             btnCancel.Visible = False
@@ -15896,30 +15920,32 @@ Public Class frmMain
             prbCanceling.Visible = False
             pnlCancel.Visible = False
             SetControlsEnabled(True)
-        End If
+        End Try
     End Sub
 
     Private Sub Scraper_RunWorkerCompleted_TVSeason(ByVal sender As Object, ByVal e As System.ComponentModel.RunWorkerCompletedEventArgs) Handles bwTVSeasonScraper.RunWorkerCompleted
-        Dim Res As Results = DirectCast(e.Result, Results)
-
-        If Res.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso Not Res.Cancelled Then
-            Scraper_Finishing_TVSeason(Res.DBElement)
-        ElseIf Res.Cancelled Then
-            'Reload last partially scraped TVSeason from disk to get clean informations in DB
-            ReloadContent_TVSeason(Res.DBElement.ID, False, True, False)
-            tslLoading.Visible = False
-            tspbLoading.Visible = False
-            btnCancel.Visible = False
-            lblCanceling.Visible = False
-            prbCanceling.Visible = False
-            pnlCancel.Visible = False
-            SetControlsEnabled(True)
-        Else
-            If dgvTVSeasons.SelectedRows.Count > 0 Then
-                DataGridView_Row_Select_TVSeason(dgvTVSeasons.SelectedRows(0).Index)
+        Try
+            If e.Error IsNot Nothing Then
+                logger.Error(e.Error, "Scraper_RunWorkerCompleted_TVSeason")
+            ElseIf e.Cancelled Then
+                logger.Trace("[TVSeason Scraper] [Cancelled] BackgroundWorker")
             Else
-                InfoScreen_Clear()
+                Dim Res As Results = DirectCast(e.Result, Results)
+
+                If Res.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso Not Res.Cancelled Then
+                    Scraper_Finishing_TVSeason(Res.DBElement)
+                ElseIf Res.Cancelled Then
+                    'Reload last partially scraped TVSeason from disk to get clean informations in DB
+                    ReloadContent_TVSeason(Res.DBElement.ID, False, True, False)
+                Else
+                    If dgvTVSeasons.SelectedRows.Count > 0 Then
+                        DataGridView_Row_Select_TVSeason(dgvTVSeasons.SelectedRows(0).Index)
+                    Else
+                        InfoScreen_Clear()
+                    End If
+                End If
             End If
+        Finally
             tslLoading.Visible = False
             tspbLoading.Visible = False
             btnCancel.Visible = False
@@ -15927,30 +15953,32 @@ Public Class frmMain
             prbCanceling.Visible = False
             pnlCancel.Visible = False
             SetControlsEnabled(True)
-        End If
+        End Try
     End Sub
 
     Private Sub Scraper_RunWorkerCompleted_TVShow(ByVal sender As Object, ByVal e As System.ComponentModel.RunWorkerCompletedEventArgs) Handles bwTVScraper.RunWorkerCompleted
-        Dim Res As Results = DirectCast(e.Result, Results)
-
-        If Res.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso Not Res.Cancelled Then
-            Scraper_Finishing_TVShow(Res.DBElement)
-        ElseIf Res.Cancelled Then
-            'Reload last partially scraped TVShow from disk to get clean informations in DB
-            ReloadContent_TVShow(Res.DBElement.ID, False, True, True)
-            tslLoading.Visible = False
-            tspbLoading.Visible = False
-            btnCancel.Visible = False
-            lblCanceling.Visible = False
-            prbCanceling.Visible = False
-            pnlCancel.Visible = False
-            SetControlsEnabled(True)
-        Else
-            If dgvTVShows.SelectedRows.Count > 0 Then
-                DataGridView_Row_Select_TVShow(dgvTVShows.SelectedRows(0).Index)
+        Try
+            If e.Error IsNot Nothing Then
+                logger.Error(e.Error, "Scraper_RunWorkerCompleted_TVShow")
+            ElseIf e.Cancelled Then
+                logger.Trace("[TVShow Scraper] [Cancelled] BackgroundWorker")
             Else
-                InfoScreen_Clear()
+                Dim Res As Results = DirectCast(e.Result, Results)
+
+                If Res.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso Not Res.Cancelled Then
+                    Scraper_Finishing_TVShow(Res.DBElement)
+                ElseIf Res.Cancelled Then
+                    'Reload last partially scraped TVShow from disk to get clean informations in DB
+                    ReloadContent_TVShow(Res.DBElement.ID, False, True, True)
+                Else
+                    If dgvTVShows.SelectedRows.Count > 0 Then
+                        DataGridView_Row_Select_TVShow(dgvTVShows.SelectedRows(0).Index)
+                    Else
+                        InfoScreen_Clear()
+                    End If
+                End If
             End If
+        Finally
             tslLoading.Visible = False
             tspbLoading.Visible = False
             btnCancel.Visible = False
@@ -15958,7 +15986,7 @@ Public Class frmMain
             prbCanceling.Visible = False
             pnlCancel.Visible = False
             SetControlsEnabled(True)
-        End If
+        End Try
     End Sub
 
     Private Sub Scraper_Finishing_Movie(ByRef DBMovie As Database.DBElement)
