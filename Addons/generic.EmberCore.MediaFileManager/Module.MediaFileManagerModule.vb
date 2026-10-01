@@ -547,7 +547,6 @@ Public Class FileManagerExternalModule
                                 End If
                             Next
                             If Not _MySettings.TeraCopy Then ShowBatchOutcomeNotification(doMove, successfulItems, failedItems, cancelledItems)
-                            If Not _MySettings.TeraCopy AndAlso doMove Then ModulesManager.Instance.RuntimeObjects.InvokeLoadMedia(New Structures.ScanOrClean With {.Movies = True})
                         ElseIf ContentType = Enums.ContentType.TVShow Then
                             Dim FileDelete As New FileUtils.Delete
                             For Each tShowID As Long In MediaToWork
@@ -581,7 +580,6 @@ Public Class FileManagerExternalModule
                                 End If
                             Next
                             If Not _MySettings.TeraCopy Then ShowBatchOutcomeNotification(doMove, successfulItems, failedItems, cancelledItems)
-                            If Not _MySettings.TeraCopy AndAlso doMove Then ModulesManager.Instance.RuntimeObjects.InvokeLoadMedia(New Structures.ScanOrClean With {.TV = True})
                         End If
                         If _MySettings.TeraCopy Then mTeraCopy.RunTeraCopy()
                     End If
