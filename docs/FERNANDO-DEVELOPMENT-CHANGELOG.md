@@ -242,6 +242,16 @@ The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c
 - **Runtime validation:** Moving an item between configured library locations completed successfully, removed the old database entry, and no orphaned `InvokeLoadMedia` / `NullReferenceException` followed. A later manual **Update Library** scan rediscovered the moved item correctly, while the existing move-safety behavior remained intact.
 - **Compatibility scope:** The now-unused `_LoadMedia`, `DelegateLoadMedia`, and `InvokeLoadMedia` API members remain temporarily in EmberAPI for addon/API compatibility. `OpenImageViewer`, scanner behavior, TeraCopy, copy behavior, source membership, and the MediaFileManager move-safety logic are unchanged.
 
+## Make duplicate-image loop capture explicit
+
+**Status: COMPLETED / VALIDATED.**
+
+- **Date:** 2026-10-01
+- **Warning:** `BC42324` reported that the reverse-loop variable in `Images.FindDuplicateImages` was captured by a LINQ lambda.
+- **Assessment:** The existing code was behaviorally safe because `Enumerable.Any` executes its predicate synchronously before the loop advances. The shared captured loop variable therefore still held the current index whenever the predicate ran.
+- **Maintenance change:** Copy the loop value to an explicit `Integer` local and use that stable index consistently in the predicate, logging, and duplicate marker assignment. This removes compiler ambiguity and protects the code if predicate execution is made deferred in the future without changing duplicate detection, tolerance, ordering, or removal behavior.
+- **Supporting prior art:** Nagten commit `6f4d3deb16ef7c286fae6aaea29d353e9ff57914` made the equivalent warning cleanup.
+
 # Known / Deferred Issues
 
 ## Verified issues
