@@ -590,8 +590,9 @@ Public Class FileFolderRenamer
         End If
 
         'Rating
-        If _DBElement.Movie.RatingSpecified Then
-            MovieFile.Rating = _DBElement.Movie.Rating
+        Dim rating = _DBElement.Movie.Ratings.GetDefaultRating()
+        If rating IsNot Nothing AndAlso rating.ValueSpecified Then
+            MovieFile.Rating = rating.ValueNormalized.ToString(Globalization.CultureInfo.InvariantCulture)
         End If
 
         'SortTitle
@@ -806,8 +807,9 @@ Public Class FileFolderRenamer
 
         'Rating
         If Not EpisodeFile.IsMultiEpisode Then
-            If _DBElement.TVEpisode.RatingSpecified Then
-                EpisodeFile.Rating = _DBElement.TVEpisode.Rating
+            Dim rating = _DBElement.TVEpisode.Ratings.GetDefaultRating()
+            If rating IsNot Nothing AndAlso rating.ValueSpecified Then
+                EpisodeFile.Rating = rating.ValueNormalized.ToString(Globalization.CultureInfo.InvariantCulture)
             End If
         Else
             EpisodeFile.Rating = String.Empty
@@ -982,8 +984,9 @@ Public Class FileFolderRenamer
         End If
 
         'Rating
-        If _DBElement.TVShow.RatingSpecified Then
-            ShowFile.Rating = _DBElement.TVShow.Rating
+        Dim rating = _DBElement.TVShow.Ratings.GetDefaultRating()
+        If rating IsNot Nothing AndAlso rating.ValueSpecified Then
+            ShowFile.Rating = rating.ValueNormalized.ToString(Globalization.CultureInfo.InvariantCulture)
         End If
 
         'SortTitle

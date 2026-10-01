@@ -281,6 +281,17 @@ The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c
 - **Compatibility:** The obsolete `RatingSpecified` / `VotesSpecified` properties remain intact because `XmlSerializer` uses them to control the legacy `<rating>` and `<votes>` nodes.
 - **Behavior:** The expanded predicate preserves the existing legacy-node and digit-grouping conditions. Modern `<ratings>` serialization, normalization, and deserialization are unchanged.
 
+## Correct BulkRename rating selection
+
+**Status: COMPLETED / VALIDATED.**
+
+- **Date:** 2026-10-01
+- **Warning cleanup and behavior correction:** Replace the three obsolete media-container `RatingSpecified` checks in movie, TV-episode, and TV-show rename data with the selected/default `RatingDetails` value.
+- **Correct semantics:** The `$P` token means rating and no longer depends on a vote count or the unrelated legacy NFO `RatingVotesWriteNode` setting. BulkRename has no votes token.
+- **Locale safety:** Store the normalized rating in `FileRename.Rating` using invariant culture so a comma-decimal value such as `7,3` cannot later be parsed as `73` by BulkRename's invariant parser.
+- **Preserved behavior:** Multi-episode files continue to clear the rating explicitly, and `$P` expansion and final one-decimal formatting are unchanged.
+- **Controlled validation:** Rating-plus-votes produced `7.3` with legacy NFO nodes both enabled and disabled, rating-without-votes also produced `7.3`, no rating remained empty, and multi-episode rating remained intentionally empty. Under `de-DE`, invariant storage and parsing preserved numeric `7.3` and eliminated the former `7,3`-to-`73` corruption. The existing final `$P` formatting remains culture-sensitive and therefore displays `7,3` under `de-DE`; changing that filename-format behavior is intentionally deferred.
+
 # Known / Deferred Issues
 
 ## Verified issues
