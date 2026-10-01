@@ -152,6 +152,7 @@
     <Import Include="System.Xml.Linq" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="clsShellDirectoryMove.vb" />
     <Compile Include="clsTeraCopy.vb" />
     <Compile Include="dlgCopyFiles.Designer.vb">
       <DependentUpon>dlgCopyFiles.vb</DependentUpon>
