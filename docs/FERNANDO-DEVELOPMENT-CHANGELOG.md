@@ -263,6 +263,15 @@ The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c
 - **Runtime validation:** After the initial smoke test passed, the seven residual package-facade DLLs were moved out of the already-built active runtime tree without rebuilding. Ember still started, and TMDB data, image, and trailer scraping plus YouTube behavior passed smoke testing. The resulting Ember log contained no assembly-load or binding errors involving `System.Runtime`, `System.IO`, `System.Runtime.Extensions`, or `System.Text.RegularExpressions`, confirming that the loose package facades were not required at runtime.
 - **Deferred package cleanup:** `packages.config` metadata remains unchanged for a separate follow-up. No NuGet dependency version, binding redirect, source code, or target framework was changed in this work.
 
+## Remove redundant facade package metadata
+
+**Status: COMPLETED.**
+
+- **Date:** 2026-10-01
+- **Context:** The explicit project references and runtime copies of the older `System.Runtime`, `System.IO`, `System.Runtime.Extensions`, and `System.Text.RegularExpressions` facades have already been removed and validated through clean builds and runtime smoke testing.
+- **Package-metadata hygiene:** Remove only the matching, now-unused entries from the five affected `packages.config` files. Shared package folders and unrelated `System.*` packages remain untouched.
+- **Scope:** No package version, project reference, binding redirect, source code, target framework, VideoLibrary, TMDbLib, Newtonsoft.Json, NiL.JS, or other dependency is changed.
+
 # Known / Deferred Issues
 
 ## Verified issues
