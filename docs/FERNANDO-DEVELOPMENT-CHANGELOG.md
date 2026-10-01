@@ -252,6 +252,17 @@ The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c
 - **Maintenance change:** Copy the loop value to an explicit `Integer` local and use that stable index consistently in the predicate, logging, and duplicate marker assignment. This removes compiler ambiguity and protects the code if predicate execution is made deferred in the future without changing duplicate detection, tolerance, ordering, or removal behavior.
 - **Supporting prior art:** Nagten commit `6f4d3deb16ef7c286fae6aaea29d353e9ff57914` made the equivalent warning cleanup.
 
+## Remove redundant .NET Framework facade references
+
+**Status: COMPLETED / VALIDATED.**
+
+- **Date:** 2026-10-01
+- **Problem:** The Debug|x86 build emitted 12 `MSB3277` warnings for `System.Runtime`, `System.IO`, `System.Runtime.Extensions`, and `System.Text.RegularExpressions`. All shared the same cause: stale, explicit NuGet-supplied facade references were selected as primary references while `libvideo` resolved against the newer .NET Framework 4.8 facade identities.
+- **Fix:** Remove only those explicit facade `<Reference>` entries from EmberAPI, EmberMediaManager, and the three TMDB scraper projects, allowing the projects to use the .NET Framework 4.8 facade/reference assemblies.
+- **Build validation:** A clean Debug|x86 build succeeded with 0 errors and 193 warnings, down from 205. All 12 `MSB3277` warnings disappeared and no new warning family appeared.
+- **Runtime validation:** After the initial smoke test passed, the seven residual package-facade DLLs were moved out of the already-built active runtime tree without rebuilding. Ember still started, and TMDB data, image, and trailer scraping plus YouTube behavior passed smoke testing. The resulting Ember log contained no assembly-load or binding errors involving `System.Runtime`, `System.IO`, `System.Runtime.Extensions`, or `System.Text.RegularExpressions`, confirming that the loose package facades were not required at runtime.
+- **Deferred package cleanup:** `packages.config` metadata remains unchanged for a separate follow-up. No NuGet dependency version, binding redirect, source code, or target framework was changed in this work.
+
 # Known / Deferred Issues
 
 ## Verified issues
