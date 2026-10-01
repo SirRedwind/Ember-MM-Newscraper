@@ -752,6 +752,7 @@ Public Class MediaExporter
         Next
 
         'NFO Fields
+        Dim rating = tMovie.Movie.Ratings.GetDefaultRating()
         strRow = strRow.Replace("<$ACTORS>", StringUtils.HtmlEncode(String.Join(", ", ActorsList.ToArray)))
         strRow = strRow.Replace("<$CERTIFICATIONS>", StringUtils.HtmlEncode(String.Join(" / ", tMovie.Movie.Certifications.ToArray)))
         strRow = strRow.Replace("<$COUNTRIES>", StringUtils.HtmlEncode(String.Join(" / ", tMovie.Movie.Countries.ToArray)))
@@ -771,7 +772,7 @@ Public Class MediaExporter
         strRow = strRow.Replace("<$PLAYCOUNT>", CStr(tMovie.Movie.PlayCount))
         strRow = strRow.Replace("<$PLOT>", StringUtils.HtmlEncode(tMovie.Movie.Plot))
         strRow = strRow.Replace("<$PREMIERED>", StringUtils.HtmlEncode(tMovie.Movie.Premiered))
-        strRow = strRow.Replace("<$RATING>", StringUtils.HtmlEncode(If(tMovie.Movie.RatingSpecified, Double.Parse(tMovie.Movie.Rating, Globalization.CultureInfo.InvariantCulture).ToString("N1", Globalization.CultureInfo.CurrentCulture), String.Empty)))
+        strRow = strRow.Replace("<$RATING>", StringUtils.HtmlEncode(If(rating IsNot Nothing AndAlso rating.ValueSpecified, rating.ValueNormalized.ToString("N1", Globalization.CultureInfo.CurrentCulture), String.Empty)))
         strRow = strRow.Replace("<$RUNTIME>", StringUtils.HtmlEncode(tMovie.Movie.Runtime))
         strRow = strRow.Replace("<$STUDIOS>", StringUtils.HtmlEncode(String.Join(" / ", tMovie.Movie.Studios.ToArray)))
         strRow = strRow.Replace("<$TAGLINE>", StringUtils.HtmlEncode(tMovie.Movie.Tagline))
@@ -782,7 +783,7 @@ Public Class MediaExporter
         strRow = strRow.Replace("<$TOP250>", StringUtils.HtmlEncode(tMovie.Movie.Top250.ToString))
         strRow = strRow.Replace("<$TRAILER>", StringUtils.HtmlEncode(tMovie.Movie.Trailer))
         strRow = strRow.Replace("<$VIDEOSOURCE>", StringUtils.HtmlEncode(tMovie.Movie.VideoSource))
-        strRow = strRow.Replace("<$VOTES>", StringUtils.HtmlEncode(If(tMovie.Movie.VotesSpecified, Integer.Parse(tMovie.Movie.Votes, Globalization.CultureInfo.InvariantCulture).ToString("N0", Globalization.CultureInfo.CurrentCulture), String.Empty)))
+        strRow = strRow.Replace("<$VOTES>", StringUtils.HtmlEncode(If(rating IsNot Nothing AndAlso rating.VotesSpecified, rating.Votes.ToString("N0", Globalization.CultureInfo.CurrentCulture), String.Empty)))
         strRow = strRow.Replace("<$YEAR>", tMovie.Movie.Year)
 
         'FileInfo
@@ -875,6 +876,7 @@ Public Class MediaExporter
         Next
 
         'NFO Fields
+        Dim rating = tEpisode.TVEpisode.Ratings.GetDefaultRating()
         strRow = strRow.Replace("<$ACTORS>", StringUtils.HtmlEncode(String.Join(", ", ActorsList_Episode.ToArray)))
         strRow = strRow.Replace("<$AIRED>", StringUtils.HtmlEncode(tEpisode.TVEpisode.Aired))
         strRow = strRow.Replace("<$CREDITS>", StringUtils.HtmlEncode(String.Join(" / ", tEpisode.TVEpisode.Credits.ToArray)))
@@ -885,14 +887,14 @@ Public Class MediaExporter
         strRow = strRow.Replace("<$IMDBID>", StringUtils.HtmlEncode(tEpisode.TVEpisode.UniqueIDs.IMDbId.ToString))
         strRow = strRow.Replace("<$LASTPLAYED>", StringUtils.HtmlEncode(tEpisode.TVEpisode.LastPlayed))
         strRow = strRow.Replace("<$PLOT>", StringUtils.HtmlEncode(tEpisode.TVEpisode.Plot))
-        strRow = strRow.Replace("<$RATING>", StringUtils.HtmlEncode(If(tEpisode.TVEpisode.RatingSpecified, Double.Parse(tEpisode.TVEpisode.Rating, Globalization.CultureInfo.InvariantCulture).ToString("N1", Globalization.CultureInfo.CurrentCulture), String.Empty)))
+        strRow = strRow.Replace("<$RATING>", StringUtils.HtmlEncode(If(rating IsNot Nothing AndAlso rating.ValueSpecified, rating.ValueNormalized.ToString("N1", Globalization.CultureInfo.CurrentCulture), String.Empty)))
         strRow = strRow.Replace("<$RUNTIME>", StringUtils.HtmlEncode(tEpisode.TVEpisode.Runtime))
         strRow = strRow.Replace("<$SEASON>", StringUtils.HtmlEncode(CStr(tEpisode.TVEpisode.Season)))
         strRow = strRow.Replace("<$TITLE>", StringUtils.HtmlEncode(tEpisode.TVEpisode.Title))
         strRow = strRow.Replace("<$TMDBID>", StringUtils.HtmlEncode(tEpisode.TVEpisode.UniqueIDs.TMDbId.ToString))
         strRow = strRow.Replace("<$TVDBID>", StringUtils.HtmlEncode(tEpisode.TVEpisode.UniqueIDs.TVDbId.ToString))
         strRow = strRow.Replace("<$VIDEOSOURCE>", StringUtils.HtmlEncode(tEpisode.TVEpisode.VideoSource))
-        strRow = strRow.Replace("<$VOTES>", StringUtils.HtmlEncode(If(tEpisode.TVEpisode.VotesSpecified, Integer.Parse(tEpisode.TVEpisode.Votes, Globalization.CultureInfo.InvariantCulture).ToString("N0", Globalization.CultureInfo.CurrentCulture), String.Empty)))
+        strRow = strRow.Replace("<$VOTES>", StringUtils.HtmlEncode(If(rating IsNot Nothing AndAlso rating.VotesSpecified, rating.Votes.ToString("N0", Globalization.CultureInfo.CurrentCulture), String.Empty)))
 
         'FileInfo
         Dim fInfo As AVSInfo = GetAVSInfo(tEpisode.TVEpisode.FileInfo)
@@ -1000,6 +1002,7 @@ Public Class MediaExporter
         Next
 
         'NFO Fields
+        Dim rating = tShow.TVShow.Ratings.GetDefaultRating()
         strRow = strRow.Replace("<$ACTORS>", StringUtils.HtmlEncode(String.Join(", ", ActorsList.ToArray)))
         strRow = strRow.Replace("<$CERTIFICATIONS>", StringUtils.HtmlEncode(String.Join(" / ", tShow.TVShow.Certifications.ToArray)))
         strRow = strRow.Replace("<$COUNTRIES>", StringUtils.HtmlEncode(String.Join(" / ", tShow.TVShow.Countries.ToArray)))
@@ -1015,7 +1018,7 @@ Public Class MediaExporter
         strRow = strRow.Replace("<$ORIGINALTITLE>", StringUtils.HtmlEncode(tShow.TVShow.OriginalTitle))
         strRow = strRow.Replace("<$PLOT>", StringUtils.HtmlEncode(tShow.TVShow.Plot))
         strRow = strRow.Replace("<$PREMIERED>", StringUtils.HtmlEncode(tShow.TVShow.Premiered))
-        strRow = strRow.Replace("<$RATING>", StringUtils.HtmlEncode(If(tShow.TVShow.RatingSpecified, Double.Parse(tShow.TVShow.Rating, Globalization.CultureInfo.InvariantCulture).ToString("N1", Globalization.CultureInfo.CurrentCulture), String.Empty)))
+        strRow = strRow.Replace("<$RATING>", StringUtils.HtmlEncode(If(rating IsNot Nothing AndAlso rating.ValueSpecified, rating.ValueNormalized.ToString("N1", Globalization.CultureInfo.CurrentCulture), String.Empty)))
         strRow = strRow.Replace("<$RUNTIME>", StringUtils.HtmlEncode(tShow.TVShow.Runtime))
         strRow = strRow.Replace("<$STATUS>", StringUtils.HtmlEncode(tShow.TVShow.Status))
         strRow = strRow.Replace("<$STUDIOS>", StringUtils.HtmlEncode(String.Join(" / ", tShow.TVShow.Studios.ToArray)))
@@ -1023,7 +1026,7 @@ Public Class MediaExporter
         strRow = strRow.Replace("<$TITLE>", StringUtils.HtmlEncode(tShow.TVShow.Title))
         strRow = strRow.Replace("<$TMDBID>", StringUtils.HtmlEncode(tShow.TVShow.UniqueIDs.TMDbId.ToString))
         strRow = strRow.Replace("<$TVDBID>", tShow.TVShow.UniqueIDs.TVDbId.ToString)
-        strRow = strRow.Replace("<$VOTES>", StringUtils.HtmlEncode(If(tShow.TVShow.VotesSpecified, Integer.Parse(tShow.TVShow.Votes, Globalization.CultureInfo.InvariantCulture).ToString("N0", Globalization.CultureInfo.CurrentCulture), String.Empty)))
+        strRow = strRow.Replace("<$VOTES>", StringUtils.HtmlEncode(If(rating IsNot Nothing AndAlso rating.VotesSpecified, rating.Votes.ToString("N0", Globalization.CultureInfo.CurrentCulture), String.Empty)))
 
         Return strRow
     End Function

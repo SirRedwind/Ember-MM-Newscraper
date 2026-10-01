@@ -292,6 +292,17 @@ The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c
 - **Preserved behavior:** Multi-episode files continue to clear the rating explicitly, and `$P` expansion and final one-decimal formatting are unchanged.
 - **Controlled validation:** Rating-plus-votes produced `7.3` with legacy NFO nodes both enabled and disabled, rating-without-votes also produced `7.3`, no rating remained empty, and multi-episode rating remained intentionally empty. Under `de-DE`, invariant storage and parsing preserved numeric `7.3` and eliminated the former `7,3`-to-`73` corruption. The existing final `$P` formatting remains culture-sensitive and therefore displays `7,3` under `de-DE`; changing that filename-format behavior is intentionally deferred.
 
+## Correct MovieExporter rating and votes selection
+
+**Status: COMPLETED / VALIDATED.**
+
+- **Date:** 2026-10-01
+- **Warning cleanup and behavior correction:** Replace six obsolete media-container `RatingSpecified` / `VotesSpecified` checks across movie, TV-episode, and TV-show export patterns with the selected/default `RatingDetails`.
+- **Independent fields:** `<$RATING>` now depends only on a specified rating value, while `<$VOTES>` independently depends on specified votes. Neither exporter field is coupled to the legacy NFO `RatingVotesWriteNode` setting or requires both values to exist.
+- **Locale safety:** Format the numeric `ValueNormalized` and `Votes` values directly, removing the locale-sensitive legacy string round trip that could convert a comma-decimal rating such as `7,3` into `73` during invariant parsing.
+- **Preserved presentation:** Existing `CurrentCulture` `N1` rating and `N0` vote formatting, HTML encoding, template syntax, and empty-value substitution remain unchanged.
+- **Controlled validation:** Rating `7.3` with 1,234 votes produced identical independent exporter values with legacy NFO nodes enabled or disabled; rating without votes populated only `<$RATING>`; no default rating left both fields empty; and an artificial votes-only `RatingDetails` populated only `<$VOTES>`. Under `de-DE`, the corrected path produced rating `7,3` and votes `1.234` without the former `7,3`-to-`73` corruption. `CurrentCulture` presentation remains intentional, and HTML encoding and empty substitution were unchanged.
+
 # Known / Deferred Issues
 
 ## Verified issues
