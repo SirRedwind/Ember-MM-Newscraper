@@ -2194,7 +2194,8 @@ Public Class NFO
 
                 'digit grouping symbol for Votes count
                 If Master.eSettings.GeneralDigitGrpSymbolVotes Then
-                    If tMovie.VotesSpecified Then
+                    Dim nRating = tMovie.Ratings.GetDefaultRating()
+                    If nRating IsNot Nothing AndAlso nRating.ValueSpecified AndAlso nRating.VotesSpecified AndAlso Master.eSettings.MovieScraperRatingVotesWriteNode Then
                         Dim vote As String = Double.Parse(tMovie.Votes, Globalization.CultureInfo.InvariantCulture).ToString("N0", Globalization.CultureInfo.CurrentCulture)
                         If vote IsNot Nothing Then tMovie.Votes = vote
                     End If
@@ -2330,7 +2331,8 @@ Public Class NFO
 
                                 'digit grouping symbol for Votes count
                                 If Master.eSettings.GeneralDigitGrpSymbolVotes Then
-                                    If tvEp.VotesSpecified Then
+                                    Dim nRating = tvEp.Ratings.GetDefaultRating()
+                                    If nRating IsNot Nothing AndAlso nRating.ValueSpecified AndAlso nRating.VotesSpecified AndAlso Master.eSettings.TVScraperRatingVotesWriteNode Then
                                         Dim vote As String = Double.Parse(tvEp.Votes, Globalization.CultureInfo.InvariantCulture).ToString("N0", Globalization.CultureInfo.CurrentCulture)
                                         If vote IsNot Nothing Then tvEp.Votes = vote
                                     End If
@@ -2399,7 +2401,8 @@ Public Class NFO
 
                 'digit grouping symbol for Votes count
                 If Master.eSettings.GeneralDigitGrpSymbolVotes Then
-                    If tTVShow.VotesSpecified Then
+                    Dim nRating = tTVShow.Ratings.GetDefaultRating()
+                    If nRating IsNot Nothing AndAlso nRating.ValueSpecified AndAlso nRating.VotesSpecified AndAlso Master.eSettings.TVScraperRatingVotesWriteNode Then
                         Dim vote As String = Double.Parse(tTVShow.Votes, Globalization.CultureInfo.InvariantCulture).ToString("N0", Globalization.CultureInfo.CurrentCulture)
                         If vote IsNot Nothing Then tTVShow.Votes = vote
                     End If

@@ -272,6 +272,15 @@ The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c
 - **Package-metadata hygiene:** Remove only the matching, now-unused entries from the five affected `packages.config` files. Shared package folders and unrelated `System.*` packages remain untouched.
 - **Scope:** No package version, project reference, binding redirect, source code, target framework, VideoLibrary, TMDbLib, Newtonsoft.Json, NiL.JS, or other dependency is changed.
 
+## Remove obsolete rating/votes checks from NFO serialization
+
+**Status: COMPLETED.**
+
+- **Date:** 2026-10-01
+- **Warning cleanup:** Replace the three obsolete media-container `VotesSpecified` reads in movie, TV-episode, and TV-show NFO serialization with explicit checks of the selected/default `RatingDetails`, its rating value and votes, and the applicable legacy `RatingVotesWriteNode` setting.
+- **Compatibility:** The obsolete `RatingSpecified` / `VotesSpecified` properties remain intact because `XmlSerializer` uses them to control the legacy `<rating>` and `<votes>` nodes.
+- **Behavior:** The expanded predicate preserves the existing legacy-node and digit-grouping conditions. Modern `<ratings>` serialization, normalization, and deserialization are unchanged.
+
 # Known / Deferred Issues
 
 ## Verified issues
