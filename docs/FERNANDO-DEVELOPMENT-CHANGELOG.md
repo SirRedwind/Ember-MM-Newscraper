@@ -303,6 +303,16 @@ The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c
 - **Preserved presentation:** Existing `CurrentCulture` `N1` rating and `N0` vote formatting, HTML encoding, template syntax, and empty-value substitution remain unchanged.
 - **Controlled validation:** Rating `7.3` with 1,234 votes produced identical independent exporter values with legacy NFO nodes enabled or disabled; rating without votes populated only `<$RATING>`; no default rating left both fields empty; and an artificial votes-only `RatingDetails` populated only `<$VOTES>`. Under `de-DE`, the corrected path produced rating `7,3` and votes `1.234` without the former `7,3`-to-`73` corruption. `CurrentCulture` presentation remains intentional, and HTML encoding and empty substitution were unchanged.
 
+## Remove unresolved legacy code-analysis ruleset references
+
+**Status: COMPLETED / VALIDATED.**
+
+- **Date:** 2026-10-01
+- **Warning cleanup:** Remove the unresolved `MinimumRecommendedRules.ruleset` property from every configuration of EmberAPI, BulkRename, MediaFileManager, and MovieExporter, eliminating four current MSB3884 warnings.
+- **Legacy origin:** These projects inherited Visual Studio 2010-era code-analysis configuration that disables built-in ruleset lookup and points to a developer-specific VS2010 ruleset directory.
+- **Behavior:** The ruleset was already unresolved and inactive, and legacy FxCop/code analysis is not executed by the current build. Removing only the unresolved property therefore preserves the effective compiler output and runtime behavior.
+- **Deferred metadata:** The now-inert `CodeAnalysisRuleSetDirectories`, `CodeAnalysisIgnoreBuiltInRuleSets`, and other legacy code-analysis properties are intentionally retained for a separate cleanup decision.
+
 # Known / Deferred Issues
 
 ## Verified issues
