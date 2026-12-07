@@ -1,41 +1,89 @@
-<a href="http://flattr.com/thing/1321788/" target="_blank"><img src="http://api.flattr.com/button/flattr-badge-large.png" alt="Flattr this" title="Flattr this" border="0" /></a>
+# Ember Media Manager — 1.x Community Maintenance
 
-# Ember Media Manager
+An independent continuation of **Ember Media Manager (EMM)**, the Windows media library manager for Kodi and other compatible media centers.
 
-We decided that was time to give Ember a new home. We've taken it upon ourselves not only to pick up the code where it was left off but to attempt to continue its development.
+## About this project
 
-If you found our work useful feel free to [donate](https://www.paypal.com/cgi-bin/webscr?cmd=_donations&business=VWVJCUV3KAUX2&lc=CH&item_name=Ember%2dTeam%3a%20DanCooper%2c%20m%2esavazzi%20%26%20Cocotus&currency_code=USD&bn=PP%2dDonationsBF%3abtn_donateCC_LG%2egif%3aNonHosted) us a beer!
+Ember Media Manager has served movie and television collectors for many years. This fork aims to keep the classic 1.x application useful, reliable and compatible with today's media libraries and online metadata providers.
 
-[![Donate](https://www.paypalobjects.com/en_US/i/btn/btn_donate_SM.gif)](https://www.paypal.com/cgi-bin/webscr?cmd=_donations&business=VWVJCUV3KAUX2&lc=CH&item_name=Ember%2dTeam%3a%20DanCooper%2c%20m%2esavazzi%20%26%20Cocotus&currency_code=USD&bn=PP%2dDonationsBF%3abtn_donateCC_LG%2egif%3aNonHosted)
+Rather than starting over, we are building on the considerable work of the original Ember developers and the community. We are reviewing the original source, related repositories, historical development branches and newer community fixes to identify improvements that can be selectively incorporated into a well-tested 1.x codebase.
 
-## Goals
-To continue development of EmberMM, because its a great product, that in my opinion is the most stable and useful media manager available, I've tried all others, but yet still come back to Ember.
+Our goal is to eliminate known bugs wherever possible, improve everyday usability and performance, and preserve the functionality that makes Ember valuable. Stability and data integrity come before new features or major architectural changes.
 
-## Links
-- Main discussion : http://forum.xbmc.org/forumdisplay.php?fid=195
-- GitHub : https://github.com/DanCooper/Ember-MM-Newscraper (DanCooper is mainaining the most aligned version)
+This is an independent maintenance effort, not an official release from the original Ember development team.
 
-## Helping the development
-Any help is more than welcome. We do suggest everyone to participate in the forum to be aligned and updated.
+## Development priorities
 
-As the codebase is managed by several people we tried to make it easier to maintain and review. We ask everyone to try to adhere to some simple guidelines as much as you can:
-- keep it simple, if complexity is needed add a comment to explain why
-- avoid duplication of code, if mandatory or needed please comment
-- read all the code before changing it, avoid duplication of almost identical functionalities/classes/data. In case of doubt, please ask
+- Correct longstanding crashes, database consistency issues and other reproducible defects.
+- Maintain reliable metadata and artwork scraping as IMDb, TMDB, TVDB and other providers evolve.
+- Improve artwork selection, image caching, progress reporting and cancellation.
+- Preserve existing movie and TV libraries, NFO files, user settings and established workflows.
+- Modernize dependencies carefully, with compatibility checks and regression testing.
+- Evaluate native x64 support while maintaining a reliable x86 build.
+- Review improvements from related projects, preserving attribution and applicable licensing.
 
-_(We know everyone knows and agrees on them but the more we work on the code the more we discover how those simple principles has not been applied even from us... )_
+## Current development status
 
-We made a major effort in reviewing the core of Ember Media Manager, the scraping process and part, to bring it to the next level. Here are major points to consider:
-- IMDB id is the unique identifier for movies.
-- It is INTENTIONAL to separate the scrapers in three groups (Data, Poster, Trailer). We decided that the small overhead of code in the modules manager and some duplication of code was a far minor issue than the complexity (or mess) that had evolved in the multipurpose scrapers, making it complex to fix and almost impossible to add new ones quickly enough.
-- Data scrapers will be executed one after the other and will fill ONLY selected & empty fields if not locked from global properites
-- Each Data scraper will have the search dialog (is a known and accepted code duplication) because there are TOO many differences between IMDB, TMDB and other so having only one dialog in main would lead to a mess.
-- Image scrapers will work in parallel and will return a list of images. The image selection dialog will merge all lists and show them. The dialog will be moved at main program level as is useless to have it replicated in the scrapers
-- Order in Image scrapers will only be used for automated scraping where only the first one will be invoked (to be quicker)
-- All the file save-handling logic with the names etc... will be put at main program level and will happen only once.
-- All image Handling (load-save-fromWEb, etc) MUST be in only in the Images class and must use the memorystream as source (already almost there in 1.3.0.12)
-- Trailers should behave as images
+The current local development line is **1.11.2**, built for Windows x86 using .NET Framework 4.8. Work is maintained on the `fernando-development` branch locally.
 
+Recent local improvements include:
 
-## Contact
-Please use the forum as main contact point.
+- Defensive handling of stale image controls to prevent image-picker crashes.
+- A dedicated movie artwork-only workflow (`Ctrl+I`), avoiding unnecessary metadata retrieval.
+- A separate full interactive movie scrape (`Ctrl+Shift+I`).
+- Verified thumbnail and original-image cache reuse.
+- TMDB request timing diagnostics.
+- TMDbLib 1.9.2 and safer manual ID verification for movies, TV shows and collections.
+- Improved progress indicators and cancellation behavior throughout interactive scraping.
+- Removal of legacy donation controls and links, with original developer credits retained.
+
+These changes are undergoing regression testing and real-world validation. A recurring TV season refresh error involving an invalid internal `ShowID` remains under investigation.
+
+**Development status is not a public release announcement.** Local builds, commits and checkpoints may be ahead of the source currently published on GitHub. The goal is a dependable 1.x release, not a claim that the software is already free of all defects.
+
+Detailed maintenance notes are maintained in `docs/FERNANDO-DEVELOPMENT-CHANGELOG.md` on the local development branch.
+
+## Related repositories and development references
+
+We acknowledge the following projects as important parts of Ember's history or useful sources for comparative research:
+
+| Repository | Relevance |
+| --- | --- |
+| [DanCooper/Ember-MM-Newscraper](https://github.com/DanCooper/Ember-MM-Newscraper) | Our upstream project and the principal reference for the established Ember 1.x codebase. |
+| [nagten/Ember-MM-Newscraper](https://github.com/nagten/Ember-MM-Newscraper) | Continued community development, including IMDb scraper fixes and newer dependency work. |
+| [vbnet-benchmark/Ember-MM-Newscraper](https://github.com/vbnet-benchmark/Ember-MM-Newscraper) | An additional repository snapshot for comparison. |
+| [justme75ac/Ember-MM-Newscraper_old](https://github.com/justme75ac/Ember-MM-Newscraper_old) | Historical development snapshot and reference for changes beyond the original default branch. |
+| [DanCooper/Ember-MM-New](https://github.com/DanCooper/Ember-MM-New) | Archived earlier development of Ember Media Manager. |
+| [bodrick/Ember-MM](https://github.com/bodrick/Ember-MM) | Earlier Ember source and development history. |
+
+These links are research references, not a claim that all their changes have been merged into this project. Proposed changes are reviewed individually and tested before integration.
+
+## Ember 2.0 — future research
+
+DanCooper's unfinished [2.0.0_WIP branch](https://github.com/DanCooper/Ember-MM-Newscraper/tree/2.0.0_WIP) contains substantial work on the database, add-on architecture, editing dialogs and other core components.
+
+We intend to explore this branch separately to understand what was implemented, whether it can be built and run today, and which ideas may benefit our 1.x maintenance work.
+
+Experimental 2.0 development will remain isolated from the working 1.x codebase and production libraries. It is not currently a replacement for the 1.x application.
+
+## Contributing and reporting issues
+
+Bug reports, reproducible test cases, technical suggestions and focused contributions are welcome through [GitHub Issues](https://github.com/SirRedwind/Ember-MM-Newscraper/issues) and pull requests, where enabled.
+
+When reporting a bug, please include the application version and architecture, steps to reproduce, expected and actual behavior, and relevant log or exception details. Remove API keys, credentials and other private information before sharing logs.
+
+Our development principles are simple: favor focused fixes, avoid unnecessary complexity, preserve existing functionality, and validate changes with reproducible tests. Protect user data and maintain backward compatibility wherever practical.
+
+## Credits and licensing
+
+Full credit belongs to the original Ember Media Manager developers, including DanCooper, m.savazzi, Cocotus, and the many contributors, translators and community members who have maintained and improved Ember over the years.
+
+We also recognize the independent maintainers and contributors to the related repositories listed above. Their work is a valuable part of Ember's continued history.
+
+This fork does not claim authorship of the original application. Original copyright notices, acknowledgments, developer credits and applicable license terms are retained.
+
+Ember Media Manager is distributed under the GNU General Public License; see the included [GPL license text](EmberMediaManager/License.txt). Third-party components remain subject to their respective licenses.
+
+---
+
+**Our objective: keep classic Ember alive — more stable, more responsive, and easier to use, without losing what made it worth preserving.**
