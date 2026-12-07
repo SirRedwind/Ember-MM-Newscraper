@@ -38,6 +38,17 @@ Public Class Master
     Public Shared DefaultOptions_TV As New Structures.ScrapeOptions
     Public Shared SettingsPath As String = Path.Combine(Functions.AppPath, "Profiles\Default")
     Public Shared TempPath As String = Path.Combine(Functions.AppPath, "Temp")
+
+    Public Shared Event ScrapeDialogWaitingChanged(ByVal waiting As Boolean)
+
+    Public Shared Function ShowScrapeDialog(ByVal showDialog As Func(Of Windows.Forms.DialogResult)) As Windows.Forms.DialogResult
+        RaiseEvent ScrapeDialogWaitingChanged(True)
+        Try
+            Return showDialog()
+        Finally
+            RaiseEvent ScrapeDialogWaitingChanged(False)
+        End Try
+    End Function
     Public Shared eLang As New clsXmlTranslations
     Public Shared eProfiles As New Profiles
     Public Shared eSettings As New Settings

@@ -87,7 +87,7 @@ Public Class dlgIMDBSearchResults_Movie
 
         _IMDB.SearchMovieAsync(sMovieTitle, sMovieYear, _filterOptions)
 
-        Return ShowDialog()
+        Return Master.ShowScrapeDialog(Function() ShowDialog())
     End Function
 
     Public Overloads Function ShowDialog(ByVal Res As SearchResults_Movie, ByVal sMovieTitle As String, ByVal sMovieFilename As String) As DialogResult
@@ -101,7 +101,7 @@ Public Class dlgIMDBSearchResults_Movie
         txtFileName.Text = sMovieFilename
         SearchResultsDownloaded(Res)
 
-        Return ShowDialog()
+        Return Master.ShowScrapeDialog(Function() ShowDialog())
     End Function
 
     Private Sub btnSearch_Click(ByVal sender As Object, ByVal e As EventArgs) Handles btnSearch.Click

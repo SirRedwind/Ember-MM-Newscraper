@@ -84,9 +84,6 @@ Partial Class frmMain
         Me.mnuMainToolsExport = New System.Windows.Forms.ToolStripMenuItem()
         Me.mnuMainToolsExportMovies = New System.Windows.Forms.ToolStripMenuItem()
         Me.mnuMainToolsExportTvShows = New System.Windows.Forms.ToolStripMenuItem()
-        Me.mnuMainDonate = New System.Windows.Forms.ToolStripMenuItem()
-        Me.mnuMainDonatePayPal = New System.Windows.Forms.ToolStripMenuItem()
-        Me.mnuMainDonatePatreon = New System.Windows.Forms.ToolStripMenuItem()
         Me.mnuMainError = New System.Windows.Forms.ToolStripMenuItem()
         Me.mnuVersion = New System.Windows.Forms.ToolStripMenuItem()
         Me.scMain = New System.Windows.Forms.SplitContainer()
@@ -1316,7 +1313,7 @@ Partial Class frmMain
         'mnuMain
         '
         Me.mnuMain.BackColor = System.Drawing.SystemColors.Control
-        Me.mnuMain.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.mnuMainFile, Me.mnuMainEdit, Me.mnuMainTools, Me.mnuMainHelp, Me.mnuMainDonate, Me.mnuMainError, Me.mnuVersion})
+        Me.mnuMain.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.mnuMainFile, Me.mnuMainEdit, Me.mnuMainTools, Me.mnuMainHelp, Me.mnuMainError, Me.mnuVersion})
         Me.mnuMain.Location = New System.Drawing.Point(5, 0)
         Me.mnuMain.Name = "mnuMain"
         Me.mnuMain.Size = New System.Drawing.Size(1503, 24)
@@ -1519,29 +1516,6 @@ Partial Class frmMain
         Me.mnuMainToolsExportTvShows.Name = "mnuMainToolsExportTvShows"
         Me.mnuMainToolsExportTvShows.Size = New System.Drawing.Size(124, 22)
         Me.mnuMainToolsExportTvShows.Text = "TV Shows"
-        '
-        'mnuMainDonate
-        '
-        Me.mnuMainDonate.DropDownItems.AddRange(New System.Windows.Forms.ToolStripItem() {Me.mnuMainDonatePayPal, Me.mnuMainDonatePatreon})
-        Me.mnuMainDonate.Font = New System.Drawing.Font("Segoe UI", 8.25!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(238, Byte))
-        Me.mnuMainDonate.Image = CType(resources.GetObject("mnuMainDonate.Image"), System.Drawing.Image)
-        Me.mnuMainDonate.Name = "mnuMainDonate"
-        Me.mnuMainDonate.Size = New System.Drawing.Size(73, 20)
-        Me.mnuMainDonate.Text = "Donate"
-        '
-        'mnuMainDonatePayPal
-        '
-        Me.mnuMainDonatePayPal.Image = Global.Ember_Media_Manager.My.Resources.Resources.paypal
-        Me.mnuMainDonatePayPal.Name = "mnuMainDonatePayPal"
-        Me.mnuMainDonatePayPal.Size = New System.Drawing.Size(114, 22)
-        Me.mnuMainDonatePayPal.Text = "PayPal"
-        '
-        'mnuMainDonatePatreon
-        '
-        Me.mnuMainDonatePatreon.Image = Global.Ember_Media_Manager.My.Resources.Resources.patreon
-        Me.mnuMainDonatePatreon.Name = "mnuMainDonatePatreon"
-        Me.mnuMainDonatePatreon.Size = New System.Drawing.Size(114, 22)
-        Me.mnuMainDonatePatreon.Text = "Patreon"
         '
         'mnuMainError
         '
@@ -10691,7 +10665,6 @@ Partial Class frmMain
     Friend WithEvents cmnuMovieRemoveSeparator As System.Windows.Forms.ToolStripSeparator
     Friend WithEvents mnuUpdateMovies As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents mnuUpdateShows As System.Windows.Forms.ToolStripMenuItem
-    Friend WithEvents mnuMainDonate As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents tmrWait_TVShow As System.Windows.Forms.Timer
     Friend WithEvents tmrLoad_TVShow As System.Windows.Forms.Timer
     Friend WithEvents tmrWait_TVSeason As System.Windows.Forms.Timer
@@ -11305,8 +11278,6 @@ Partial Class frmMain
     Friend WithEvents mnuMainToolsRewriteContentMovieSetNFO As ToolStripMenuItem
     Friend WithEvents mnuMainToolsRewriteContentTVShowAll As ToolStripMenuItem
     Friend WithEvents mnuMainToolsRewriteContentTVShowNFO As ToolStripMenuItem
-    Friend WithEvents mnuMainDonatePayPal As ToolStripMenuItem
-    Friend WithEvents mnuMainDonatePatreon As ToolStripMenuItem
     Friend WithEvents pbVideoChannels As PictureBox
     Friend WithEvents ToolStripSeparator1 As ToolStripSeparator
     Friend WithEvents mnuMainHelpBugTracker As ToolStripMenuItem

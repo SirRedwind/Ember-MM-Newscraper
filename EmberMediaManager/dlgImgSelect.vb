@@ -241,7 +241,7 @@ Public Class dlgImgSelect
 
         SetParameters()
 
-        Return ShowDialog()
+        Return Master.ShowScrapeDialog(Function() ShowDialog())
     End Function
 
     Private Sub dlgImgSelect_Load(ByVal sender As Object, ByVal e As EventArgs) Handles Me.Load

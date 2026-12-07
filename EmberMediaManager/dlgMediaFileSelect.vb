@@ -107,7 +107,7 @@ Public Class dlgMediaFileSelect
         SetControlsEnabled(True)
         SetEnabled()
 
-        Return ShowDialog()
+        Return Master.ShowScrapeDialog(Function() ShowDialog())
     End Function
 
     Private Sub Setup()

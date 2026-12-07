@@ -4,6 +4,17 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`. The final section describes uncommitted work and must not be treated as released or merged behavior.
 
+## 1.11.2 x86 stable checkpoint
+
+### Production-validated scrape progress, cancellation, and menu cleanup
+
+- **Checkpoint:** `fernando-1.11.2-x86-stable`. The user accepted the progress indicator behavior, cancellation propagation, and Donate menu removal after production testing. The executable remains 1.11.2.0. The clean Release x86 build reported 0 errors and 177 warnings, and all 1,849 compiled deployment files matched their active installation counterparts by SHA-256.
+
+- Removed the legacy Donate menu, PayPal and Patreon handlers and URLs, donation-only images and translation entries, and the matching README donation links. About, developer credits, copyright, and licensing text remain intact.
+
+- Search, verification, image selection and editing dialogs pause the parent scrape indicator during modal interaction. Dialog-local indicators cover their own lookups and downloads. Closing a dialog restores the parent indicator while its worker remains active, and confirmed editor saves show progress. TaskManager progress remains separately tracked.
+- Dismissing an interactive artwork picker cancels the single-item scrape before subsequent theme/trailer work or the editor. Identification cancellation takes the native worker cancellation path for an interactive scrape and avoids reloading the cancelled record into the database. Existing batch item and batch cancellation behavior remains in place. Completed cache downloads may remain.
+
 ## 1.11.2 x86 working checkpoint
 
 - **Checkpoint:** `fernando-1.11.2-x86-checkpoint`. The working Release and active installation matched across 118 corresponding EXE, DLL, and config files before archiving. The checkpoint preserves portable build output without a live profile, database, log, or cache.

@@ -236,6 +236,7 @@ Public Class frmMain
 #Region "Dialog"
 
     Private Sub Dialog_FormClosed(sender As Object, e As FormClosedEventArgs) Handles MyBase.FormClosed
+        RemoveHandler Master.ScrapeDialogWaitingChanged, AddressOf ScrapeDialogWaitingChanged
         logger.Info("====Ember Media Manager exiting====")
     End Sub
     ''' <summary>
@@ -411,6 +412,7 @@ Public Class frmMain
         AddHandler fCommandLine.TaskEvent, AddressOf TaskManager_RunCallBack
         AddHandler fScanner.ProgressUpdate, AddressOf Scanner_ProgressChanged
         AddHandler fTaskManager.ProgressUpdate, AddressOf TaskManager_ProgressChanged
+        AddHandler Master.ScrapeDialogWaitingChanged, AddressOf ScrapeDialogWaitingChanged
         AddHandler Notifications.ShowNotification, AddressOf ShowNotification
         AddHandler ModulesManager.Instance.GenericEvent, AddressOf GenericRunCallBack
         AddHandler Master.DB.GenericEvent, AddressOf GenericRunCallBack
@@ -1263,8 +1265,6 @@ Public Class frmMain
         lblPosterTitle.Text = Master.eLang.GetString(148, "Poster")
         lblPremieredHeader.Text = Master.eLang.GetString(724, "Premiered")
         lblTrailerPathHeader.Text = Master.eLang.GetString(1058, "Trailer Path")
-        mnuMainDonate.Text = Master.eLang.GetString(708, "Donate")
-        mnuMainDonate.Text = Master.eLang.GetString(708, "Donate")
         mnuMainEdit.Text = Master.eLang.GetString(3, "&Edit")
         mnuMainEditSettings.Text = Master.eLang.GetString(4, "&Settings...")
         mnuMainFile.Text = Master.eLang.GetString(1, "&File")
@@ -1399,6 +1399,43 @@ Public Class frmMain
 
 #Region "Methods"
 
+    Private _scrapeDialogDepth As Integer
+    Private _progressBeforeScrapeDialog As Boolean
+    Private _taskManagerProgressActive As Boolean
+
+    Private Sub ScrapeDialogWaitingChanged(ByVal waiting As Boolean)
+        If IsDisposed OrElse Disposing OrElse Not IsHandleCreated Then Return
+        If InvokeRequired Then
+            BeginInvoke(New Action(Of Boolean)(AddressOf ScrapeDialogWaitingChanged), waiting)
+            Return
+        End If
+        If waiting Then
+            If _scrapeDialogDepth = 0 Then _progressBeforeScrapeDialog = tspbLoading.Visible
+            _scrapeDialogDepth += 1
+            tspbLoading.Visible = _taskManagerProgressActive OrElse OtherMainProgressActive()
+        ElseIf _scrapeDialogDepth > 0 Then
+            _scrapeDialogDepth -= 1
+            If _scrapeDialogDepth = 0 Then
+                tspbLoading.Visible = (_progressBeforeScrapeDialog AndAlso AnyPrimaryScraperIsBusy()) OrElse
+                    _taskManagerProgressActive OrElse OtherMainProgressActive()
+            End If
+        End If
+    End Sub
+
+    Private Function OtherMainProgressActive() As Boolean
+        Return fScanner.IsBusy OrElse bwCleanDB.IsBusy OrElse bwReload_Movies.IsBusy OrElse
+            bwReload_MovieSets.IsBusy OrElse bwReload_TVShows.IsBusy OrElse bwRewriteContent.IsBusy
+    End Function
+
+    Private Sub ResetScrapeProgress()
+        Dim otherActive = _taskManagerProgressActive OrElse OtherMainProgressActive()
+        tspbLoading.Visible = otherActive
+        If Not otherActive Then
+            tspbLoading.Value = tspbLoading.Minimum
+            tspbLoading.Style = ProgressBarStyle.Blocks
+        End If
+    End Sub
+
     Private Function AnyPrimaryScraperIsBusy() As Boolean
         Return bwMovieScraper.IsBusy OrElse
             bwMovieSetScraper.IsBusy OrElse
@@ -1408,7 +1445,7 @@ Public Class frmMain
     End Function
 
     Private Function TryBeginPrimaryScrape() As Boolean
-        If _scrapeStartPending OrElse AnyPrimaryScraperIsBusy() Then
+        If _scrapeStartPending OrElse _scrapeDialogDepth > 0 OrElse AnyPrimaryScraperIsBusy() Then
             ShowScrapeAlreadyRunningMessage()
             Return False
         End If
@@ -8731,12 +8768,21 @@ Public Class frmMain
         If DBMovie.IsOnline OrElse FileUtils.Common.CheckOnlineStatus_Movie(DBMovie, True) Then
             Using dEditMovie As New dlgEdit_Movie
                 ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.BeforeEdit_Movie, Nothing, Nothing, False, DBMovie)
-                Select Case dEditMovie.ShowDialog(DBMovie)
+                Dim editorItem = DBMovie
+                Select Case Master.ShowScrapeDialog(Function() dEditMovie.ShowDialog(editorItem))
                     Case DialogResult.OK
                         DBMovie = dEditMovie.Result
                         ModulesManager.Instance.RunGeneric(EventType, Nothing, Nothing, False, DBMovie)
                         tslLoading.Text = String.Concat(Master.eLang.GetString(399, "Downloading and Saving Contents into Database"), ":")
-                        Master.DB.Save_Movie(DBMovie, False, True, True, True, False)
+                        Try
+                            tslLoading.Visible = True
+                            tspbLoading.Style = ProgressBarStyle.Marquee
+                            tspbLoading.Visible = True
+                            Master.DB.Save_Movie(DBMovie, False, True, True, True, False)
+                        Finally
+                            ResetScrapeProgress()
+                            If Not tspbLoading.Visible Then tslLoading.Visible = False
+                        End Try
                         DataGridView_Row_Update_Movie(DBMovie.ID)
                     Case DialogResult.Retry
                         Dim ScrapeModifiers As New Structures.ScrapeModifiers
@@ -8761,12 +8807,21 @@ Public Class frmMain
         Using dEditMovieSet As New dlgEdit_Movieset
             ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.BeforeEdit_MovieSet, Nothing, Nothing, False, DBMovieSet)
             'AddHandler ModulesManager.Instance.GenericEvent, AddressOf dEditMovie.GenericRunCallBack
-            Select Case dEditMovieSet.ShowDialog(DBMovieSet)
+            Dim editorItem = DBMovieSet
+            Select Case Master.ShowScrapeDialog(Function() dEditMovieSet.ShowDialog(editorItem))
                 Case DialogResult.OK
                     DBMovieSet = dEditMovieSet.Result
                     ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.AfterEdit_MovieSet, Nothing, Nothing, False, DBMovieSet)
                     tslLoading.Text = String.Concat(Master.eLang.GetString(399, "Downloading and Saving Contents into Database"), ":")
+                Try
+                    tslLoading.Visible = True
+                    tspbLoading.Style = ProgressBarStyle.Marquee
+                    tspbLoading.Visible = True
                     Master.DB.Save_MovieSet(DBMovieSet, False, True, True, True, True)
+                Finally
+                    ResetScrapeProgress()
+                    If Not tspbLoading.Visible Then tslLoading.Visible = False
+                End Try
                     DataGridView_Row_Update_Movieset(DBMovieSet.ID)
                 Case DialogResult.Retry
                     Dim ScrapeModifier As New Structures.ScrapeModifiers
@@ -8791,12 +8846,21 @@ Public Class frmMain
         If DBTVEpisode.IsOnline OrElse FileUtils.Common.CheckOnlineStatus_TVEpisode(DBTVEpisode, True) Then
             Using dEditTVEpisode As New dlgEdit_TVEpisode
                 ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.BeforeEdit_TVEpisode, Nothing, Nothing, False, DBTVEpisode)
-                Select Case dEditTVEpisode.ShowDialog(DBTVEpisode)
+                Dim editorItem = DBTVEpisode
+                Select Case Master.ShowScrapeDialog(Function() dEditTVEpisode.ShowDialog(editorItem))
                     Case DialogResult.OK
                         DBTVEpisode = dEditTVEpisode.Result
                         ModulesManager.Instance.RunGeneric(EventType, Nothing, Nothing, False, DBTVEpisode)
                         tslLoading.Text = String.Concat(Master.eLang.GetString(399, "Downloading and Saving Contents into Database"), ":")
-                        Master.DB.Save_TVEpisode(DBTVEpisode, False, True, True, True, True)
+                        Try
+                            tslLoading.Visible = True
+                            tspbLoading.Style = ProgressBarStyle.Marquee
+                            tspbLoading.Visible = True
+                            Master.DB.Save_TVEpisode(DBTVEpisode, False, True, True, True, True)
+                        Finally
+                            ResetScrapeProgress()
+                            If Not tspbLoading.Visible Then tslLoading.Visible = False
+                        End Try
                         DataGridView_Row_Update_TVEpisode(DBTVEpisode.ID)
                     Case Else
                         If InfoCleared Then InfoScreen_Load_TVEpisode(DBTVEpisode.ID)
@@ -8812,12 +8876,21 @@ Public Class frmMain
             Using dEditTVSeason As New dlgEdit_TVSeason
                 ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.BeforeEdit_TVSeason, Nothing, Nothing, False, DBTVSeason)
                 'AddHandler ModulesManager.Instance.GenericEvent, AddressOf dEditTVSeason.GenericRunCallBack
-                Select Case dEditTVSeason.ShowDialog(DBTVSeason)
+                Dim editorItem = DBTVSeason
+                Select Case Master.ShowScrapeDialog(Function() dEditTVSeason.ShowDialog(editorItem))
                     Case DialogResult.OK
                         DBTVSeason = dEditTVSeason.Result
                         ModulesManager.Instance.RunGeneric(EventType, Nothing, Nothing, False, DBTVSeason)
                         tslLoading.Text = String.Concat(Master.eLang.GetString(399, "Downloading and Saving Contents into Database"), ":")
-                        Master.DB.Save_TVSeason(DBTVSeason, False, True, True)
+                        Try
+                            tslLoading.Visible = True
+                            tspbLoading.Style = ProgressBarStyle.Marquee
+                            tspbLoading.Visible = True
+                            Master.DB.Save_TVSeason(DBTVSeason, False, True, True)
+                        Finally
+                            ResetScrapeProgress()
+                            If Not tspbLoading.Visible Then tslLoading.Visible = False
+                        End Try
                         DataGridView_Row_Update_TVSeason(DBTVSeason.ID)
                     Case Else
                         'If Me.InfoCleared Then Me.LoadInfo_TVSeason(CInt(DBTVSeason.ID)) 'TODO: 
@@ -8833,12 +8906,21 @@ Public Class frmMain
         If DBTVShow.IsOnline OrElse FileUtils.Common.CheckOnlineStatus_TVShow(DBTVShow, True) Then
             Using dEditTVShow As New dlgEdit_TVShow
                 ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.BeforeEdit_TVShow, Nothing, Nothing, False, DBTVShow)
-                Select Case dEditTVShow.ShowDialog(DBTVShow)
+                Dim editorItem = DBTVShow
+                Select Case Master.ShowScrapeDialog(Function() dEditTVShow.ShowDialog(editorItem))
                     Case DialogResult.OK
                         DBTVShow = dEditTVShow.Result
                         ModulesManager.Instance.RunGeneric(EventType, Nothing, Nothing, False, DBTVShow)
                         tslLoading.Text = String.Concat(Master.eLang.GetString(399, "Downloading and Saving Contents into Database"), ":")
-                        Master.DB.Save_TVShow(DBTVShow, False, True, True, True)
+                        Try
+                            tslLoading.Visible = True
+                            tspbLoading.Style = ProgressBarStyle.Marquee
+                            tspbLoading.Visible = True
+                            Master.DB.Save_TVShow(DBTVShow, False, True, True, True)
+                        Finally
+                            ResetScrapeProgress()
+                            If Not tspbLoading.Visible Then tslLoading.Visible = False
+                        End Try
                         DataGridView_Row_Update_TVShow(DBTVShow.ID)
                     Case DialogResult.Retry
                         Dim ScrapeModifiers As New Structures.ScrapeModifiers
@@ -15341,9 +15423,11 @@ Public Class frmMain
                     If Not ModulesManager.Instance.ScrapeImage_Movie(DBScrapeMovie, SearchResultsContainer, tScrapeItem.ScrapeModifiers, Args.ScrapeList.Count = 1) Then
                         If Args.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso Master.eSettings.MovieImagesDisplayImageSelect Then
                             Using dImgSelect As New dlgImgSelect
-                                If dImgSelect.ShowDialog(DBScrapeMovie, SearchResultsContainer, tScrapeItem.ScrapeModifiers) = DialogResult.OK Then
-                                    Images.SetPreferredImages(DBScrapeMovie, dImgSelect.Result)
+                                If dImgSelect.ShowDialog(DBScrapeMovie, SearchResultsContainer, tScrapeItem.ScrapeModifiers) <> DialogResult.OK Then
+                                    e.Cancel = True
+                                    Return
                                 End If
+                                Images.SetPreferredImages(DBScrapeMovie, dImgSelect.Result)
                             End Using
                         Else
                             'autoscraping
@@ -15415,6 +15499,10 @@ Public Class frmMain
             End If
         Next
 
+        If Args.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso (Cancelled OrElse bwMovieScraper.CancellationPending) Then
+            e.Cancel = True
+            Return
+        End If
         e.Result = New Results With {.DBElement = DBScrapeMovie, .ScrapeType = Args.ScrapeType, .Cancelled = bwMovieScraper.CancellationPending, .MediaInfoWarningCount = mediaInfoContext.FailureCount}
         logger.Trace(String.Format("[Movie Scraper] [Done] Scraping"))
     End Sub
@@ -15434,7 +15522,11 @@ Public Class frmMain
 
         Using picker As New dlgImgSelect
             If picker.ShowDialog(movie, candidates, item.ScrapeModifiers, PreserveMovieArtwork:=True) <> DialogResult.OK OrElse
-                bwMovieScraper.CancellationPending Then Return
+                bwMovieScraper.CancellationPending Then
+                e.Cancel = True
+                Return
+            End If
+            bwMovieScraper.ReportProgress(-3, Master.eLang.GetString(399, "Downloading and Saving Contents into Database"))
             Master.DB.Save_MovieArtwork(movie, picker.Result.ImagesContainer)
         End Using
         e.Result = New Results With {.ArtworkOnly = True, .DBElement = movie}
@@ -15494,6 +15586,7 @@ Public Class frmMain
                     Dim tOpt As New Structures.ScrapeOptions 'all false value not to override any field
                     If ModulesManager.Instance.ScrapeData_Movieset(DBScrapeMovieSet, tScrapeItem.ScrapeModifiers, Args.ScrapeType, tOpt, Args.ScrapeList.Count = 1) Then
                         logger.Trace(String.Format("[MovieSet Scraper] [Cancelled] Scraping {0}", OldTitle))
+                        Cancelled = True
                         Exit For
                     End If
                 End If
@@ -15525,9 +15618,11 @@ Public Class frmMain
                     If Not ModulesManager.Instance.ScrapeImage_Movieset(DBScrapeMovieSet, SearchResultsContainer, tScrapeItem.ScrapeModifiers) Then
                         If Args.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso Master.eSettings.MovieImagesDisplayImageSelect Then
                             Using dImgSelect As New dlgImgSelect
-                                If dImgSelect.ShowDialog(DBScrapeMovieSet, SearchResultsContainer, tScrapeItem.ScrapeModifiers) = DialogResult.OK Then
-                                    Images.SetPreferredImages(DBScrapeMovieSet, dImgSelect.Result)
+                                If dImgSelect.ShowDialog(DBScrapeMovieSet, SearchResultsContainer, tScrapeItem.ScrapeModifiers) <> DialogResult.OK Then
+                                    e.Cancel = True
+                                    Return
                                 End If
+                                Images.SetPreferredImages(DBScrapeMovieSet, dImgSelect.Result)
                             End Using
                         Else
                             'autoscraping
@@ -15550,6 +15645,10 @@ Public Class frmMain
             End If
         Next
 
+        If Args.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso (Cancelled OrElse bwMovieSetScraper.CancellationPending) Then
+            e.Cancel = True
+            Return
+        End If
         e.Result = New Results With {.DBElement = DBScrapeMovieSet, .ScrapeType = Args.ScrapeType, .Cancelled = bwMovieSetScraper.CancellationPending}
         logger.Trace(String.Format("[MovieSet Scraper] [Done] Scraping"))
     End Sub
@@ -15604,6 +15703,7 @@ Public Class frmMain
                     tScrapeItem.ScrapeModifiers.MainTheme) Then
                     Dim tOpt As New Structures.ScrapeOptions 'all false value not to override any field
                     If ModulesManager.Instance.ScrapeData_TVEpisode(DBScrapeEpisode, tOpt, Args.ScrapeList.Count = 1) Then
+                        Cancelled = True
                         Exit For
                     End If
                 End If
@@ -15635,9 +15735,11 @@ Public Class frmMain
                     If Not ModulesManager.Instance.ScrapeImage_TV(DBScrapeEpisode, SearchResultsContainer, tScrapeItem.ScrapeModifiers, Args.ScrapeList.Count = 1) Then
                         If Args.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso Master.eSettings.TVImagesDisplayImageSelect Then
                             Using dImgSelect As New dlgImgSelect
-                                If dImgSelect.ShowDialog(DBScrapeEpisode, SearchResultsContainer, tScrapeItem.ScrapeModifiers) = DialogResult.OK Then
-                                    Images.SetPreferredImages(DBScrapeEpisode, dImgSelect.Result)
+                                If dImgSelect.ShowDialog(DBScrapeEpisode, SearchResultsContainer, tScrapeItem.ScrapeModifiers) <> DialogResult.OK Then
+                                    e.Cancel = True
+                                    Return
                                 End If
+                                Images.SetPreferredImages(DBScrapeEpisode, dImgSelect.Result)
                             End Using
                         Else
                             'autoscraping
@@ -15660,6 +15762,10 @@ Public Class frmMain
             logger.Trace(String.Concat("Ended scraping: ", OldEpisodeTitle))
         Next
 
+        If Args.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso (Cancelled OrElse bwTVEpisodeScraper.CancellationPending) Then
+            e.Cancel = True
+            Return
+        End If
         e.Result = New Results With {.DBElement = DBScrapeEpisode, .ScrapeType = Args.ScrapeType, .Cancelled = bwTVEpisodeScraper.CancellationPending, .MediaInfoWarningCount = mediaInfoContext.FailureCount}
         logger.Trace("Ended EPISODE scrape")
     End Sub
@@ -15703,6 +15809,7 @@ Public Class frmMain
                     tScrapeItem.ScrapeModifiers.SeasonPoster) Then
                     Dim tOpt As New Structures.ScrapeOptions 'all false value not to override any field
                     If ModulesManager.Instance.ScrapeData_TVSeason(DBScrapeSeason, tOpt, Args.ScrapeList.Count = 1) Then
+                        Cancelled = True
                         Exit For
                     End If
                 End If
@@ -15726,9 +15833,11 @@ Public Class frmMain
                     If Not ModulesManager.Instance.ScrapeImage_TV(DBScrapeSeason, SearchResultsContainer, tScrapeItem.ScrapeModifiers, Args.ScrapeList.Count = 1) Then
                         If Args.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso Master.eSettings.TVImagesDisplayImageSelect Then
                             Using dImgSelect As New dlgImgSelect
-                                If dImgSelect.ShowDialog(DBScrapeSeason, SearchResultsContainer, tScrapeItem.ScrapeModifiers) = DialogResult.OK Then
-                                    Images.SetPreferredImages(DBScrapeSeason, dImgSelect.Result)
+                                If dImgSelect.ShowDialog(DBScrapeSeason, SearchResultsContainer, tScrapeItem.ScrapeModifiers) <> DialogResult.OK Then
+                                    e.Cancel = True
+                                    Return
                                 End If
+                                Images.SetPreferredImages(DBScrapeSeason, dImgSelect.Result)
                             End Using
                         Else
                             'autoscraping
@@ -15750,6 +15859,10 @@ Public Class frmMain
             logger.Trace(String.Format("Ended scraping: {0}: Season {1}", DBScrapeSeason.TVShow.Title, DBScrapeSeason.TVSeason.Season))
         Next
 
+        If Args.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso (Cancelled OrElse bwTVSeasonScraper.CancellationPending) Then
+            e.Cancel = True
+            Return
+        End If
         e.Result = New Results With {.DBElement = DBScrapeSeason, .ScrapeType = Args.ScrapeType, .Cancelled = bwTVSeasonScraper.CancellationPending}
         logger.Trace("Ended TV Season scrape")
     End Sub
@@ -15808,6 +15921,7 @@ Public Class frmMain
                     tScrapeItem.ScrapeModifiers.MainTheme) Then
                     Dim tOpt As New Structures.ScrapeOptions 'all false value not to override any field
                     If ModulesManager.Instance.ScrapeData_TVShow(DBScrapeShow, tScrapeItem.ScrapeModifiers, Args.ScrapeType, tOpt, Args.ScrapeList.Count = 1) Then
+                        Cancelled = True
                         Exit For
                     End If
                 End If
@@ -15828,9 +15942,11 @@ Public Class frmMain
                 If Not ModulesManager.Instance.ScrapeImage_TV(DBScrapeShow, SearchResultsContainer, tScrapeItem.ScrapeModifiers, Args.ScrapeList.Count = 1) Then
                     If Args.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso Master.eSettings.TVImagesDisplayImageSelect Then
                         Using dImgSelect As New dlgImgSelect
-                            If dImgSelect.ShowDialog(DBScrapeShow, SearchResultsContainer, tScrapeItem.ScrapeModifiers) = DialogResult.OK Then
-                                Images.SetPreferredImages(DBScrapeShow, dImgSelect.Result)
+                            If dImgSelect.ShowDialog(DBScrapeShow, SearchResultsContainer, tScrapeItem.ScrapeModifiers) <> DialogResult.OK Then
+                                e.Cancel = True
+                                Return
                             End If
+                            Images.SetPreferredImages(DBScrapeShow, dImgSelect.Result)
                         End Using
                     Else
                         'autoscraping
@@ -15888,6 +16004,10 @@ Public Class frmMain
             logger.Trace(String.Concat("Ended scraping: ", OldTitle))
         Next
 
+        If Args.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso (Cancelled OrElse bwTVScraper.CancellationPending) Then
+            e.Cancel = True
+            Return
+        End If
         e.Result = New Results With {.DBElement = DBScrapeShow, .ScrapeType = Args.ScrapeType, .Cancelled = bwTVScraper.CancellationPending, .MediaInfoWarningCount = mediaInfoContext.FailureCount}
         logger.Trace("Ended TV SHOW scrape")
     End Sub
@@ -15992,8 +16112,8 @@ Public Class frmMain
                 End If
             End If
         Finally
-            tslLoading.Visible = False
-            tspbLoading.Visible = False
+            ResetScrapeProgress()
+            If Not tspbLoading.Visible Then tslLoading.Visible = False
             btnCancel.Visible = False
             lblCanceling.Visible = False
             prbCanceling.Visible = False
@@ -16025,8 +16145,8 @@ Public Class frmMain
                 End If
             End If
         Finally
-            tslLoading.Visible = False
-            tspbLoading.Visible = False
+            ResetScrapeProgress()
+            If Not tspbLoading.Visible Then tslLoading.Visible = False
             btnCancel.Visible = False
             lblCanceling.Visible = False
             prbCanceling.Visible = False
@@ -16059,8 +16179,8 @@ Public Class frmMain
                 End If
             End If
         Finally
-            tslLoading.Visible = False
-            tspbLoading.Visible = False
+            ResetScrapeProgress()
+            If Not tspbLoading.Visible Then tslLoading.Visible = False
             btnCancel.Visible = False
             lblCanceling.Visible = False
             prbCanceling.Visible = False
@@ -16092,8 +16212,8 @@ Public Class frmMain
                 End If
             End If
         Finally
-            tslLoading.Visible = False
-            tspbLoading.Visible = False
+            ResetScrapeProgress()
+            If Not tspbLoading.Visible Then tslLoading.Visible = False
             btnCancel.Visible = False
             lblCanceling.Visible = False
             prbCanceling.Visible = False
@@ -16126,8 +16246,8 @@ Public Class frmMain
                 End If
             End If
         Finally
-            tslLoading.Visible = False
-            tspbLoading.Visible = False
+            ResetScrapeProgress()
+            If Not tspbLoading.Visible Then tslLoading.Visible = False
             btnCancel.Visible = False
             lblCanceling.Visible = False
             prbCanceling.Visible = False
@@ -16146,76 +16266,76 @@ Public Class frmMain
     End Sub
 
     Private Sub Scraper_Finishing_Movie(ByRef DBMovie As Database.DBElement)
+        ResetScrapeProgress()
         If Not String.IsNullOrEmpty(DBMovie.Movie.Title) Then
             tslLoading.Text = Master.eLang.GetString(576, "Verifying Movie Details:")
-            Application.DoEvents()
 
             Edit_Movie(DBMovie, Enums.ModuleEventType.ScraperSingle_Movie)
         End If
 
         pnlCancel.Visible = False
-        tslLoading.Visible = False
-        tspbLoading.Visible = False
+        ResetScrapeProgress()
+        If Not tspbLoading.Visible Then tslLoading.Visible = False
         SetStatus(String.Empty)
         SetControlsEnabled(True)
         Filter_Enable_Movie(True)
     End Sub
 
     Private Sub Scraper_Finishing_Movieset(ByRef DBMovieSet As Database.DBElement)
+        ResetScrapeProgress()
         If DBMovieSet.MovieSet.TitleSpecified Then
             tslLoading.Text = Master.eLang.GetString(1205, "Verifying MovieSet Details:")
-            Application.DoEvents()
             Edit_MovieSet(DBMovieSet)
         End If
 
         pnlCancel.Visible = False
-        tslLoading.Visible = False
-        tspbLoading.Visible = False
+        ResetScrapeProgress()
+        If Not tspbLoading.Visible Then tslLoading.Visible = False
         SetStatus(String.Empty)
         SetControlsEnabled(True)
         Filter_Enable_Movieset(True)
     End Sub
 
     Private Sub Scraper_Finishing_TVEpisode(ByRef DBTVEpisode As Database.DBElement)
+        ResetScrapeProgress()
         If Not String.IsNullOrEmpty(DBTVEpisode.TVEpisode.Title) Then
             tslLoading.Text = Master.eLang.GetString(762, "Verifying TV Episode Details:")
-            Application.DoEvents()
             Edit_TVEpisode(DBTVEpisode, Enums.ModuleEventType.ScraperSingle_TVEpisode)
         End If
 
         pnlCancel.Visible = False
-        tslLoading.Visible = False
-        tspbLoading.Visible = False
+        ResetScrapeProgress()
+        If Not tspbLoading.Visible Then tslLoading.Visible = False
         SetStatus(String.Empty)
         SetControlsEnabled(True)
         Filter_Enable_TVShow(True)
     End Sub
 
     Private Sub Scraper_Finishing_TVSeason(ByRef DBTVSeason As Database.DBElement)
+        ResetScrapeProgress()
         If DBTVSeason.TVSeason.TitleSpecified Then
             tslLoading.Text = Master.eLang.GetString(80, "Verifying TV Season Details:")
-            Application.DoEvents()
             Edit_TVSeason(DBTVSeason, Enums.ModuleEventType.ScraperSingle_TVSeason)
         End If
 
         pnlCancel.Visible = False
-        tslLoading.Visible = False
-        tspbLoading.Visible = False
+        ResetScrapeProgress()
+        If Not tspbLoading.Visible Then tslLoading.Visible = False
         SetStatus(String.Empty)
         SetControlsEnabled(True)
         Filter_Enable_TVShow(True)
     End Sub
 
     Private Sub Scraper_Finishing_TVShow(ByRef DBTVShow As Database.DBElement)
+        ResetScrapeProgress()
         If DBTVShow.TVShow.TitleSpecified Then
             tslLoading.Text = Master.eLang.GetString(761, "Verifying TV Show Details:")
-            Application.DoEvents()
             Edit_TVShow(DBTVShow, Enums.ModuleEventType.ScraperSingle_TVShow)
         End If
 
         pnlCancel.Visible = False
-        tslLoading.Visible = False
-        tspbLoading.Visible = False
+        ResetScrapeProgress()
+        If Not tspbLoading.Visible Then tslLoading.Visible = False
         SetStatus(String.Empty)
         SetControlsEnabled(True)
         Filter_Enable_TVShow(True)
@@ -16495,6 +16615,10 @@ Public Class frmMain
     End Sub
 
     Private Sub TaskManager_ProgressChanged(ByVal progressValue As TaskManager.ProgressValue)
+        If InvokeRequired Then
+            BeginInvoke(New Action(Of TaskManager.ProgressValue)(AddressOf TaskManager_ProgressChanged), progressValue)
+            Return
+        End If
         Select Case progressValue.EventType
 
             Case Enums.TaskManagerEventType.RefreshRow
@@ -16516,12 +16640,21 @@ Public Class frmMain
                 'tspbLoading.Value = e.ProgressPercentage
 
             Case Enums.TaskManagerEventType.TaskManagerEnded
-                ChangeToolStripLabel(tslLoading, False, String.Empty)
-                ChangeToolStripProgressBar(tspbLoading, False, 0, 0, 0, ProgressBarStyle.Marquee)
+                _taskManagerProgressActive = False
+                If Not AnyPrimaryScraperIsBusy() AndAlso Not OtherMainProgressActive() Then
+                    ChangeToolStripLabel(tslLoading, False, String.Empty)
+                End If
+                tspbLoading.Visible = OtherMainProgressActive() OrElse
+                    (AnyPrimaryScraperIsBusy() AndAlso _scrapeDialogDepth = 0)
 
             Case Enums.TaskManagerEventType.TaskManagerStarted
-                ChangeToolStripLabel(tslLoading, True, progressValue.Message)
-                ChangeToolStripProgressBar(tspbLoading, True, 100, 0, 0, ProgressBarStyle.Marquee)
+                _taskManagerProgressActive = True
+                If Not AnyPrimaryScraperIsBusy() AndAlso Not OtherMainProgressActive() Then
+                    ChangeToolStripLabel(tslLoading, True, progressValue.Message)
+                    ChangeToolStripProgressBar(tspbLoading, True, 100, 0, 0, ProgressBarStyle.Marquee)
+                Else
+                    tspbLoading.Visible = True
+                End If
 
             Case Else
                 logger.Warn("Callback for <{0}> with no handler.", progressValue.EventType)
@@ -16756,14 +16889,6 @@ Public Class frmMain
         fTaskManager.AddTask(New TaskManager.TaskItem With {
                              .ContentType = Enums.ContentType.Movie,
                              .TaskType = Enums.TaskManagerType.DoTitleCheck})
-    End Sub
-
-    Private Sub mnuMainDonatePatreon_Click(ByVal sender As Object, ByVal e As EventArgs) Handles mnuMainDonatePatreon.Click
-        Process.Start("https://www.patreon.com/embermediamanager")
-    End Sub
-
-    Private Sub mnuMainDonatePayPal_Click(ByVal sender As Object, ByVal e As EventArgs) Handles mnuMainDonatePayPal.Click
-        Process.Start("https://www.paypal.com/cgi-bin/webscr?cmd=_donations&business=VWVJCUV3KAUX2&lc=CH&item_name=Ember%20Media%20Manager&currency_code=CHF&bn=PP%2dDonationsBF%3abtn_donateCC_LG%2egif%3aNonHosted")
     End Sub
 
     Private Sub mnuMainError_Click(ByVal sender As Object, ByVal e As EventArgs) Handles mnuMainError.Click

@@ -885,8 +885,6 @@
     <None Include="Resources\noposter.jpg" />
     <None Include="Resources\tvtunes.png" />
     <None Include="Resources\preview.png" />
-    <None Include="Resources\paypal.png" />
-    <None Include="Resources\patreon.png" />
     <Content Include="Resources\tvdb.png" />
     <None Include="Resources\hasBanner.png" />
     <None Include="Resources\hasCharacterArt.png" />

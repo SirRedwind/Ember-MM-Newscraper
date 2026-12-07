@@ -83,7 +83,7 @@ Public Class dlgTMDBSearchResults_TV
 
         _TMDB.SearchAsync_TVShow(sShowTitle, _filterOptions)
 
-        Return ShowDialog()
+        Return Master.ShowScrapeDialog(Function() ShowDialog())
     End Function
 
     Public Overloads Function ShowDialog(ByVal Res As SearchResults_TVShow, ByVal sShowTitle As String, ByVal sShowPath As String) As DialogResult
@@ -97,7 +97,7 @@ Public Class dlgTMDBSearchResults_TV
         txtFileName.Text = sShowPath
         SearchResultsDownloaded(Res)
 
-        Return ShowDialog()
+        Return Master.ShowScrapeDialog(Function() ShowDialog())
     End Function
 
     Private Sub btnSearch_Click(ByVal sender As Object, ByVal e As EventArgs) Handles btnSearch.Click
