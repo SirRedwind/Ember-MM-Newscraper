@@ -3261,6 +3261,52 @@ Public Class Database
     ''' <param name="toNfo">Save informations to NFO</param>
     ''' <param name="toDisk">Save Images, Themes and Trailers to disk</param>
     ''' <returns>Database.DBElement object</returns>
+    Public Sub Save_MovieArtwork(ByVal movie As DBElement, ByVal chosen As MediaContainers.ImagesContainer)
+        If Not movie.IDSpecified OrElse Not movie.FilenameSpecified Then Return
+        Dim current = movie.ImagesContainer
+        SaveChangedMovieImage(movie, current.Banner, chosen.Banner, Enums.ModifierType.MainBanner, "banner")
+        SaveChangedMovieImage(movie, current.ClearArt, chosen.ClearArt, Enums.ModifierType.MainClearArt, "clearart")
+        SaveChangedMovieImage(movie, current.ClearLogo, chosen.ClearLogo, Enums.ModifierType.MainClearLogo, "clearlogo")
+        SaveChangedMovieImage(movie, current.DiscArt, chosen.DiscArt, Enums.ModifierType.MainDiscArt, "discart")
+        SaveChangedMovieImage(movie, current.Fanart, chosen.Fanart, Enums.ModifierType.MainFanart, "fanart")
+        SaveChangedMovieImage(movie, current.Keyart, chosen.Keyart, Enums.ModifierType.MainKeyart, "keyart")
+        SaveChangedMovieImage(movie, current.Landscape, chosen.Landscape, Enums.ModifierType.MainLandscape, "landscape")
+        SaveChangedMovieImage(movie, current.Poster, chosen.Poster, Enums.ModifierType.MainPoster, "poster")
+
+        For Each kind In {Enums.ModifierType.MainExtrafanarts, Enums.ModifierType.MainExtrathumbs}
+            Dim previous = current.GetImagesByType(kind)
+            Dim selected = chosen.GetImagesByType(kind)
+            If previous.SequenceEqual(selected) Then Continue For
+            If Not selected.All(Function(image) image.LoadAndCache(Enums.ContentType.Movie, True)) Then Continue For
+            Dim path As String
+            Dim column As String
+            If kind = Enums.ModifierType.MainExtrafanarts Then
+                current.Extrafanarts = selected
+                path = Images.SaveMovieExtrafanarts(movie)
+                column = "EFanartsPath"
+            Else
+                current.Extrathumbs = selected
+                path = Images.SaveMovieExtrathumbs(movie)
+                column = "EThumbsPath"
+            End If
+            Using command = _myvideosDBConn.CreateCommand()
+                command.CommandText = "UPDATE movie SET " & column & " = ? WHERE idMovie = ?;"
+                command.Parameters.AddWithValue("path", path)
+                command.Parameters.AddWithValue("id", movie.ID)
+                command.ExecuteNonQuery()
+            End Using
+        Next
+    End Sub
+
+    Private Sub SaveChangedMovieImage(ByVal movie As DBElement, ByVal current As MediaContainers.Image,
+                                      ByVal selected As MediaContainers.Image, ByVal kind As Enums.ModifierType, ByVal artType As String)
+        If selected Is Nothing OrElse selected Is current OrElse Not selected.LoadAndCache(Enums.ContentType.Movie, True) Then Return
+        Dim path = selected.ImageOriginal.Save_Movie(movie, kind)
+        If Not String.IsNullOrEmpty(path) AndAlso File.Exists(path) Then
+            Set_ArtForItem(movie.ID, "movie", artType, path)
+        End If
+    End Sub
+
     Public Function Save_Movie(ByVal dbElement As DBElement, ByVal batchMode As Boolean, ByVal toNfo As Boolean, ByVal toDisk As Boolean, ByVal doSync As Boolean, ByVal forceFileCleanup As Boolean) As DBElement
         If dbElement.Movie Is Nothing Then Return dbElement
 

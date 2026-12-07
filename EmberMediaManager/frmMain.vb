@@ -349,6 +349,13 @@ Public Class frmMain
             .Visible = True
         }
 
+        cmnuMovieScrape.ShortcutKeys = Keys.Control Or Keys.Shift Or Keys.I
+        cmnuMovieArtwork = New ToolStripMenuItem("Change Movie Artwork...") With {
+            .Name = "cmnuMovieArtwork", .ShortcutKeys = Keys.Control Or Keys.I,
+            .ToolTipText = "Fetch artwork candidates and choose images without rescraping movie details."
+        }
+        cmnuMovie.Items.Insert(cmnuMovie.Items.IndexOf(cmnuMovieScrape), cmnuMovieArtwork)
+        UpdatemnuVersion(Master.Version, Color.DarkBlue)
         bwCheckVersion.RunWorkerAsync()
 
         Master.fLoading.SetLoadingMesg(Master.eLang.GetString(854, "Basic setup"))
@@ -3786,6 +3793,18 @@ Public Class frmMain
         End If
     End Sub
 
+    Private WithEvents cmnuMovieArtwork As ToolStripMenuItem
+
+    Private Sub cmnuMovieArtwork_Click(ByVal sender As Object, ByVal e As EventArgs) Handles cmnuMovieArtwork.Click
+        If dgvMovies.SelectedRows.Count <> 1 Then Return
+        Dim modifiers As New Structures.ScrapeModifiers With {
+            .MainBanner = True, .MainClearArt = True, .MainClearLogo = True, .MainDiscArt = True,
+            .MainExtrafanarts = True, .MainExtrathumbs = True, .MainFanart = True,
+            .MainKeyart = True, .MainLandscape = True, .MainPoster = True
+        }
+        Scraper_CreateList_Movie(Enums.ScrapeType.SingleScrape, New Structures.ScrapeOptions, modifiers, ArtworkOnly:=True)
+    End Sub
+
     Private Sub cmnuMovieSetRescrape_Click(ByVal sender As Object, ByVal e As EventArgs) Handles cmnuMovieSetScrape.Click
         If dgvMovieSets.SelectedRows.Count = 1 Then
             Dim ScrapeModifiers As New Structures.ScrapeModifiers
@@ -6310,6 +6329,7 @@ Public Class frmMain
                     cmnuMovieEdit.Visible = False
                     cmnuMovieEditMetaData.Visible = False
                     cmnuMovieScrape.Visible = False
+                    cmnuMovieArtwork.Visible = False
 
                     For Each sRow As DataGridViewRow In dgvMovies.SelectedRows
                         'if any one item is set as unmarked, show menu "Mark"
@@ -6390,6 +6410,7 @@ Public Class frmMain
                     cmnuMovieEdit.Visible = True
                     cmnuMovieEditMetaData.Visible = True
                     cmnuMovieScrape.Visible = True
+                    cmnuMovieArtwork.Visible = True
 
                     cmnuMovieTitle.Text = String.Concat(">> ", dgvMovies.Item("Title", dgvHTI.RowIndex).Value, " <<")
 
@@ -14435,7 +14456,7 @@ Public Class frmMain
         End Select
     End Sub
 
-    Private Sub Scraper_CreateList_Movie(ByVal sType As Enums.ScrapeType, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal ScrapeModifiers As Structures.ScrapeModifiers)
+    Private Sub Scraper_CreateList_Movie(ByVal sType As Enums.ScrapeType, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal ScrapeModifiers As Structures.ScrapeModifiers, Optional ByVal ArtworkOnly As Boolean = False)
         If Not TryBeginPrimaryScrape() Then Return
 
         Try
@@ -14593,7 +14614,7 @@ Public Class frmMain
                 ShowScrapeAlreadyRunningMessage()
                 Return
             End If
-            bwMovieScraper.RunWorkerAsync(New Arguments With {.ScrapeOptions = ScrapeOptions, .ScrapeList = ScrapeList, .ScrapeType = sType})
+            bwMovieScraper.RunWorkerAsync(New Arguments With {.ScrapeOptions = ScrapeOptions, .ScrapeList = ScrapeList, .ScrapeType = sType, .ArtworkOnly = ArtworkOnly})
         End If
         Finally
             _scrapeStartPending = False
@@ -15223,6 +15244,11 @@ Public Class frmMain
         Dim DBScrapeMovie As New Database.DBElement(Enums.ContentType.Movie)
         Dim mediaInfoContext As New MediaInfoOperationContext
 
+        If Args.ArtworkOnly Then
+            ScrapeMovieArtwork(Args.ScrapeList(0), e)
+            Return
+        End If
+
         logger.Trace(String.Format("[Movie Scraper] [Start] Movies Count [{0}]", Args.ScrapeList.Count.ToString))
 
         For Each tScrapeItem As ScrapeItem In Args.ScrapeList
@@ -15391,6 +15417,27 @@ Public Class frmMain
 
         e.Result = New Results With {.DBElement = DBScrapeMovie, .ScrapeType = Args.ScrapeType, .Cancelled = bwMovieScraper.CancellationPending, .MediaInfoWarningCount = mediaInfoContext.FailureCount}
         logger.Trace(String.Format("[Movie Scraper] [Done] Scraping"))
+    End Sub
+
+    Private Sub ScrapeMovieArtwork(ByVal item As ScrapeItem, ByVal e As System.ComponentModel.DoWorkEventArgs)
+        Dim movie = Master.DB.Load_Movie(Convert.ToInt64(item.DataRow.Item("idMovie")))
+        If movie Is Nothing OrElse movie.Movie Is Nothing Then Return
+        If Not movie.Movie.UniqueIDs.IMDbIdSpecified AndAlso Not movie.Movie.UniqueIDs.TMDbIdSpecified Then
+            MessageBox.Show("This movie has no IMDb or TMDb ID. Run (Re)Scrape Movie to identify it first.", "Movie artwork", MessageBoxButtons.OK, MessageBoxIcon.Information)
+            Return
+        End If
+
+        Dim candidates As New MediaContainers.SearchResultsContainer
+        bwMovieScraper.ReportProgress(-3, Master.eLang.GetString(254, "Scraping Images"))
+        If ModulesManager.Instance.ScrapeImage_Movie(movie, candidates, item.ScrapeModifiers, True) OrElse
+            bwMovieScraper.CancellationPending Then Return
+
+        Using picker As New dlgImgSelect
+            If picker.ShowDialog(movie, candidates, item.ScrapeModifiers, PreserveMovieArtwork:=True) <> DialogResult.OK OrElse
+                bwMovieScraper.CancellationPending Then Return
+            Master.DB.Save_MovieArtwork(movie, picker.Result.ImagesContainer)
+        End Using
+        e.Result = New Results With {.ArtworkOnly = True, .DBElement = movie}
     End Sub
 
     Private Sub Scraper_DoWork_Movieset(ByVal sender As Object, ByVal e As System.ComponentModel.DoWorkEventArgs) Handles bwMovieSetScraper.DoWork
@@ -15922,11 +15969,15 @@ Public Class frmMain
                 logger.Error(e.Error, "Scraper_RunWorkerCompleted_Movie")
             ElseIf e.Cancelled Then
                 logger.Trace("[Movie Scraper] [Cancelled] BackgroundWorker")
+            ElseIf e.Result Is Nothing Then
+                ' Artwork selection dismissed or unavailable. No library changes.
             Else
                 Dim Res As Results = DirectCast(e.Result, Results)
                 ShowMediaInfoWarningSummary(Res.MediaInfoWarningCount)
 
-                If Res.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso Not Res.Cancelled Then
+                If Res.ArtworkOnly Then
+                    DataGridView_Row_Update_Movie(Res.DBElement.ID)
+                ElseIf Res.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso Not Res.Cancelled Then
                     Scraper_Finishing_Movie(Res.DBElement)
                 ElseIf Res.Cancelled Then
                     'Reload last partially scraped Movie from disk to get clean informations in DB
@@ -19077,6 +19128,7 @@ Public Class frmMain
 #Region "Fields"
 
         Dim ContentType As Enums.ContentType
+        Dim ArtworkOnly As Boolean
         Dim ID As Long
         Dim IsTV As Boolean
         Dim DBElement As Database.DBElement
@@ -19101,6 +19153,7 @@ Public Class frmMain
 #Region "Fields"
 
         Dim doFill As Boolean
+        Dim ArtworkOnly As Boolean
         Dim fileInfo As String
         Dim IsTV As Boolean
         Dim MediaInfoWarningCount As Integer

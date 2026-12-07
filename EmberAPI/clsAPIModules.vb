@@ -1332,7 +1332,12 @@ Public Class ModulesManager
                     If QueryScraperCapabilities_Image_Movie(_externalScraperModule, ScrapeModifiers) Then
                         AddHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_Movie
                         Dim aContainer As New MediaContainers.SearchResultsContainer
+                        Dim timing = If(logger.IsTraceEnabled, Diagnostics.Stopwatch.StartNew(), Nothing)
                         ret = _externalScraperModule.ProcessorModule.Scraper(DBElement, aContainer, ScrapeModifiers)
+                        If timing IsNot Nothing Then
+                            logger.Trace("[ImageCache] Movie candidate provider={0}; elapsedMs={1}",
+                                         _externalScraperModule.ProcessorModule.ModuleName, timing.ElapsedMilliseconds)
+                        End If
                         If aContainer IsNot Nothing Then
                             ImagesContainer.MainBanners.AddRange(aContainer.MainBanners)
                             ImagesContainer.MainCharacterArts.AddRange(aContainer.MainCharacterArts)

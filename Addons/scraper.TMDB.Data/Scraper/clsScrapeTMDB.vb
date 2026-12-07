@@ -216,6 +216,7 @@ Public Class Scraper
         Dim Args As Arguments = DirectCast(e.Argument, Arguments)
         '' The rule is that if there is a tt is an IMDB otherwise is a TMDB
 
+        Try
         Select Case Args.Search
             Case SearchType.Movies
                 Dim r As SearchResults_Movie = SearchMovie(Args.Parameter, Args.Year)
@@ -251,9 +252,23 @@ Public Class Scraper
                     e.Result = New Results With {.ResultType = SearchType.SearchDetails_TVShow, .Result = Nothing}
                 End If
         End Select
+        Catch ex As OperationCanceledException When bwTMDB.CancellationPending
+            e.Cancel = True
+        Catch ex As Exception
+            ' Log the exception type only. Transport messages can include authenticated URLs.
+            Dim cause = ex.GetBaseException()
+            _Logger.Warn("TMDb lookup failed ({0}): {1}", Args.Search, cause.GetType().FullName)
+            e.Result = New Results With {.ResultType = Args.Search}
+        End Try
+        If bwTMDB.CancellationPending Then e.Cancel = True
     End Sub
 
     Private Sub bwTMDB_RunWorkerCompleted(ByVal sender As Object, ByVal e As System.ComponentModel.RunWorkerCompletedEventArgs) Handles bwTMDB.RunWorkerCompleted
+        If e.Error IsNot Nothing Then
+            _Logger.Warn("TMDb worker failed: {0}", e.Error.GetBaseException().GetType().FullName)
+            Return
+        End If
+        If e.Cancelled OrElse e.Result Is Nothing Then Return
         Dim Res As Results = DirectCast(e.Result, Results)
 
         Select Case Res.ResultType
@@ -300,7 +315,7 @@ Public Class Scraper
         If Not String.IsNullOrEmpty(strUniqueID) Then
             Dim Movie As TMDbLib.Objects.Movies.Movie
             Dim APIResult As Task(Of TMDbLib.Objects.Movies.Movie)
-            APIResult = Task.Run(Function() _client.GetMovieAsync(strUniqueID))
+            APIResult = Task.Run(Function() TimeMovieRequest("GetMovieAsync", Function() _client.GetMovieAsync(strUniqueID)))
 
             Movie = APIResult.Result
             If Movie Is Nothing OrElse Movie.Id = 0 Then Return
@@ -313,7 +328,7 @@ Public Class Scraper
         Dim Movie As TMDbLib.Objects.Movies.Movie
 
         Dim APIResult As Task(Of TMDbLib.Objects.Movies.Movie)
-        APIResult = Task.Run(Function() _client.GetMovieAsync(imdbId))
+        APIResult = Task.Run(Function() TimeMovieRequest("GetMovieAsync", Function() _client.GetMovieAsync(imdbId)))
 
         Movie = APIResult.Result
         If Movie Is Nothing OrElse Movie.Id = 0 Then Return -1
@@ -325,7 +340,7 @@ Public Class Scraper
         Dim Movie As TMDbLib.Objects.Movies.Movie
 
         Dim APIResult As Task(Of TMDbLib.Objects.Movies.Movie)
-        APIResult = Task.Run(Function() _client.GetMovieAsync(imdbId))
+        APIResult = Task.Run(Function() TimeMovieRequest("GetMovieAsync", Function() _client.GetMovieAsync(imdbId)))
 
         Movie = APIResult.Result
         If Movie Is Nothing Then Return -1
@@ -351,10 +366,10 @@ Public Class Scraper
 
         If tmdbIdOrImdbId.ToLower.StartsWith("tt") Then
             'search movie by IMDB ID
-            APIResult = Task.Run(Function() _client.GetMovieAsync(tmdbIdOrImdbId, TMDbLib.Objects.Movies.MovieMethods.Credits Or TMDbLib.Objects.Movies.MovieMethods.Releases Or TMDbLib.Objects.Movies.MovieMethods.Videos))
+            APIResult = Task.Run(Function() TimeMovieRequest("GetMovieAsync (details, credits, releases, videos)", Function() _client.GetMovieAsync(tmdbIdOrImdbId, TMDbLib.Objects.Movies.MovieMethods.Credits Or TMDbLib.Objects.Movies.MovieMethods.Releases Or TMDbLib.Objects.Movies.MovieMethods.Videos)))
         ElseIf Integer.TryParse(tmdbIdOrImdbId, intTMDBID) Then
             'search movie by TMDB ID
-            APIResult = Task.Run(Function() _client.GetMovieAsync(intTMDBID, TMDbLib.Objects.Movies.MovieMethods.Credits Or TMDbLib.Objects.Movies.MovieMethods.Releases Or TMDbLib.Objects.Movies.MovieMethods.Videos))
+            APIResult = Task.Run(Function() TimeMovieRequest("GetMovieAsync (details, credits, releases, videos)", Function() _client.GetMovieAsync(intTMDBID, TMDbLib.Objects.Movies.MovieMethods.Credits Or TMDbLib.Objects.Movies.MovieMethods.Releases Or TMDbLib.Objects.Movies.MovieMethods.Videos)))
         Else
             _Logger.Error(String.Format("Can't scrape or movie not found: [0]", tmdbIdOrImdbId))
             Return Nothing
@@ -596,7 +611,7 @@ Public Class Scraper
     Public Function GetInfo_Movieset(ByVal tmdbId As Integer, ByVal filteredOptions As Structures.ScrapeOptions, ByVal getPoster As Boolean) As MediaContainers.Movieset
         _Fallback_Movieset = Nothing
         If tmdbId = -1 Then Return Nothing
-        Dim APIResult As Task(Of TMDbLib.Objects.Collections.Collection) = Task.Run(Function() _client.GetCollectionAsync(tmdbId))
+        Dim APIResult As Task(Of TMDbLib.Objects.Collections.Collection) = Task.Run(Function() TimeMovieRequest("GetCollectionAsync", Function() _client.GetCollectionAsync(tmdbId)))
 
         If APIResult Is Nothing OrElse APIResult.Result Is Nothing OrElse Not APIResult.Result.Id > 0 OrElse APIResult.Exception IsNot Nothing Then
             _Logger.Warn(String.Format("[TMDB_Data] [Abort] No API result for TMDB Collection ID [{0}]", tmdbId))
@@ -1156,9 +1171,9 @@ Public Class Scraper
         Dim APIResult As Task(Of TMDbLib.Objects.Movies.Movie) = Nothing
 
         If imdbIdOrTmdbId.ToLower.StartsWith("tt") Then
-            APIResult = Task.Run(Function() _client.GetMovieAsync(imdbIdOrTmdbId))
+            APIResult = Task.Run(Function() TimeMovieRequest("GetMovieAsync", Function() _client.GetMovieAsync(imdbIdOrTmdbId)))
         ElseIf Integer.TryParse(imdbIdOrTmdbId, 0) Then
-            APIResult = Task.Run(Function() _client.GetMovieAsync(CInt(imdbIdOrTmdbId)))
+            APIResult = Task.Run(Function() TimeMovieRequest("GetMovieAsync", Function() _client.GetMovieAsync(CInt(imdbIdOrTmdbId))))
         End If
 
         If APIResult IsNot Nothing AndAlso APIResult.Result IsNot Nothing Then
@@ -1297,10 +1312,24 @@ Public Class Scraper
         End If
     End Sub
 
+    Private Async Function TimeMovieRequest(Of T)(ByVal operation As String, ByVal request As Func(Of Task(Of T))) As Task(Of T)
+        If Not _Logger.IsTraceEnabled Then Return Await request().ConfigureAwait(False)
+        Dim timing = Diagnostics.Stopwatch.StartNew()
+        Dim completed As Boolean = False
+        Try
+            Dim result = Await request().ConfigureAwait(False)
+            completed = True
+            Return result
+        Finally
+            _Logger.Trace("[TMDB_Data] Movie request operation={0}; completed={1}; elapsedMs={2}",
+                          operation, completed, timing.ElapsedMilliseconds)
+        End Try
+    End Function
+
     Private Function RunFallback_Movie(ByVal tmdbId As Integer) As Boolean
         If Not _addonSettings.FallBackEng Then Return False
         If _Fallback_Movie Is Nothing Then
-            Dim APIResultE = Task.Run(Function() _clientE.GetMovieAsync(tmdbId, TMDbLib.Objects.Movies.MovieMethods.Credits Or TMDbLib.Objects.Movies.MovieMethods.Releases Or TMDbLib.Objects.Movies.MovieMethods.Videos))
+            Dim APIResultE = Task.Run(Function() TimeMovieRequest("GetMovieAsync (English fallback) (details, credits, releases, videos)", Function() _clientE.GetMovieAsync(tmdbId, TMDbLib.Objects.Movies.MovieMethods.Credits Or TMDbLib.Objects.Movies.MovieMethods.Releases Or TMDbLib.Objects.Movies.MovieMethods.Videos)))
             _Fallback_Movie = APIResultE.Result
             Return _Fallback_Movie IsNot Nothing
         Else
@@ -1311,7 +1340,7 @@ Public Class Scraper
     Private Function RunFallback_Movieset(ByVal tmdbId As Integer) As Boolean
         If Not _addonSettings.FallBackEng Then Return False
         If _Fallback_Movieset Is Nothing Then
-            Dim APIResultE = Task.Run(Function() _clientE.GetCollectionAsync(tmdbId))
+            Dim APIResultE = Task.Run(Function() TimeMovieRequest("GetCollectionAsync (English fallback)", Function() _clientE.GetCollectionAsync(tmdbId)))
             _Fallback_Movieset = APIResultE.Result
             Return _Fallback_Movieset IsNot Nothing
         Else
@@ -1393,34 +1422,34 @@ Public Class Scraper
         Dim aE As Boolean
 
         Dim APIResult As Task(Of TMDbLib.Objects.General.SearchContainer(Of TMDbLib.Objects.Search.SearchMovie))
-        APIResult = Task.Run(Function() _client.SearchMovieAsync(strMovie, Page, _addonSettings.GetAdultItems, iYear))
+        APIResult = Task.Run(Function() TimeMovieRequest("SearchMovieAsync", Function() _client.SearchMovieAsync(strMovie, Page, _addonSettings.GetAdultItems, iYear)))
 
         Movies = APIResult.Result
 
         If Movies.TotalResults = 0 AndAlso _addonSettings.FallBackEng Then
-            APIResult = Task.Run(Function() _clientE.SearchMovieAsync(strMovie, Page, _addonSettings.GetAdultItems, iYear))
+            APIResult = Task.Run(Function() TimeMovieRequest("SearchMovieAsync (English fallback)", Function() _clientE.SearchMovieAsync(strMovie, Page, _addonSettings.GetAdultItems, iYear)))
             Movies = APIResult.Result
             aE = True
         End If
 
         'try -1 year if no search result was found
         If Movies.TotalResults = 0 AndAlso iYear > 0 AndAlso _addonSettings.SearchDeviant Then
-            APIResult = Task.Run(Function() _clientE.SearchMovieAsync(strMovie, Page, _addonSettings.GetAdultItems, iYear - 1))
+            APIResult = Task.Run(Function() TimeMovieRequest("SearchMovieAsync (English fallback)", Function() _clientE.SearchMovieAsync(strMovie, Page, _addonSettings.GetAdultItems, iYear - 1)))
             Movies = APIResult.Result
 
             If Movies.TotalResults = 0 AndAlso _addonSettings.FallBackEng Then
-                APIResult = Task.Run(Function() _clientE.SearchMovieAsync(strMovie, Page, _addonSettings.GetAdultItems, iYear - 1))
+                APIResult = Task.Run(Function() TimeMovieRequest("SearchMovieAsync (English fallback)", Function() _clientE.SearchMovieAsync(strMovie, Page, _addonSettings.GetAdultItems, iYear - 1)))
                 Movies = APIResult.Result
                 aE = True
             End If
 
             'still no search result, try +1 year
             If Movies.TotalResults = 0 Then
-                APIResult = Task.Run(Function() _clientE.SearchMovieAsync(strMovie, Page, _addonSettings.GetAdultItems, iYear + 1))
+                APIResult = Task.Run(Function() TimeMovieRequest("SearchMovieAsync (English fallback)", Function() _clientE.SearchMovieAsync(strMovie, Page, _addonSettings.GetAdultItems, iYear + 1)))
                 Movies = APIResult.Result
 
                 If Movies.TotalResults = 0 AndAlso _addonSettings.FallBackEng Then
-                    APIResult = Task.Run(Function() _clientE.SearchMovieAsync(strMovie, Page, _addonSettings.GetAdultItems, iYear + 1))
+                    APIResult = Task.Run(Function() TimeMovieRequest("SearchMovieAsync (English fallback)", Function() _clientE.SearchMovieAsync(strMovie, Page, _addonSettings.GetAdultItems, iYear + 1)))
                     Movies = APIResult.Result
                     aE = True
                 End If
@@ -1460,10 +1489,10 @@ Public Class Scraper
                 End If
                 Page = Page + 1
                 If aE Then
-                    APIResult = Task.Run(Function() _clientE.SearchMovieAsync(strMovie, Page, _addonSettings.GetAdultItems, iYear))
+                    APIResult = Task.Run(Function() TimeMovieRequest("SearchMovieAsync (English fallback)", Function() _clientE.SearchMovieAsync(strMovie, Page, _addonSettings.GetAdultItems, iYear)))
                     Movies = APIResult.Result
                 Else
-                    APIResult = Task.Run(Function() _client.SearchMovieAsync(strMovie, Page, _addonSettings.GetAdultItems, iYear))
+                    APIResult = Task.Run(Function() TimeMovieRequest("SearchMovieAsync", Function() _client.SearchMovieAsync(strMovie, Page, _addonSettings.GetAdultItems, iYear)))
                     Movies = APIResult.Result
                 End If
             End While

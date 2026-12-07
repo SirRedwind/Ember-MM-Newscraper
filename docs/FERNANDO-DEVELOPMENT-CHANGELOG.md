@@ -4,6 +4,24 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`. The final section describes uncommitted work and must not be treated as released or merged behavior.
 
+## 1.11.2 x86 working checkpoint
+
+- **Checkpoint:** `fernando-1.11.2-x86-checkpoint`. The working Release and active installation matched across 118 corresponding EXE, DLL, and config files before archiving. The checkpoint preserves portable build output without a live profile, database, log, or cache.
+- **Build and tests:** Clean Release x86 built with 0 errors and 177 warnings. Validation covered the image hover guard, isolated thumbnail and original-image cache reuse, artwork-only persistence against a fixture, manual verification worker/dialog failure handling, and live TMDb movie lookups. ID 128310 reproduced the 1.9.1 exception and returned no movie with 1.9.2. Live tests exercised the TMDb client directly.
+- **IMDb provenance:** The current source retains commit `8d897f91`, including the operation-local TV identity gate and Skip Provider handling. Deployed and compiled IMDb DLLs match and identify as 1.11.1.0. The reported 1.11.1.8 binary's provenance and any additional binary-only changes have not been established.
+
+### Image selection, artwork-only scraping, and TMDb verification
+
+- **Manual TMDb verification:** TMDbLib 1.9.1 could throw in `RestResponse.Dispose` while verifying movie ID 128310. The first patch release with null-safe disposal, 1.9.2, is used consistently by data, image, and trailer scrapers. Movie, TV, and collection verification reject malformed input, clear prior selection, handle failed lookup and poster results, and only enable acceptance after a valid lookup. Request timings continue to observe task completion without logging authenticated URLs.
+
+- **Date:** 2026-12-07
+- **Observed:** Image-picker thumbnail hover during a movie scan threw `IndexOutOfRangeException`. The unchecked lookup is also present in tag `1.11.1`.
+- **Fix:** Validate event tags, array bounds, control lifetime and current panel ownership before updating the selection icon. Log the first rejected event per dialog. Remove the explicit message pump from candidate-list population.
+- **Uncertainty:** A stale event during a category change or background refresh is consistent with the code. The production stack does not establish the precise event sequence.
+- **Deployment follow-up:** December 7 scrape logs came from the separate 1.11.1 x64 installation. The RC logged 1.11.2 x86. Both profiles had movie image cache writes disabled. Ctrl+I performs a full interactive scrape, including metadata. Added movie-only TRACE timings for candidate provider invocations, image load source and candidate-list population. Cache policy and refresh behavior are unchanged.
+- **Artwork-only follow-up:** Movie Ctrl+I now opens **Change Movie Artwork** with the existing images as the starting selection. Ctrl+Shift+I keeps the full movie scrape. The artwork command uses existing IDs and enabled artwork providers, requests a fresh candidate list, and writes only changed artwork and its database references after OK. Missing IDs direct the user to the full scrape. Cancel does not save library changes.
+- **Diagnostics and deployment:** TMDB movie request timings distinguish primary details, searches, English fallback and collection calls. The movie byte cache remains opt-in because it has no age or size eviction. The x86 release retains the complete validated native toolset, including the isolated MediaInfo CLI.
+
 ## Restore reproducible baseline build
 
 - **Date:** 2026-09-28
@@ -358,6 +376,10 @@ Ordinary files are moving to the isolated 26.05 CLI, but the 17.12 native DLL an
 ### Mark/Lock persistence loss
 
 TV Mark (`Ctrl+M`) and Lock (`Ctrl+L`) status has reportedly disappeared after some TV operations. Audited replacement/reload flows provide plausible overwrite paths, but an exact deterministic operation and before/after database evidence are still required before assigning a root cause.
+
+### Outstanding TV show Mark/Lock ShowID exception
+
+An exception involving `ShowID` has been reported during TV-show Mark/Lock. It remains unresolved at this checkpoint. Capture the exact command, stack trace, selected row and ShowID before assigning a root cause. Its relationship to the separate status-persistence report is unverified.
 
 ### Popup-loop interaction with scan failures
 

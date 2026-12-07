@@ -33,7 +33,7 @@ Public Class dlgTMDBSearchResults_TV
     Friend WithEvents tmrWait As New Timer
 
     Private _TMDB As Scraper
-    Private sHTTP As New HTTP
+    Private _verifying As Boolean
     Private _currnode As Integer = -1
     Private _prevnode As Integer = -2
     Private _SpecialSettings As TMDB_Data.SpecialSettings
@@ -117,10 +117,26 @@ Public Class dlgTMDBSearchResults_TV
     End Sub
 
     Private Sub btnVerify_Click(ByVal sender As Object, ByVal e As EventArgs) Handles btnVerify.Click
+        If _verifying OrElse _TMDB.bwTMDB.IsBusy Then Return
+        tmrLoad.Stop()
+        tmrWait.Stop()
+        ClearInfo()
+        Dim input = txtTMDBID.Text.Trim()
+        Dim numericId As Integer
+        If Not (Integer.TryParse(input, Globalization.NumberStyles.None, Globalization.CultureInfo.InvariantCulture, numericId) AndAlso numericId > 0) Then
+            MessageBox.Show("Enter a valid TMDb ID.", "Verification Failed", MessageBoxButtons.OK, MessageBoxIcon.Exclamation)
+            Return
+        End If
+        _verifying = True
+        btnVerify.Enabled = False
+        btnSearch.Enabled = False
+        txtTMDBID.Enabled = False
+        chkManual.Enabled = False
+        pnlLoading.Visible = True
         Dim pOpt As New Structures.ScrapeOptions
         pOpt = SetPreviewOptions()
         '' The rule is that if there is a tt is an IMDB otherwise is a TMDB
-        _TMDB.GetSearchTVShowInfoAsync(txtTMDBID.Text, pOpt)
+        _TMDB.GetSearchTVShowInfoAsync(input.ToLowerInvariant(), pOpt)
 
     End Sub
 
@@ -140,6 +156,7 @@ Public Class dlgTMDBSearchResults_TV
     Private Sub bwDownloadPic_DoWork(ByVal sender As Object, ByVal e As System.ComponentModel.DoWorkEventArgs) Handles bwDownloadPic.DoWork
         Dim Args As Arguments = DirectCast(e.Argument, Arguments)
 
+        Dim sHTTP As New HTTP
         sHTTP.StartDownloadImage(Args.pURL)
 
         While sHTTP.IsDownloading
@@ -151,18 +168,22 @@ Public Class dlgTMDBSearchResults_TV
     End Sub
 
     Private Sub bwDownloadPic_RunWorkerCompleted(ByVal sender As Object, ByVal e As System.ComponentModel.RunWorkerCompletedEventArgs) Handles bwDownloadPic.RunWorkerCompleted
-        Dim Res As Results = DirectCast(e.Result, Results)
-
-        pbPoster.Image = Res.Result
-        If Not _PosterCache.ContainsKey(Res.IMDBId) Then
-            _PosterCache.Add(Res.IMDBId, CType(Res.Result.Clone, Image))
-        End If
+        If sender IsNot bwDownloadPic OrElse IsDisposed OrElse Disposing Then Return
         pnlPicStatus.Visible = False
+        If e.Error IsNot Nothing Then
+            logger.Warn("TMDb poster preview failed: {0}", e.Error.GetBaseException().GetType().FullName)
+            Return
+        End If
+        If e.Cancelled OrElse e.Result Is Nothing OrElse Not OK_Button.Enabled Then Return
+        Dim result = DirectCast(e.Result, Results)
+        If result.Result Is Nothing OrElse result.IMDBId <> _tmpTVShow.UniqueIDs.TMDbId.ToString() Then Return
+        pbPoster.Image = result.Result
+        If Not _PosterCache.ContainsKey(result.IMDBId) Then _PosterCache.Add(result.IMDBId, result.Result)
     End Sub
 
     Private Sub Cancel_Button_Click(ByVal sender As Object, ByVal e As EventArgs) Handles Cancel_Button.Click
         If _TMDB.bwTMDB.IsBusy Then
-            _TMDB.CancelAsync()
+            _TMDB.bwTMDB.CancelAsync()
         End If
         _tmpTVShow = New MediaContainers.TVShow
 
@@ -191,6 +212,7 @@ Public Class dlgTMDBSearchResults_TV
     End Sub
 
     Private Sub ClearInfo()
+        OK_Button.Enabled = False
         ControlsVisible(False)
         lblTitle.Text = String.Empty
         lblTagline.Text = String.Empty
@@ -246,14 +268,35 @@ Public Class dlgTMDBSearchResults_TV
     End Sub
 
     Private Sub OK_Button_Click(ByVal sender As Object, ByVal e As EventArgs) Handles OK_Button.Click
+        If _verifying OrElse Not OK_Button.Enabled OrElse Not _tmpTVShow.UniqueIDs.TMDbIdSpecified Then Return
         DialogResult = DialogResult.OK
+    End Sub
+
+    Private Sub VerificationDialog_FormClosed(ByVal sender As Object, ByVal e As FormClosedEventArgs) Handles Me.FormClosed
+        RemoveHandler _TMDB.SearchInfoDownloaded_TVShow, AddressOf SearchInfoDownloaded
+        RemoveHandler _TMDB.SearchResultsDownloaded_TVShow, AddressOf SearchResultsDownloaded
+        If _TMDB.bwTMDB.IsBusy Then _TMDB.bwTMDB.CancelAsync()
     End Sub
 
     Private Sub SearchInfoDownloaded(ByVal sPoster As String, ByVal sInfo As MediaContainers.TVShow)
         pnlLoading.Visible = False
-        OK_Button.Enabled = True
+        If _verifying Then
+            _verifying = False
+            btnSearch.Enabled = True
+            txtTMDBID.Enabled = chkManual.Checked
+            chkManual.Enabled = True
+        End If
+        Dim expectedId As String = Nothing
+        If chkManual.Checked Then
+            expectedId = txtTMDBID.Text.Trim()
+        ElseIf tvResults.SelectedNode IsNot Nothing AndAlso tvResults.SelectedNode.Tag IsNot Nothing Then
+            expectedId = tvResults.SelectedNode.Tag.ToString()
+        End If
+        Dim numericId As Integer
+        OK_Button.Enabled = sInfo IsNot Nothing AndAlso sInfo.UniqueIDs.TMDbIdSpecified AndAlso
+            ((Integer.TryParse(expectedId, numericId) AndAlso numericId = sInfo.UniqueIDs.TMDbId))
 
-        If sInfo IsNot Nothing Then
+        If OK_Button.Enabled Then
             ControlsVisible(True)
             _tmpTVShow = sInfo
             lblTitle.Text = _tmpTVShow.Title
@@ -327,6 +370,7 @@ Public Class dlgTMDBSearchResults_TV
     End Function
 
     Private Sub SetUp()
+        OK_Button.Enabled = False
         OK_Button.Text = Master.eLang.GetString(179, "OK")
         Cancel_Button.Text = Master.eLang.GetString(167, "Cancel")
         SkipProvider_Button.Text = "Skip Provider"
@@ -343,6 +387,10 @@ Public Class dlgTMDBSearchResults_TV
     End Sub
 
     Private Sub tmrLoad_Tick(ByVal sender As Object, ByVal e As EventArgs) Handles tmrLoad.Tick
+        If _verifying OrElse chkManual.Checked OrElse tvResults.SelectedNode Is Nothing OrElse tvResults.SelectedNode.Tag Is Nothing Then
+            tmrLoad.Stop()
+            Return
+        End If
         Dim pOpt As New Structures.ScrapeOptions
         pOpt = SetPreviewOptions()
 
@@ -366,6 +414,7 @@ Public Class dlgTMDBSearchResults_TV
     End Sub
 
     Private Sub tvResults_AfterSelect(ByVal sender As Object, ByVal e As System.Windows.Forms.TreeViewEventArgs) Handles tvResults.AfterSelect
+        If _verifying OrElse chkManual.Checked Then Return
         tmrWait.Stop()
         tmrLoad.Stop()
 
@@ -399,8 +448,8 @@ Public Class dlgTMDBSearchResults_TV
 
     Private Sub txtTMDBID_TextChanged(ByVal sender As Object, ByVal e As EventArgs) Handles txtTMDBID.TextChanged
         If chkManual.Checked Then
-            btnVerify.Enabled = True
-            OK_Button.Enabled = False
+            btnVerify.Enabled = Not _verifying
+            ClearInfo()
         End If
     End Sub
 

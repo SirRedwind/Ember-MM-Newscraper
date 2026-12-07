@@ -62,6 +62,7 @@ Public Class dlgImgSelect
     Private lblListImage_Scraper() As Label
     Private pbListImage_Image() As PictureBox
     Private pbListImage_Select() As PictureBox
+    Private _invalidListImageEventLogged As Boolean
     Private pnlListImage_Panel() As Panel
 
     'SubImage
@@ -195,7 +196,14 @@ Public Class dlgImgSelect
         pnlTopImages.Height = iTopImage_DistanceTop + iTopImage_Size_Panel.Height + 20
     End Sub
 
+    Private _preserveMovieArtwork As Boolean
+
     Public Overloads Function ShowDialog(ByVal DBElement As Database.DBElement, ByVal SearchResultsContainer As MediaContainers.SearchResultsContainer, ByVal ScrapeModifiers As Structures.ScrapeModifiers) As DialogResult
+        Return ShowDialog(DBElement, SearchResultsContainer, ScrapeModifiers, False)
+    End Function
+
+    Friend Overloads Function ShowDialog(ByVal DBElement As Database.DBElement, ByVal SearchResultsContainer As MediaContainers.SearchResultsContainer, ByVal ScrapeModifiers As Structures.ScrapeModifiers, ByVal PreserveMovieArtwork As Boolean) As DialogResult
+        _preserveMovieArtwork = PreserveMovieArtwork
         tSearchResultsContainer = SearchResultsContainer
         tDBElement = DBElement
         tScrapeModifiers = ScrapeModifiers
@@ -1893,9 +1901,9 @@ Public Class dlgImgSelect
 
     Private Sub FillListImages(ByRef tTag As iTag)
         Dim iCount As Integer = 0
+        Dim timing = If(tContentType = Enums.ContentType.Movie AndAlso logger.IsTraceEnabled, Diagnostics.Stopwatch.StartNew(), Nothing)
 
         pnlLoading.Visible = False
-        Application.DoEvents()
 
         Select Case tTag.ImageType
             Case Enums.ModifierType.AllSeasonsBanner
@@ -2053,9 +2061,25 @@ Public Class dlgImgSelect
                     iCount += 1
                 Next
         End Select
+        If timing IsNot Nothing Then
+            logger.Trace("[ImageCache] Movie list population type={0}; items={1}; elapsedMs={2}", tTag.ImageType, iCount, timing.ElapsedMilliseconds)
+        End If
     End Sub
 
     Public Sub GetPreferredImages()
+        If _preserveMovieArtwork Then
+            Dim current = tDBElement.ImagesContainer
+            tPreferredImagesContainer = New MediaContainers.PreferredImagesContainer With {
+                .ImagesContainer = current
+            }
+            Result.ImagesContainer = New MediaContainers.ImagesContainer With {
+                .Banner = current.Banner, .ClearArt = current.ClearArt, .ClearLogo = current.ClearLogo,
+                .DiscArt = current.DiscArt, .Fanart = current.Fanart, .Keyart = current.Keyart,
+                .Landscape = current.Landscape, .Poster = current.Poster,
+                .Extrafanarts = current.Extrafanarts.ToList(), .Extrathumbs = current.Extrathumbs.ToList()
+            }
+            Return
+        End If
         tPreferredImagesContainer = Images.GetPreferredImagesContainer(tDBElement, tSearchResultsContainer, tScrapeModifiers)
         Result.Episodes.AddRange(tPreferredImagesContainer.Episodes)
         Result.ImagesContainer.Banner = tPreferredImagesContainer.ImagesContainer.Banner
@@ -2102,13 +2126,16 @@ Public Class dlgImgSelect
     End Sub
 
     Private Sub lblListImage_MouseDown(sender As Object, e As MouseEventArgs)
-        DoSelectListImage(Convert.ToInt32(DirectCast(sender, Label).Name), DirectCast(DirectCast(sender, Label).Tag, iTag))
+        Dim source = TryCast(sender, Label)
+        If GetCurrentListImageButton(source) Is Nothing Then Return
+        Dim tag = DirectCast(source.Tag, iTag)
+        DoSelectListImage(tag.iIndex, tag)
         cmnuListImageSelectAll.Enabled = currSubImageSelectedType = Enums.ModifierType.MainExtrafanarts OrElse currSubImageSelectedType = Enums.ModifierType.MainExtrathumbs
     End Sub
 
     Private Sub lblListImage_MouseEnter(sender As Object, e As EventArgs)
-        Dim iIndex As Integer = DirectCast(DirectCast(sender, Label).Tag, iTag).iIndex
-        pbListImage_Select(iIndex).Visible = True
+        Dim button = GetCurrentListImageButton(TryCast(sender, Label))
+        If button IsNot Nothing Then button.Visible = True
     End Sub
 
     Private Sub lblSubImage_MouseDown(sender As Object, e As MouseEventArgs)
@@ -2141,18 +2168,23 @@ Public Class dlgImgSelect
     End Sub
 
     Private Sub pbSelect_Click(sender As Object, e As EventArgs)
-        Dim tImage As iTag = DirectCast(DirectCast(sender, PictureBox).Tag, iTag)
-        SetImage(tImage)
+        Dim button = TryCast(sender, PictureBox)
+        If button IsNot Nothing AndAlso GetCurrentListImageButton(button) Is button Then
+            SetImage(DirectCast(button.Tag, iTag))
+        End If
     End Sub
 
     Private Sub pbListImage_MouseDown(sender As Object, e As MouseEventArgs)
-        DoSelectListImage(Convert.ToInt32(DirectCast(sender, PictureBox).Name), DirectCast(DirectCast(sender, PictureBox).Tag, iTag))
+        Dim source = TryCast(sender, PictureBox)
+        If GetCurrentListImageButton(source) Is Nothing Then Return
+        Dim tag = DirectCast(source.Tag, iTag)
+        DoSelectListImage(tag.iIndex, tag)
         cmnuListImageSelectAll.Enabled = currSubImageSelectedType = Enums.ModifierType.MainExtrafanarts OrElse currSubImageSelectedType = Enums.ModifierType.MainExtrathumbs
     End Sub
 
     Private Sub pbListImage_MouseEnter(sender As Object, e As EventArgs)
-        Dim iIndex As Integer = DirectCast(DirectCast(sender, PictureBox).Tag, iTag).iIndex
-        pbListImage_Select(iIndex).Visible = True
+        Dim button = GetCurrentListImageButton(TryCast(sender, PictureBox))
+        If button IsNot Nothing Then button.Visible = True
     End Sub
 
     Private Sub pbSubImage_MouseDown(sender As Object, e As MouseEventArgs)
@@ -2176,19 +2208,56 @@ Public Class dlgImgSelect
     End Sub
 
     Private Sub pnlListImage_MouseDown(sender As Object, e As MouseEventArgs)
-        DoSelectListImage(Convert.ToInt32(DirectCast(sender, Panel).Name), DirectCast(DirectCast(sender, Panel).Tag, iTag))
+        Dim source = TryCast(sender, Panel)
+        If GetCurrentListImageButton(source) Is Nothing Then Return
+        Dim tag = DirectCast(source.Tag, iTag)
+        DoSelectListImage(tag.iIndex, tag)
         cmnuListImageSelectAll.Enabled = currSubImageSelectedType = Enums.ModifierType.MainExtrafanarts OrElse currSubImageSelectedType = Enums.ModifierType.MainExtrathumbs
     End Sub
 
     Private Sub pnlListImage_MouseEnter(sender As Object, e As EventArgs)
-        Dim iIndex As Integer = DirectCast(DirectCast(sender, Panel).Tag, iTag).iIndex
-        pbListImage_Select(iIndex).Visible = True
+        Dim button = GetCurrentListImageButton(TryCast(sender, Panel))
+        If button IsNot Nothing Then button.Visible = True
     End Sub
 
     Private Sub pnlListImage_MouseLeave(sender As Object, e As EventArgs)
-        Dim iIndex As Integer = DirectCast(DirectCast(sender, Panel).Tag, iTag).iIndex
-        pbListImage_Select(iIndex).Visible = False
+        Dim button = GetCurrentListImageButton(TryCast(sender, Panel))
+        If button IsNot Nothing Then button.Visible = False
     End Sub
+
+    Private Function GetCurrentListImageButton(ByVal source As Control) As PictureBox
+        If _closeRequested OrElse Disposing OrElse IsDisposed Then Return Nothing
+        If source Is Nothing OrElse source.Disposing OrElse source.IsDisposed OrElse
+            Not TypeOf source.Tag Is iTag Then
+            Return IgnoreListImageEvent("invalid sender or tag", -1)
+        End If
+
+        Dim index = DirectCast(source.Tag, iTag).iIndex
+        If pnlListImage_Panel Is Nothing OrElse pbListImage_Select Is Nothing OrElse
+            index < 0 OrElse index >= pnlListImage_Panel.Length OrElse index >= pbListImage_Select.Length Then
+            Return IgnoreListImageEvent("index outside current list", index)
+        End If
+
+        Dim panel = pnlListImage_Panel(index)
+        Dim button = pbListImage_Select(index)
+        If panel Is Nothing OrElse panel.Disposing OrElse panel.IsDisposed OrElse
+            panel.Parent IsNot pnlImgSelectMain OrElse
+            (source IsNot panel AndAlso source.Parent IsNot panel) OrElse
+            button Is Nothing OrElse button.Disposing OrElse button.IsDisposed OrElse
+            button.Parent IsNot panel Then
+            Return IgnoreListImageEvent("stale or incomplete list item", index)
+        End If
+
+        Return button
+    End Function
+
+    Private Function IgnoreListImageEvent(ByVal reason As String, ByVal index As Integer) As PictureBox
+        If Not _invalidListImageEventLogged Then
+            _invalidListImageEventLogged = True
+            logger.Warn("[dlgImgSelect] Ignoring image-list event: {0} (index {1}).", reason, index)
+        End If
+        Return Nothing
+    End Function
 
     Private Sub pnlSubImage_MouseDown(sender As Object, e As MouseEventArgs)
         DoSelectSubImage(Convert.ToInt32(DirectCast(sender, Panel).Name), DirectCast(DirectCast(sender, Panel).Tag, iTag))

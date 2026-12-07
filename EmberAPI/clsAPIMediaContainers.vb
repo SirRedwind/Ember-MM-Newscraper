@@ -3283,7 +3283,10 @@ Namespace MediaContainers
 
     <Serializable()>
     Public Class [Image]
+
         Implements IComparable(Of [Image])
+
+        Private Shared ReadOnly CacheLogger As Logger = LogManager.GetCurrentClassLogger()
 
 #Region "Fields"
 
@@ -3483,6 +3486,8 @@ Namespace MediaContainers
 
         Public Function LoadAndCache(ByVal tContentType As Enums.ContentType, ByVal needFullsize As Boolean, Optional ByVal LoadBitmap As Boolean = False) As Boolean
             Dim doCache As Boolean = False
+            Dim timing = If(tContentType = Enums.ContentType.Movie AndAlso CacheLogger.IsTraceEnabled, Diagnostics.Stopwatch.StartNew(), Nothing)
+            Dim source As String = "memory"
 
             Select Case tContentType
                 Case Enums.ContentType.Movie
@@ -3496,23 +3501,29 @@ Namespace MediaContainers
             If Not ((ImageOriginal.HasMemoryStream OrElse (ImageThumb.HasMemoryStream AndAlso Not needFullsize)) AndAlso Not LoadBitmap) Then
                 If (ImageOriginal.Image Is Nothing AndAlso needFullsize) OrElse (ImageThumb.Image Is Nothing AndAlso Not needFullsize) Then
                     If File.Exists(LocalFilePath) AndAlso Not ImageOriginal.HasMemoryStream Then
+                        source = "local artwork"
                         ImageOriginal.LoadFromFile(LocalFilePath, LoadBitmap)
                     ElseIf ImageThumb.HasMemoryStream AndAlso Not needFullsize AndAlso LoadBitmap Then
                         ImageThumb.LoadFromMemoryStream()
                     ElseIf ImageOriginal.HasMemoryStream AndAlso LoadBitmap Then
                         ImageOriginal.LoadFromMemoryStream()
                     ElseIf File.Exists(CacheThumbPath) AndAlso Not needFullsize Then
+                        source = "disk thumbnail"
                         ImageThumb.LoadFromFile(CacheThumbPath, LoadBitmap)
                     ElseIf File.Exists(CacheOriginalPath) Then
+                        source = "disk original"
                         ImageOriginal.LoadFromFile(CacheOriginalPath, LoadBitmap)
                     Else
+                        source = "no source"
                         If Not String.IsNullOrEmpty(URLThumb) AndAlso Not needFullsize Then
+                            source = "network thumbnail"
                             ImageThumb.LoadFromWeb(URLThumb, LoadBitmap)
                             If doCache AndAlso Not String.IsNullOrEmpty(CacheThumbPath) AndAlso ImageThumb.HasMemoryStream Then
                                 Directory.CreateDirectory(Directory.GetParent(CacheThumbPath).FullName)
                                 ImageThumb.SaveToFile(CacheThumbPath)
                             End If
                         ElseIf Not String.IsNullOrEmpty(URLOriginal) Then
+                            source = "network original"
                             ImageOriginal.LoadFromWeb(URLOriginal, LoadBitmap)
                             If doCache AndAlso Not String.IsNullOrEmpty(CacheOriginalPath) AndAlso ImageOriginal.HasMemoryStream Then
                                 Directory.CreateDirectory(Directory.GetParent(CacheOriginalPath).FullName)
@@ -3523,12 +3534,13 @@ Namespace MediaContainers
                 End If
             End If
 
-            If (ImageOriginal.Image IsNot Nothing OrElse (ImageThumb.Image IsNot Nothing AndAlso Not needFullsize)) OrElse
-                (Not LoadBitmap AndAlso (ImageOriginal.HasMemoryStream OrElse (ImageThumb.HasMemoryStream AndAlso Not needFullsize))) Then
-                Return True
-            Else
-                Return False
+            Dim loaded = (ImageOriginal.Image IsNot Nothing OrElse (ImageThumb.Image IsNot Nothing AndAlso Not needFullsize)) OrElse
+                (Not LoadBitmap AndAlso (ImageOriginal.HasMemoryStream OrElse (ImageThumb.HasMemoryStream AndAlso Not needFullsize)))
+            If timing IsNot Nothing Then
+                CacheLogger.Trace("[ImageCache] Movie source={0}; fullsize={1}; writeEnabled={2}; loaded={3}; elapsedMs={4}",
+                                  source, needFullsize, doCache, loaded, timing.ElapsedMilliseconds)
             End If
+            Return loaded
         End Function
 
         Public Function CompareTo(ByVal other As [Image]) As Integer Implements IComparable(Of [Image]).CompareTo
