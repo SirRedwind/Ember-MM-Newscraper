@@ -1,4 +1,4 @@
-﻿' ################################################################################
+' ################################################################################
 ' #                             EMBER MEDIA MANAGER                              #
 ' ################################################################################
 ' ################################################################################
@@ -81,6 +81,9 @@ Public Class frmMain
     Private dtTVEpisodes As New DataTable
     Private dtTVSeasons As New DataTable
     Private dtTVShows As New DataTable
+    Private _updatingSeasonBinding As Boolean
+    Private _pendingSeasonShow As Long?
+    Private ReadOnly _pendingSeasonRows As New HashSet(Of Long)
 
     Private GenreImage As Image
     Private InfoCleared As Boolean = False
@@ -4954,139 +4957,155 @@ Public Class frmMain
     End Sub
 
     Private Sub DataGridView_FillList_TVSeason(ByVal ShowID As Long)
+        If _updatingSeasonBinding Then
+            _pendingSeasonShow = ShowID
+            Return
+        End If
+        _updatingSeasonBinding = True
+        Try
+            DataGridView_BindList_TVSeason(ShowID)
+        Finally
+            DataGridView_EndSeasonBindingUpdate()
+        End Try
+    End Sub
+
+    Private Sub DataGridView_BindList_TVSeason(ByVal ShowID As Long)
         RemoveHandler dgvTVSeasons.SelectionChanged, AddressOf dgvTVSeasons_SelectionChanged
-        bsTVSeasons.DataSource = Nothing
-        dgvTVSeasons.DataSource = Nothing
-        bsTVEpisodes.DataSource = Nothing
-        dgvTVEpisodes.DataSource = Nothing
+        Try
+            bsTVSeasons.DataSource = Nothing
+            dgvTVSeasons.DataSource = Nothing
+            bsTVEpisodes.DataSource = Nothing
+            dgvTVEpisodes.DataSource = Nothing
 
-        If Master.eSettings.TVDisplayMissingEpisodes Then
-            Master.DB.FillDataTable_TVSeason(dtTVSeasons, String.Concat("SELECT * FROM seasonslist WHERE idShow = ", ShowID, " ORDER BY Season;"))
-        Else
-            Master.DB.FillDataTable_TVSeason(dtTVSeasons, String.Concat("SELECT DISTINCT seasonslist.* ",
-                                                                        "FROM seasonslist ",
-                                                                        "LEFT OUTER JOIN episodelist ON (seasonslist.idShow = episodelist.idShow) AND (seasonslist.Season = episodelist.Season) ",
-                                                                        "WHERE seasonslist.idShow = ", ShowID, " AND (episodelist.Missing = 0 OR seasonslist.Season = -1) ",
-                                                                        "ORDER BY seasonslist.Season;"))
-        End If
+            If Master.eSettings.TVDisplayMissingEpisodes Then
+                Master.DB.FillDataTable_TVSeason(dtTVSeasons, String.Concat("SELECT * FROM seasonslist WHERE idShow = ", ShowID, " ORDER BY Season;"))
+            Else
+                Master.DB.FillDataTable_TVSeason(dtTVSeasons, String.Concat("SELECT DISTINCT seasonslist.* ",
+                                                                            "FROM seasonslist ",
+                                                                            "LEFT OUTER JOIN episodelist ON (seasonslist.idShow = episodelist.idShow) AND (seasonslist.Season = episodelist.Season) ",
+                                                                            "WHERE seasonslist.idShow = ", ShowID, " AND (episodelist.Missing = 0 OR seasonslist.Season = -1) ",
+                                                                            "ORDER BY seasonslist.Season;"))
+            End If
 
-        bsTVSeasons.DataSource = dtTVSeasons
-        dgvTVSeasons.DataSource = bsTVSeasons
+            bsTVSeasons.DataSource = dtTVSeasons
+            dgvTVSeasons.DataSource = bsTVSeasons
 
-        If dgvTVSeasons.Columns.Count > 0 Then
-            Try
-                If Master.eSettings.TVGeneralSeasonListSorting.Count > 0 Then
-                    For Each mColumn In Master.eSettings.TVGeneralSeasonListSorting
-                        dgvTVSeasons.Columns(mColumn.Column.ToString).DisplayIndex = mColumn.DisplayIndex
-                    Next
-                End If
-            Catch ex As Exception
-                logger.Warn("default list for season list sorting has been loaded")
-                Master.eSettings.SetDefaultsForLists(Enums.DefaultType.TVSeasonListSorting, True)
-                If Master.eSettings.TVGeneralSeasonListSorting.Count > 0 Then
-                    For Each mColumn In Master.eSettings.TVGeneralSeasonListSorting
-                        dgvTVSeasons.Columns(mColumn.Column.ToString).DisplayIndex = mColumn.DisplayIndex
-                    Next
-                End If
-            End Try
-        End If
+            If dgvTVSeasons.Columns.Count > 0 Then
+                Try
+                    If Master.eSettings.TVGeneralSeasonListSorting.Count > 0 Then
+                        For Each mColumn In Master.eSettings.TVGeneralSeasonListSorting
+                            dgvTVSeasons.Columns(mColumn.Column.ToString).DisplayIndex = mColumn.DisplayIndex
+                        Next
+                    End If
+                Catch ex As Exception
+                    logger.Warn("default list for season list sorting has been loaded")
+                    Master.eSettings.SetDefaultsForLists(Enums.DefaultType.TVSeasonListSorting, True)
+                    If Master.eSettings.TVGeneralSeasonListSorting.Count > 0 Then
+                        For Each mColumn In Master.eSettings.TVGeneralSeasonListSorting
+                            dgvTVSeasons.Columns(mColumn.Column.ToString).DisplayIndex = mColumn.DisplayIndex
+                        Next
+                    End If
+                End Try
+            End If
 
-        dgvTVSeasons.Columns("Season").DisplayIndex = 0
+            dgvTVSeasons.Columns("Season").DisplayIndex = 0
 
-        For i As Integer = 0 To dgvTVSeasons.Columns.Count - 1
-            dgvTVSeasons.Columns(i).Visible = False
-        Next
+            For i As Integer = 0 To dgvTVSeasons.Columns.Count - 1
+                dgvTVSeasons.Columns(i).Visible = False
+            Next
 
-        dgvTVSeasons.Columns("BannerPath").Width = 20
-        dgvTVSeasons.Columns("BannerPath").Resizable = DataGridViewTriState.False
-        dgvTVSeasons.Columns("BannerPath").ReadOnly = True
-        dgvTVSeasons.Columns("BannerPath").SortMode = DataGridViewColumnSortMode.Automatic
-        dgvTVSeasons.Columns("BannerPath").Visible = Not DataGridView_CheckColumnHide_TVSeason("BannerPath")
-        dgvTVSeasons.Columns("BannerPath").ToolTipText = Master.eLang.GetString(838, "Banner")
-        dgvTVSeasons.Columns("Episodes").AutoSizeMode = DataGridViewAutoSizeColumnMode.DisplayedCellsExceptHeader
-        dgvTVSeasons.Columns("Episodes").MinimumWidth = 30
-        dgvTVSeasons.Columns("Episodes").DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight
-        dgvTVSeasons.Columns("Episodes").Resizable = DataGridViewTriState.False
-        dgvTVSeasons.Columns("Episodes").ReadOnly = True
-        dgvTVSeasons.Columns("Episodes").SortMode = DataGridViewColumnSortMode.Automatic
-        dgvTVSeasons.Columns("Episodes").Visible = Not DataGridView_CheckColumnHide_TVSeason("Episodes")
-        dgvTVSeasons.Columns("Episodes").ToolTipText = Master.eLang.GetString(682, "Episodes")
-        dgvTVSeasons.Columns("Episodes").HeaderText = String.Empty
-        dgvTVSeasons.Columns("FanartPath").Width = 20
-        dgvTVSeasons.Columns("FanartPath").Resizable = DataGridViewTriState.False
-        dgvTVSeasons.Columns("FanartPath").ReadOnly = True
-        dgvTVSeasons.Columns("FanartPath").SortMode = DataGridViewColumnSortMode.Automatic
-        dgvTVSeasons.Columns("FanartPath").Visible = Not DataGridView_CheckColumnHide_TVSeason("FanartPath")
-        dgvTVSeasons.Columns("FanartPath").ToolTipText = Master.eLang.GetString(149, "Fanart")
-        dgvTVSeasons.Columns("HasWatched").Width = 20
-        dgvTVSeasons.Columns("HasWatched").Resizable = DataGridViewTriState.False
-        dgvTVSeasons.Columns("HasWatched").ReadOnly = True
-        dgvTVSeasons.Columns("HasWatched").SortMode = DataGridViewColumnSortMode.Automatic
-        dgvTVSeasons.Columns("HasWatched").Visible = Not DataGridView_CheckColumnHide_TVSeason("HasWatched")
-        dgvTVSeasons.Columns("HasWatched").ToolTipText = Master.eLang.GetString(981, "Watched")
-        dgvTVSeasons.Columns("LandscapePath").Width = 20
-        dgvTVSeasons.Columns("LandscapePath").Resizable = DataGridViewTriState.False
-        dgvTVSeasons.Columns("LandscapePath").ReadOnly = True
-        dgvTVSeasons.Columns("LandscapePath").SortMode = DataGridViewColumnSortMode.Automatic
-        dgvTVSeasons.Columns("LandscapePath").Visible = Not DataGridView_CheckColumnHide_TVSeason("LandscapePath")
-        dgvTVSeasons.Columns("LandscapePath").ToolTipText = Master.eLang.GetString(1035, "Landscape")
-        dgvTVSeasons.Columns("PosterPath").Width = 20
-        dgvTVSeasons.Columns("PosterPath").Resizable = DataGridViewTriState.False
-        dgvTVSeasons.Columns("PosterPath").ReadOnly = True
-        dgvTVSeasons.Columns("PosterPath").SortMode = DataGridViewColumnSortMode.Automatic
-        dgvTVSeasons.Columns("PosterPath").Visible = Not DataGridView_CheckColumnHide_TVSeason("PosterPath")
-        dgvTVSeasons.Columns("PosterPath").ToolTipText = Master.eLang.GetString(148, "Poster")
-        dgvTVSeasons.Columns("Season").AutoSizeMode = DataGridViewAutoSizeColumnMode.DisplayedCellsExceptHeader
-        dgvTVSeasons.Columns("Season").MinimumWidth = 41
-        dgvTVSeasons.Columns("Season").Resizable = DataGridViewTriState.False
-        dgvTVSeasons.Columns("Season").ReadOnly = True
-        dgvTVSeasons.Columns("Season").SortMode = DataGridViewColumnSortMode.Automatic
-        dgvTVSeasons.Columns("Season").Visible = True
-        dgvTVSeasons.Columns("Season").ToolTipText = Master.eLang.GetString(659, "Season #")
-        dgvTVSeasons.Columns("Season").HeaderText = "#"
-        dgvTVSeasons.Columns("Season").DefaultCellStyle.Format = "00"
-        dgvTVSeasons.Columns("Title").Resizable = DataGridViewTriState.False
-        dgvTVSeasons.Columns("Title").ReadOnly = True
-        dgvTVSeasons.Columns("Title").MinimumWidth = 83
-        dgvTVSeasons.Columns("Title").SortMode = DataGridViewColumnSortMode.Automatic
-        dgvTVSeasons.Columns("Title").Visible = True
-        dgvTVSeasons.Columns("Title").ToolTipText = Master.eLang.GetString(865, "Season Title")
-        dgvTVSeasons.Columns("Title").HeaderText = Master.eLang.GetString(865, "Season Title")
-        dgvTVSeasons.Columns("strAired").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
-        dgvTVSeasons.Columns("strAired").Resizable = DataGridViewTriState.False
-        dgvTVSeasons.Columns("strAired").ReadOnly = True
-        dgvTVSeasons.Columns("strAired").SortMode = DataGridViewColumnSortMode.Automatic
-        dgvTVSeasons.Columns("strAired").Visible = Not DataGridView_CheckColumnHide_TVSeason("strAired")
-        dgvTVSeasons.Columns("strAired").ToolTipText = Master.eLang.GetString(728, "Aired")
-        dgvTVSeasons.Columns("strAired").HeaderText = Master.eLang.GetString(728, "Aired")
-        dgvTVSeasons.Columns("strTMDB").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
-        dgvTVSeasons.Columns("strTMDB").Resizable = DataGridViewTriState.False
-        dgvTVSeasons.Columns("strTMDB").ReadOnly = True
-        dgvTVSeasons.Columns("strTMDB").SortMode = DataGridViewColumnSortMode.Automatic
-        dgvTVSeasons.Columns("strTMDB").Visible = Not DataGridView_CheckColumnHide_TVSeason("strTMDB")
-        dgvTVSeasons.Columns("strTMDB").ToolTipText = "TMDb ID"
-        dgvTVSeasons.Columns("strTMDB").HeaderText = "TMDb"
-        dgvTVSeasons.Columns("strTVDB").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
-        dgvTVSeasons.Columns("strTVDB").Resizable = DataGridViewTriState.False
-        dgvTVSeasons.Columns("strTVDB").ReadOnly = True
-        dgvTVSeasons.Columns("strTVDB").SortMode = DataGridViewColumnSortMode.Automatic
-        dgvTVSeasons.Columns("strTVDB").Visible = Not DataGridView_CheckColumnHide_TVSeason("strTVDB")
-        dgvTVSeasons.Columns("strTVDB").ToolTipText = "TVDb ID"
-        dgvTVSeasons.Columns("strTVDB").HeaderText = "TVDb"
+            dgvTVSeasons.Columns("BannerPath").Width = 20
+            dgvTVSeasons.Columns("BannerPath").Resizable = DataGridViewTriState.False
+            dgvTVSeasons.Columns("BannerPath").ReadOnly = True
+            dgvTVSeasons.Columns("BannerPath").SortMode = DataGridViewColumnSortMode.Automatic
+            dgvTVSeasons.Columns("BannerPath").Visible = Not DataGridView_CheckColumnHide_TVSeason("BannerPath")
+            dgvTVSeasons.Columns("BannerPath").ToolTipText = Master.eLang.GetString(838, "Banner")
+            dgvTVSeasons.Columns("Episodes").AutoSizeMode = DataGridViewAutoSizeColumnMode.DisplayedCellsExceptHeader
+            dgvTVSeasons.Columns("Episodes").MinimumWidth = 30
+            dgvTVSeasons.Columns("Episodes").DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight
+            dgvTVSeasons.Columns("Episodes").Resizable = DataGridViewTriState.False
+            dgvTVSeasons.Columns("Episodes").ReadOnly = True
+            dgvTVSeasons.Columns("Episodes").SortMode = DataGridViewColumnSortMode.Automatic
+            dgvTVSeasons.Columns("Episodes").Visible = Not DataGridView_CheckColumnHide_TVSeason("Episodes")
+            dgvTVSeasons.Columns("Episodes").ToolTipText = Master.eLang.GetString(682, "Episodes")
+            dgvTVSeasons.Columns("Episodes").HeaderText = String.Empty
+            dgvTVSeasons.Columns("FanartPath").Width = 20
+            dgvTVSeasons.Columns("FanartPath").Resizable = DataGridViewTriState.False
+            dgvTVSeasons.Columns("FanartPath").ReadOnly = True
+            dgvTVSeasons.Columns("FanartPath").SortMode = DataGridViewColumnSortMode.Automatic
+            dgvTVSeasons.Columns("FanartPath").Visible = Not DataGridView_CheckColumnHide_TVSeason("FanartPath")
+            dgvTVSeasons.Columns("FanartPath").ToolTipText = Master.eLang.GetString(149, "Fanart")
+            dgvTVSeasons.Columns("HasWatched").Width = 20
+            dgvTVSeasons.Columns("HasWatched").Resizable = DataGridViewTriState.False
+            dgvTVSeasons.Columns("HasWatched").ReadOnly = True
+            dgvTVSeasons.Columns("HasWatched").SortMode = DataGridViewColumnSortMode.Automatic
+            dgvTVSeasons.Columns("HasWatched").Visible = Not DataGridView_CheckColumnHide_TVSeason("HasWatched")
+            dgvTVSeasons.Columns("HasWatched").ToolTipText = Master.eLang.GetString(981, "Watched")
+            dgvTVSeasons.Columns("LandscapePath").Width = 20
+            dgvTVSeasons.Columns("LandscapePath").Resizable = DataGridViewTriState.False
+            dgvTVSeasons.Columns("LandscapePath").ReadOnly = True
+            dgvTVSeasons.Columns("LandscapePath").SortMode = DataGridViewColumnSortMode.Automatic
+            dgvTVSeasons.Columns("LandscapePath").Visible = Not DataGridView_CheckColumnHide_TVSeason("LandscapePath")
+            dgvTVSeasons.Columns("LandscapePath").ToolTipText = Master.eLang.GetString(1035, "Landscape")
+            dgvTVSeasons.Columns("PosterPath").Width = 20
+            dgvTVSeasons.Columns("PosterPath").Resizable = DataGridViewTriState.False
+            dgvTVSeasons.Columns("PosterPath").ReadOnly = True
+            dgvTVSeasons.Columns("PosterPath").SortMode = DataGridViewColumnSortMode.Automatic
+            dgvTVSeasons.Columns("PosterPath").Visible = Not DataGridView_CheckColumnHide_TVSeason("PosterPath")
+            dgvTVSeasons.Columns("PosterPath").ToolTipText = Master.eLang.GetString(148, "Poster")
+            dgvTVSeasons.Columns("Season").AutoSizeMode = DataGridViewAutoSizeColumnMode.DisplayedCellsExceptHeader
+            dgvTVSeasons.Columns("Season").MinimumWidth = 41
+            dgvTVSeasons.Columns("Season").Resizable = DataGridViewTriState.False
+            dgvTVSeasons.Columns("Season").ReadOnly = True
+            dgvTVSeasons.Columns("Season").SortMode = DataGridViewColumnSortMode.Automatic
+            dgvTVSeasons.Columns("Season").Visible = True
+            dgvTVSeasons.Columns("Season").ToolTipText = Master.eLang.GetString(659, "Season #")
+            dgvTVSeasons.Columns("Season").HeaderText = "#"
+            dgvTVSeasons.Columns("Season").DefaultCellStyle.Format = "00"
+            dgvTVSeasons.Columns("Title").Resizable = DataGridViewTriState.False
+            dgvTVSeasons.Columns("Title").ReadOnly = True
+            dgvTVSeasons.Columns("Title").MinimumWidth = 83
+            dgvTVSeasons.Columns("Title").SortMode = DataGridViewColumnSortMode.Automatic
+            dgvTVSeasons.Columns("Title").Visible = True
+            dgvTVSeasons.Columns("Title").ToolTipText = Master.eLang.GetString(865, "Season Title")
+            dgvTVSeasons.Columns("Title").HeaderText = Master.eLang.GetString(865, "Season Title")
+            dgvTVSeasons.Columns("strAired").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
+            dgvTVSeasons.Columns("strAired").Resizable = DataGridViewTriState.False
+            dgvTVSeasons.Columns("strAired").ReadOnly = True
+            dgvTVSeasons.Columns("strAired").SortMode = DataGridViewColumnSortMode.Automatic
+            dgvTVSeasons.Columns("strAired").Visible = Not DataGridView_CheckColumnHide_TVSeason("strAired")
+            dgvTVSeasons.Columns("strAired").ToolTipText = Master.eLang.GetString(728, "Aired")
+            dgvTVSeasons.Columns("strAired").HeaderText = Master.eLang.GetString(728, "Aired")
+            dgvTVSeasons.Columns("strTMDB").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
+            dgvTVSeasons.Columns("strTMDB").Resizable = DataGridViewTriState.False
+            dgvTVSeasons.Columns("strTMDB").ReadOnly = True
+            dgvTVSeasons.Columns("strTMDB").SortMode = DataGridViewColumnSortMode.Automatic
+            dgvTVSeasons.Columns("strTMDB").Visible = Not DataGridView_CheckColumnHide_TVSeason("strTMDB")
+            dgvTVSeasons.Columns("strTMDB").ToolTipText = "TMDb ID"
+            dgvTVSeasons.Columns("strTMDB").HeaderText = "TMDb"
+            dgvTVSeasons.Columns("strTVDB").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
+            dgvTVSeasons.Columns("strTVDB").Resizable = DataGridViewTriState.False
+            dgvTVSeasons.Columns("strTVDB").ReadOnly = True
+            dgvTVSeasons.Columns("strTVDB").SortMode = DataGridViewColumnSortMode.Automatic
+            dgvTVSeasons.Columns("strTVDB").Visible = Not DataGridView_CheckColumnHide_TVSeason("strTVDB")
+            dgvTVSeasons.Columns("strTVDB").ToolTipText = "TVDb ID"
+            dgvTVSeasons.Columns("strTVDB").HeaderText = "TVDb"
 
-        dgvTVSeasons.Columns("idSeason").ValueType = GetType(Long)
-        dgvTVSeasons.Columns("idShow").ValueType = GetType(Long)
-        dgvTVSeasons.Columns("Season").ValueType = GetType(Integer)
+            dgvTVSeasons.Columns("idSeason").ValueType = GetType(Long)
+            dgvTVSeasons.Columns("idShow").ValueType = GetType(Long)
+            dgvTVSeasons.Columns("Season").ValueType = GetType(Integer)
 
-        dgvTVSeasons.Columns("Title").AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill
+            dgvTVSeasons.Columns("Title").AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill
 
-        If Not Master.isCL Then DataGridView_Sorting_Restore_TVSeason()
+            If Not Master.isCL Then DataGridView_Sorting_Restore_TVSeason()
 
-        If dgvTVSeasons.RowCount > 0 Then
-            DataGridView_FillList_TVEpisode(ShowID, Convert.ToInt32(dgvTVSeasons.Item("Season", 0).Value))
-        End If
+            If dgvTVSeasons.RowCount > 0 Then
+                DataGridView_FillList_TVEpisode(ShowID, Convert.ToInt32(dgvTVSeasons.Item("Season", 0).Value))
+            End If
 
-        AddHandler dgvTVSeasons.SelectionChanged, AddressOf dgvTVSeasons_SelectionChanged
+        Finally
+            AddHandler dgvTVSeasons.SelectionChanged, AddressOf dgvTVSeasons_SelectionChanged
+        End Try
     End Sub
     ''' <summary>
     ''' Adds a new single Movie row with informations from DB
@@ -5365,22 +5384,32 @@ Public Class frmMain
     ''' <param name="row"></param>
     ''' <remarks></remarks>
     Private Sub DataGridView_Row_Select_TVSeason(ByVal row As Integer)
-        While tmrKeyBuffer.Enabled
-            Application.DoEvents()
-        End While
+        If row < 0 OrElse row >= dgvTVSeasons.Rows.Count Then Return
+        Dim seasonRow = dgvTVSeasons.Rows(row)
+        If tmrKeyBuffer.Enabled Then
+            tmrLoad_TVSeason.Start()
+            Return
+        End If
 
+        If seasonRow.DataGridView IsNot dgvTVSeasons OrElse seasonRow.Index <> row OrElse Not seasonRow.Selected Then Return
         InfoScreen_Clear()
 
-        If dgvTVSeasons.Rows.Count > row Then
+        If seasonRow.DataGridView Is dgvTVSeasons AndAlso seasonRow.Index = row AndAlso seasonRow.Selected Then
+            Dim seasonId = Convert.ToInt64(seasonRow.Cells("idSeason").Value)
+            Dim season = Master.DB.Load_TVSeason(seasonId, True, False)
+            If Not season.IDSpecified Then
+                logger.Debug("TV season selection skipped: seasonID={0} is stale or has no valid ShowID", seasonId)
+                Return
+            End If
             If Not Convert.ToBoolean(dgvTVSeasons.Item("Missing", row).Value) AndAlso Not DataGridView_ColumnAnyInfoValue(dgvTVSeasons, row) Then
                 If Not currThemeType = Enums.ContentType.TVSeason Then Theme_Apply(Enums.ContentType.TVSeason)
                 InfoScreen_Show_NoInformation(True, Enums.ContentType.TVSeason)
-                currTV = Master.DB.Load_TVSeason(Convert.ToInt64(dgvTVSeasons.Item("idSeason", row).Value), True, False)
-                DataGridView_FillList_TVEpisode(Convert.ToInt64(dgvTVSeasons.Item("idShow", row).Value), Convert.ToInt32(dgvTVSeasons.Item("Season", row).Value))
+                currTV = season
             Else
-                InfoScreen_Load_TVSeason(Convert.ToInt64(dgvTVSeasons.Item("idSeason", row).Value))
-                DataGridView_FillList_TVEpisode(Convert.ToInt64(dgvTVSeasons.Item("idShow", row).Value), Convert.ToInt32(dgvTVSeasons.Item("Season", row).Value))
+                InfoScreen_Load_TVSeason(season)
             End If
+            If currTV IsNot season Then Return
+            DataGridView_FillList_TVEpisode(season.ShowID, season.TVSeason.Season)
 
             If Not bwMovieScraper.IsBusy AndAlso Not bwMovieSetScraper.IsBusy AndAlso Not fScanner.IsBusy AndAlso
                 Not bwReload_Movies.IsBusy AndAlso Not bwReload_MovieSets.IsBusy AndAlso Not bwReload_TVShows.IsBusy AndAlso Not bwCleanDB.IsBusy Then
@@ -5520,36 +5549,69 @@ Public Class frmMain
     ''' <param name="id">TVSeason ID</param>
     ''' <remarks></remarks>
     Private Sub DataGridView_Row_Update_TVSeason(ByVal id As Long)
+        If id < 0 OrElse IsDisposed OrElse Disposing Then Return
+        If InvokeRequired Then
+            BeginInvoke(New Action(Of Long)(AddressOf DataGridView_Row_Update_TVSeason), id)
+            Return
+        End If
+        If _updatingSeasonBinding Then
+            _pendingSeasonRows.Add(id)
+            Return
+        End If
         If dtTVSeasons.Rows.Count > 0 Then
-            Dim myDelegate As New Delegate_dtListUpdateRow(AddressOf DataGridView_Datatable_Row_Update)
             Dim newDRow As DataRow = Nothing
             Dim newTable As New DataTable
 
-            Master.DB.FillDataTable_TVSeason(newTable, String.Format("SELECT * FROM seasonslist WHERE idSeason={0}", id))
+            Master.DB.FillDataTable_TVSeason(newTable, String.Format("SELECT s.* FROM seasonslist s INNER JOIN tvshow t ON s.idShow=t.idShow WHERE s.idSeason={0} AND t.idShow>=0", id))
             If newTable.Rows.Count > 0 Then
                 newDRow = newTable.Rows.Item(0)
             End If
 
             Dim oldDRow As DataRow = dtTVSeasons.Select(String.Format("idSeason = {0}", id.ToString)).FirstOrDefault()
 
-            If oldDRow IsNot Nothing AndAlso newDRow IsNot Nothing Then
-                Try
-                    If InvokeRequired Then
-                        Invoke(myDelegate, New Object() {oldDRow, newDRow})
-                    Else
-                        oldDRow.ItemArray = newDRow.ItemArray
-                    End If
-                Catch ex As Exception
-                    'catch the situation in which the tvshow row has been removed at the same time we try to refresh the season row (it's nothing to do)
-                End Try
-            End If
+            If oldDRow Is Nothing Then Return
+            _updatingSeasonBinding = True
+            Try
+                If newDRow Is Nothing OrElse Not Equals(oldDRow("idShow"), newDRow("idShow")) OrElse
+                    Not Equals(oldDRow("Season"), newDRow("Season")) Then
+                    logger.Debug("TV season refresh removed stale row: seasonID={0}, ShowID={1}", id, oldDRow("idShow"))
+                    dtTVSeasons.Rows.Remove(oldDRow)
+                ElseIf Not oldDRow.ItemArray.SequenceEqual(newDRow.ItemArray) Then
+                    logger.Trace("TV season row refresh: seasonID={0}, ShowID={1}", id, newDRow("idShow"))
+                    oldDRow.ItemArray = newDRow.ItemArray
+                Else
+                    Return
+                End If
+            Finally
+                DataGridView_EndSeasonBindingUpdate()
+            End Try
 
-            If dgvTVSeasons.Visible AndAlso dgvTVSeasons.SelectedRows.Count > 0 AndAlso CInt(dgvTVSeasons.SelectedRows(0).Cells("idSeason").Value) = id AndAlso currList = 1 Then
-                DataGridView_Row_Select_TVSeason(dgvTVSeasons.SelectedRows(0).Index)
+            If dgvTVSeasons.Visible AndAlso currList = 1 AndAlso dgvTVSeasons.SelectedRows.Count > 0 Then
+                tmrLoad_TVSeason.Start()
             End If
 
             dgvTVSeasons.Invalidate()
         End If
+    End Sub
+
+    Private Sub DataGridView_EndSeasonBindingUpdate()
+        _updatingSeasonBinding = False
+        If IsHandleCreated AndAlso Not Disposing AndAlso Not IsDisposed AndAlso
+            (_pendingSeasonShow.HasValue OrElse _pendingSeasonRows.Count > 0) Then
+            BeginInvoke(New MethodInvoker(AddressOf DataGridView_DrainSeasonRefreshes))
+        End If
+    End Sub
+
+    Private Sub DataGridView_DrainSeasonRefreshes()
+        If _updatingSeasonBinding OrElse IsDisposed OrElse Disposing Then Return
+        Dim showID = _pendingSeasonShow
+        Dim rows = _pendingSeasonRows.ToArray()
+        _pendingSeasonShow = Nothing
+        _pendingSeasonRows.Clear()
+        If showID.HasValue Then DataGridView_FillList_TVSeason(showID.Value)
+        For Each id In rows
+            DataGridView_Row_Update_TVSeason(id)
+        Next
     End Sub
     ''' <summary>
     ''' Refresh a single TVSeason row with informations from DB
@@ -5748,21 +5810,21 @@ Public Class frmMain
         tmrWait_TVEpisode.Stop()
         tmrLoad_TVEpisode.Stop()
 
-        If dgvTVEpisodes.SelectedRows.Count > 0 Then DataGridView_Row_Select_TVEpisode(dgvTVEpisodes.SelectedRows(0).Index)
+        If currList = 2 AndAlso dgvTVEpisodes.SelectedRows.Count > 0 Then DataGridView_Row_Select_TVEpisode(dgvTVEpisodes.SelectedRows(0).Index)
     End Sub
 
     Private Sub DataGridView_Timer_Load_TVSeason(ByVal sender As Object, ByVal e As EventArgs) Handles tmrLoad_TVSeason.Tick
         tmrWait_TVSeason.Stop()
         tmrLoad_TVSeason.Stop()
 
-        If dgvTVSeasons.SelectedRows.Count > 0 Then DataGridView_Row_Select_TVSeason(dgvTVSeasons.SelectedRows(0).Index)
+        If currList = 1 AndAlso dgvTVSeasons.SelectedRows.Count > 0 Then DataGridView_Row_Select_TVSeason(dgvTVSeasons.SelectedRows(0).Index)
     End Sub
 
     Private Sub DataGridView_Timer_Load_TVShow(ByVal sender As Object, ByVal e As EventArgs) Handles tmrLoad_TVShow.Tick
         tmrWait_TVShow.Stop()
         tmrLoad_TVShow.Stop()
 
-        If dgvTVShows.SelectedRows.Count > 0 Then DataGridView_Row_Select_TVShow(dgvTVShows.SelectedRows(0).Index)
+        If currList = 0 AndAlso dgvTVShows.SelectedRows.Count > 0 Then DataGridView_Row_Select_TVShow(dgvTVShows.SelectedRows(0).Index)
     End Sub
 
     Private Sub DataGridView_Timer_Wait_Movie(ByVal sender As Object, ByVal e As EventArgs) Handles tmrWait_Movie.Tick
@@ -7610,7 +7672,7 @@ Public Class frmMain
             If Not currList = 2 Then
                 currList = 2
                 prevRow_TVEpisode = -1
-                DataGridView_Row_Select_TVEpisode(dgvTVEpisodes.SelectedRows(0).Index)
+                tmrLoad_TVEpisode.Start()
             End If
         Else
             currRow_TVEpisode = -3
@@ -8066,7 +8128,7 @@ Public Class frmMain
             If Not currList = 1 Then
                 currList = 1
                 prevRow_TVSeason = -1
-                DataGridView_Row_Select_TVSeason(dgvTVSeasons.SelectedRows(0).Index)
+                tmrLoad_TVSeason.Start()
             End If
         Else
             currRow_TVSeason = -3
@@ -8689,7 +8751,7 @@ Public Class frmMain
             If Not currList = 0 Then
                 currList = 0
                 prevRow_TVShow = -1
-                DataGridView_Row_Select_TVShow(dgvTVShows.SelectedRows(0).Index)
+                tmrLoad_TVShow.Start()
             End If
         Else
             currRow_TVShow = -3
@@ -8871,6 +8933,7 @@ Public Class frmMain
     End Sub
 
     Private Sub Edit_TVSeason(ByRef DBTVSeason As Database.DBElement, Optional ByVal EventType As Enums.ModuleEventType = Enums.ModuleEventType.AfterEdit_TVSeason)
+        If Not DBTVSeason.IDSpecified Then Return
         SetControlsEnabled(False)
         If DBTVSeason.IsOnline OrElse FileUtils.Common.CheckOnlineStatus_TVShow(DBTVSeason, True) Then
             Using dEditTVSeason As New dlgEdit_TVSeason
@@ -8917,9 +8980,15 @@ Public Class frmMain
                             tspbLoading.Style = ProgressBarStyle.Marquee
                             tspbLoading.Visible = True
                             Master.DB.Save_TVShow(DBTVShow, False, True, True, True)
+                        Catch ex As System.Data.SQLite.SQLiteException
+                            logger.Error(ex, "TV show database save failed: ShowID={0}", DBTVShow.ID)
+                            Notifications.NewNotification(Notifications.Type.Error, "TV show save failed",
+                                                          "The database save did not complete. NFO or artwork files may already have been updated. Check the log for details.")
+                            Return
                         Finally
                             ResetScrapeProgress()
                             If Not tspbLoading.Visible Then tslLoading.Visible = False
+                            SetControlsEnabled(True)
                         End Try
                         DataGridView_Row_Update_TVShow(DBTVShow.ID)
                     Case DialogResult.Retry
@@ -11559,13 +11628,12 @@ Public Class frmMain
         bwLoadImages_TVEpisode.RunWorkerAsync()
     End Sub
 
-    Private Sub InfoScreen_Load_TVSeason(ByVal ID As Long)
+    Private Sub InfoScreen_Load_TVSeason(ByVal season As Database.DBElement)
         InfoScreen_Show_NoInformation(False)
-        InfoScreen_Clear()
 
         If Not currThemeType = Enums.ContentType.TVSeason Then Theme_Apply(Enums.ContentType.TVSeason)
 
-        currTV = Master.DB.Load_TVSeason(ID, True, False)
+        currTV = season
         InfoScreen_Show_Data_TVSeason()
 
         If bwLoadImages_TVSeason.IsBusy AndAlso Not bwLoadImages_TVSeason.CancellationPending Then
@@ -11575,6 +11643,8 @@ Public Class frmMain
         While bwLoadImages_TVSeason.IsBusy
             Application.DoEvents()
         End While
+
+        If currTV IsNot season Then Return
 
         bwLoadImages_TVSeason = New ComponentModel.BackgroundWorker With {
             .WorkerSupportsCancellation = True
@@ -14080,6 +14150,7 @@ Public Class frmMain
     ''' <returns></returns>
     Private Function ReloadContent_TVSeason(ByVal id As Long, ByVal batchMode As Boolean, ByVal showMessage As Boolean, reloadFull As Boolean) As Boolean
         Dim DBTVSeason As Database.DBElement = Master.DB.Load_TVSeason(id, True, False)
+        If Not DBTVSeason.IDSpecified Then Return False
 
         If DBTVSeason.IsOnline OrElse FileUtils.Common.CheckOnlineStatus_TVShow(DBTVSeason, showMessage) Then
             fScanner.GetFolderContents_TVSeason(DBTVSeason)
@@ -15787,6 +15858,13 @@ Public Class frmMain
             Dim dScrapeRow As DataRow = tScrapeItem.DataRow
 
             DBScrapeSeason = Master.DB.Load_TVSeason(Convert.ToInt64(tScrapeItem.DataRow.Item("idSeason")), True, False)
+            If Not DBScrapeSeason.IDSpecified Then
+                If Args.ScrapeType = Enums.ScrapeType.SingleScrape Then
+                    e.Cancel = True
+                    Return
+                End If
+                Continue For
+            End If
             'ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.BeforeEdit_Movie, Nothing, DBScrapeMovie)
 
             logger.Trace(String.Format("Start scraping: {0}: Season {1}", DBScrapeSeason.TVShow.Title, DBScrapeSeason.TVSeason.Season))
@@ -16582,6 +16660,15 @@ Public Class frmMain
         End Select
 
         If nDataGridView IsNot Nothing AndAlso Not String.IsNullOrEmpty(strIDName) Then
+            Dim seasonIdentities As Dictionary(Of Long, Tuple(Of Long, Integer)) = Nothing
+            If tContentType = Enums.ContentType.TVSeason AndAlso
+                (tTaskType = Enums.TaskManagerType.SetMarkedState OrElse tTaskType = Enums.TaskManagerType.SetLockedState) Then
+                seasonIdentities = New Dictionary(Of Long, Tuple(Of Long, Integer))
+                For Each seasonRow As DataGridViewRow In nDataGridView.Rows
+                    seasonIdentities(CLng(seasonRow.Cells("idSeason").Value)) =
+                        Tuple.Create(CLng(seasonRow.Cells("idShow").Value), CInt(seasonRow.Cells("Season").Value))
+                Next
+            End If
             Select Case tSelectionType
                 Case Enums.SelectionType.All
                     If nDataGridView.Rows.Count > 0 Then
@@ -16592,6 +16679,7 @@ Public Class frmMain
                         fTaskManager.AddTask(New TaskManager.TaskItem With {
                                              .CommonBooleanValue = bBooleanValue,
                                              .CommonStringValue = strStringValue,
+                                             .GenericObject = seasonIdentities,
                                              .ListOfID = lItemsToChange,
                                              .ContentType = tContentType,
                                              .TaskType = tTaskType})
@@ -16606,6 +16694,7 @@ Public Class frmMain
                         fTaskManager.AddTask(New TaskManager.TaskItem With {
                                              .CommonBooleanValue = bBooleanValue,
                                              .CommonStringValue = strStringValue,
+                                             .GenericObject = seasonIdentities,
                                              .ListOfID = lItemsToChange,
                                              .ContentType = tContentType,
                                              .TaskType = tTaskType})

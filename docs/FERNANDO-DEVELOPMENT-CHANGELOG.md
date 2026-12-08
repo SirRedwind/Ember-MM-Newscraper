@@ -2,7 +2,35 @@
 
 This document is a technical handover for the `fernando-development` branch. It records the reason for each maintenance change, the evidence used, and the remaining risks. It is intentionally more detailed than a release changelog.
 
-The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`. The final section describes uncommitted work and must not be treated as released or merged behavior.
+The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
+
+## 1.11.2 x86 TV stability checkpoint
+
+- **Checkpoint:** `fernando-1.11.2-x86-tv-stable`. The December 7, 2026 production stress test was accepted. The user reported successful cancellation and no recurrence of the invalid ShowID, duplicate season, open-transaction `VACUUM`, or WinForms binding crashes. Get Smart retained all six season IDs across repeated saves and UI refreshes.
+- The user corrected the NAS permissions independently. The reported 20:47–21:48 window had zero access-denied errors, down from 352 previously recorded errors. Filesystem write-failure handling remains separate follow-up work.
+- Outstanding scraper errors in the reported acceptance window were one IMDb `ParsePlotFromSummaryPage` exception and two TVDB `DeserializeActors` exceptions.
+- The accepted Release x86 build remains 1.11.2.0, with 0 errors and 177 warnings. All 1,849 Release files matched the active installation and the portable checkpoint by SHA-256.
+
+### TV season ShowID crash
+
+- The December 7, 2026 production log shows the same `Load_TVSeason` → `Load_TVShow(ShowID=-1)` exception during TaskManager season refresh for VisionQuest at 13:57:08.3152, Rock'N'Roll Inventions at 15:00:38.6375, and Biography: KISStory at 15:23:10.5719. The old build reproduced the exception with a nonexistent season ID in an isolated database. The log lacks the requested season IDs and parent rows, so it cannot identify which write removed or replaced a row in production.
+- Season loads now reject missing rows and invalid parent associations before loading show details. Season refreshes validate the current row and its parent/season identity on the UI thread. A selection that changes while pending UI events are processed is discarded. Diagnostics record season IDs, parent ShowIDs, stale rows, and saved identities.
+- TV show and season saves update existing rows in place. The stored `(ShowID, season number)` identity takes precedence over an incoming season ID. New seasons still insert and existing pruning rules still apply. The persisted All Seasons row remains valid with season number `-1` and its own positive database ID. No schema migration is required.
+- TaskManager serializes queued work and posts season row updates for Mark/Lock only after commit. Season commands check the queued show and season number as well as the row ID, so a reused ID cannot apply the command to a different season. Compiled fixtures verified valid and missing loads, orphaned/negative parents, stale refresh events, new season insertion, show saves with recursive delete triggers enabled, episode preservation, All Seasons, back-to-back Mark/Lock and Unmark/Unlock tasks, and rejection of a queued command for a reused ID. Clean Release x86 built with 0 errors and 177 warnings. Live keyboard timing and TV provider scrape/cancellation still need interactive validation.
+- Separate production log findings remain open. IMDb `ParsePlotFromSummaryPage` raised `ArgumentNullException` for `source`. TVDB lazy `DeserializeActors` raised `NullReferenceException`. Artwork downloads failed repeatedly, including HTTP 403 for TVDB actor images. None appeared on the fatal season-refresh stack.
+
+### KISStory season-save regression
+
+- The 19:02:01 production rescrape inserted season 1 for ShowID 1530, then hit the `(idShow, Season)` unique constraint. A byte-matched snapshot contained an existing All Seasons row with both `idSeason=-1` and `Season=-1`. The save found the row but used its negative ID as a missing-row sentinel and attempted to insert a duplicate. The same compiled save reproduced the constraint error and the subsequent `VACUUM` failure against an isolated copy.
+- Season saving now distinguishes row presence from identity. A legacy negative primary key is repaired in place with a new positive ID and its season artwork and unique-ID references move with it. Normal positive IDs and the All Seasons number stay stable. Repeated inputs resolve by show and season number, and unidentified incoming objects retain existing Mark/Lock and missing references. Constraints and schema are unchanged.
+- Standalone TV season and show saves dispose their transactions on all exit paths. Both share a save lock with TaskManager Mark/Lock transactions. Caller-owned batch transactions remain the caller's responsibility. The interactive editor logs SQLite save failures and restores the UI. NFO and artwork writes that occurred before a database error are outside the SQLite transaction and can remain on disk.
+- On the snapshot, confirming the actual TV editor and saving duplicate season objects created season 1 as 1771 and repaired All Seasons to 1772. A repeat save retained both IDs, the original episode IDs and flags, and the fixture's season poster and unique-ID references. Simultaneous saves of the same new season converged on a single ID. Injected failures in both standalone save methods allowed rollback, `VACUUM`, and closure. `PRAGMA integrity_check` returned `ok`. Clean Release x86 built with 0 errors and 177 warnings.
+
+### TV season grid reentrancy
+
+- Production testing confirmed KISStory retained season IDs 1771 and 1772 after repeated rescrapes and restart. Rock'N'Roll Inventions then hit a WinForms `currencyManager_ListChanged` exception after successful refresh lookups for season IDs 1773 and 1774. A compiled WinForms fixture reproduced the stack by dispatching a queued rebind during a filtered row's synchronous selection notification. The production log does not identify the exact action that rebound the grid.
+- TV selection handlers schedule detail loading on the existing UI timers instead of loading inline during binding notifications. Season refreshes skip unchanged rows, defer nested refresh and rebind requests until binding notifications unwind, and restore the selection handler even if rebinding fails. The database fixes remain in place.
+- A displayed and bound WinForms fixture on an isolated production copy exercised the nested rebind, three actual TV editor confirmations and saves, and 24 queued Mark/Lock operations with alternating season selections. The season IDs and final flags were correct, and SQLite integrity checks passed.
 
 ## 1.11.2 x86 stable checkpoint
 
@@ -388,9 +416,9 @@ Ordinary files are moving to the isolated 26.05 CLI, but the 17.12 native DLL an
 
 TV Mark (`Ctrl+M`) and Lock (`Ctrl+L`) status has reportedly disappeared after some TV operations. Audited replacement/reload flows provide plausible overwrite paths, but an exact deterministic operation and before/after database evidence are still required before assigning a root cause.
 
-### Outstanding TV show Mark/Lock ShowID exception
+### TV show Mark/Lock ShowID exception history
 
-An exception involving `ShowID` has been reported during TV-show Mark/Lock. It remains unresolved at this checkpoint. Capture the exact command, stack trace, selected row and ShowID before assigning a root cause. Its relationship to the separate status-persistence report is unverified.
+Earlier production runs reported a `ShowID` exception during TV season refresh after TV-show Mark/Lock. The TV stability checkpoint records the fixes and production acceptance. Its relationship to the separate status-persistence report remains unverified.
 
 ### Popup-loop interaction with scan failures
 

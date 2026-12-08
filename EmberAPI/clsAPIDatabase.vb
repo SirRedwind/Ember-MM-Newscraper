@@ -1,4 +1,4 @@
-﻿' ################################################################################
+' ################################################################################
 ' #                             EMBER MEDIA MANAGER                              #
 ' ################################################################################
 ' ################################################################################
@@ -37,6 +37,7 @@ Public Class Database
     Friend WithEvents bwPatchDB As New System.ComponentModel.BackgroundWorker
 
     ReadOnly _connStringTemplate As String = "Data Source=""{0}"";Version=3;Compress=True"
+    Friend ReadOnly TVSaveLock As New Object
     Protected _myvideosDBConn As SQLiteConnection
     ' NOTE: This will use another DB because: can grow alot, Don't want to stress Media DB with this stuff
     'Protected _jobsDBConn As SQLiteConnection
@@ -1253,7 +1254,8 @@ Public Class Database
 
         If Not BatchMode Then SQLtransaction = Master.DB.MyVideosDBConn.BeginTransaction()
         Using SQLCommand As SQLiteCommand = _myvideosDBConn.CreateCommand()
-            SQLCommand.CommandText = String.Format("SELECT idSeason FROM seasons WHERE idShow = {0};", ShowID)
+            'A legacy negative row ID is hidden by the loader until it can be repaired during a save.
+            SQLCommand.CommandText = String.Format("SELECT idSeason FROM seasons WHERE idShow = {0} AND idSeason >= 0;", ShowID)
             Using SQLreader As SQLiteDataReader = SQLCommand.ExecuteReader()
                 While SQLreader.Read
                     If ValidSeasons.Where(Function(f) f.ID = Convert.ToInt64(SQLreader("idSeason"))).Count = 0 Then
@@ -2215,7 +2217,8 @@ Public Class Database
                             SQLCommand.CommandText = String.Concat("SELECT * FROM seasons WHERE idShow = ", showId, ";")
                             Using SQLReader As SQLiteDataReader = SQLCommand.ExecuteReader
                                 While SQLReader.Read
-                                    _TVSeasonsList.Add(Master.DB.Load_TVSeason(Convert.ToInt64(SQLReader("idSeason")), False, False))
+                                    Dim season = Load_TVSeason(Convert.ToInt64(SQLReader("idSeason")), False, False)
+                                    If season.IDSpecified Then _TVSeasonsList.Add(season)
                                 End While
                             End Using
                         End Using
@@ -2916,26 +2919,32 @@ Public Class Database
     ''' <remarks></remarks>
     Public Function Load_TVSeason(ByVal id As Long, ByVal withShow As Boolean, ByVal withEpisodes As Boolean) As DBElement
         Dim _TVDB As New DBElement(Enums.ContentType.TVSeason) With {
-            .ID = id,
             .TVSeason = New MediaContainers.SeasonDetails
         }
         Using SQLcommandTVSeason As SQLiteCommand = _myvideosDBConn.CreateCommand()
-            SQLcommandTVSeason.CommandText = String.Concat("SELECT * FROM seasons WHERE idSeason = ", _TVDB.ID, ";")
+            SQLcommandTVSeason.CommandText = "SELECT s.*, t.idShow AS ParentID, t.TVShowPath FROM seasons s LEFT JOIN tvshow t ON t.idShow = s.idShow WHERE s.idSeason = ?;"
+            SQLcommandTVSeason.Parameters.AddWithValue("id", id)
             Using SQLReader As SQLiteDataReader = SQLcommandTVSeason.ExecuteReader
-                If SQLReader.HasRows Then
-                    SQLReader.Read()
-                    _TVDB.IsLock = CBool(SQLReader("Lock"))
-                    _TVDB.IsMark = CBool(SQLReader("Mark"))
-                    _TVDB.ShowID = Convert.ToInt64(SQLReader("idShow"))
-                    _TVDB.ShowPath = Get_TVShowPath(Convert.ToInt64(SQLReader("idShow")))
-
-                    With _TVDB.TVSeason
-                        If Not DBNull.Value.Equals(SQLReader("strAired")) Then .Aired = CStr(SQLReader("strAired"))
-                        If Not DBNull.Value.Equals(SQLReader("strPlot")) Then .Plot = CStr(SQLReader("strPlot"))
-                        If Not DBNull.Value.Equals(SQLReader("Season")) Then .Season = CInt(SQLReader("Season"))
-                        If Not DBNull.Value.Equals(SQLReader("Title")) Then .Title = CStr(SQLReader("Title"))
-                    End With
+                If Not SQLReader.Read() Then
+                    logger.Debug("TV season lookup: seasonID={0} no longer exists", id)
+                    Return _TVDB
                 End If
+                If SQLReader.IsDBNull(SQLReader.GetOrdinal("ParentID")) OrElse Convert.ToInt64(SQLReader("ParentID")) < 0 Then
+                    logger.Warn("TV season lookup: seasonID={0} has invalid parent ShowID={1}", id, SQLReader("idShow"))
+                    Return _TVDB
+                End If
+                _TVDB.ID = id
+                _TVDB.ShowID = Convert.ToInt64(SQLReader("ParentID"))
+                _TVDB.ShowPath = SQLReader("TVShowPath").ToString()
+                _TVDB.IsLock = CBool(SQLReader("Lock"))
+                _TVDB.IsMark = CBool(SQLReader("Mark"))
+
+                With _TVDB.TVSeason
+                    If Not DBNull.Value.Equals(SQLReader("strAired")) Then .Aired = CStr(SQLReader("strAired"))
+                    If Not DBNull.Value.Equals(SQLReader("strPlot")) Then .Plot = CStr(SQLReader("strPlot"))
+                    If Not DBNull.Value.Equals(SQLReader("Season")) Then .Season = CInt(SQLReader("Season"))
+                    If Not DBNull.Value.Equals(SQLReader("Title")) Then .Title = CStr(SQLReader("Title"))
+                End With
             End Using
         End Using
 
@@ -2950,7 +2959,7 @@ Public Class Database
 
         'Show container
         If withShow Then
-            _TVDB = Master.DB.Load_TVShowInfoIntoDBElement(_TVDB)
+            _TVDB = Load_TVShowInfoIntoDBElement(_TVDB)
         End If
 
         'Episodes
@@ -4477,101 +4486,142 @@ Public Class Database
     Public Function Save_TVSeason(ByRef dbElement As DBElement, ByVal batchMode As Boolean, ByVal toDisk As Boolean, ByVal doSync As Boolean) As DBElement
         If dbElement.TVSeason Is Nothing Then Return dbElement
 
-        Dim lngID As Long = -1
+        SyncLock TVSaveLock
+            Using sqlTransaction As SQLiteTransaction = If(batchMode, Nothing, _myvideosDBConn.BeginTransaction())
+                Dim existingID As Long? = Nothing
+                Dim existingMark As Boolean
+                Dim existingLock As Boolean
 
-        Using sqlCommand_select_seasons As SQLiteCommand = _myvideosDBConn.CreateCommand()
-            sqlCommand_select_seasons.CommandText = String.Format("SELECT idSeason FROM seasons WHERE idShow = {0} AND Season = {1}", dbElement.ShowID, dbElement.TVSeason.Season)
-            Using sqlRerader As SQLiteDataReader = sqlCommand_select_seasons.ExecuteReader()
-                While sqlRerader.Read
-                    lngID = CLng(sqlRerader("idSeason"))
-                    Exit While
-                End While
+                Using sqlCommand_select_seasons As SQLiteCommand = _myvideosDBConn.CreateCommand()
+                    sqlCommand_select_seasons.CommandText = "SELECT s.idSeason, s.Mark, s.Lock FROM tvshow t LEFT JOIN seasons s ON s.idShow=t.idShow AND s.Season=? WHERE t.idShow=? AND t.idShow>=0;"
+                    sqlCommand_select_seasons.Parameters.AddWithValue("season", dbElement.TVSeason.Season)
+                    sqlCommand_select_seasons.Parameters.AddWithValue("showID", dbElement.ShowID)
+                    Using reader As SQLiteDataReader = sqlCommand_select_seasons.ExecuteReader()
+                        If Not reader.Read() Then
+                            logger.Warn("TV season save skipped: seasonID={0}, invalid parent ShowID={1}", dbElement.ID, dbElement.ShowID)
+                            Return dbElement
+                        End If
+                        If Not reader.IsDBNull(0) Then
+                            existingID = reader.GetInt64(0)
+                            existingMark = reader.GetBoolean(1)
+                            existingLock = reader.GetBoolean(2)
+                        End If
+                    End Using
+                End Using
+
+                Dim isNew = Not existingID.HasValue
+                Dim lngID = existingID.GetValueOrDefault(-1)
+                If Not isNew AndAlso (lngID < 0 OrElse lngID <> dbElement.ID) Then
+                    'An unidentified/stale object must not clear state or references on the stored row.
+                    dbElement.IsMark = existingMark
+                    dbElement.IsLock = existingLock
+                    With dbElement.ImagesContainer
+                        If Not .Banner.LocalFilePathSpecified Then .Banner.LocalFilePath = Get_ArtForItem(lngID, "season", "banner")
+                        If Not .Fanart.LocalFilePathSpecified Then .Fanart.LocalFilePath = Get_ArtForItem(lngID, "season", "fanart")
+                        If Not .Landscape.LocalFilePathSpecified Then .Landscape.LocalFilePath = Get_ArtForItem(lngID, "season", "landscape")
+                        If Not .Poster.LocalFilePathSpecified Then .Poster.LocalFilePath = Get_ArtForItem(lngID, "season", "poster")
+                    End With
+                    If Not dbElement.TVSeason.UniqueIDsSpecified Then dbElement.TVSeason.UniqueIDs = Get_UniqueIDsForItem(lngID, Enums.ContentType.TVSeason)
+                End If
+                If Not isNew AndAlso lngID < 0 Then
+                    'Move the legacy row out of the unsaved-ID range without firing DELETE triggers.
+                    Using repair As SQLiteCommand = _myvideosDBConn.CreateCommand()
+                        repair.CommandText = "UPDATE seasons SET idSeason=(SELECT MAX(0, COALESCE(MAX(idSeason),0))+1 FROM seasons) WHERE idSeason=@old;" &
+                            "SELECT idSeason FROM seasons WHERE idShow=@show AND Season=@season;"
+                        repair.Parameters.AddWithValue("@old", lngID)
+                        repair.Parameters.AddWithValue("@show", dbElement.ShowID)
+                        repair.Parameters.AddWithValue("@season", dbElement.TVSeason.Season)
+                        Dim repairedID = Convert.ToInt64(repair.ExecuteScalar())
+                        repair.CommandText = "UPDATE art SET media_id=@id WHERE media_type='season' AND media_id=@old;" &
+                            "UPDATE uniqueid SET media_id=@id WHERE media_type='season' AND media_id=@old;"
+                        repair.Parameters.Clear()
+                        repair.Parameters.AddWithValue("@id", repairedID)
+                        repair.Parameters.AddWithValue("@old", lngID)
+                        repair.ExecuteNonQuery()
+                        logger.Info("Repaired legacy TV season identity: old seasonID={0}, new seasonID={1}, ShowID={2}, season={3}",
+                                    lngID, repairedID, dbElement.ShowID, dbElement.TVSeason.Season)
+                        lngID = repairedID
+                    End Using
+                End If
+
+                Using sqlCommand As SQLiteCommand = _myvideosDBConn.CreateCommand()
+                    Dim dbFields As String() = New String() {
+                        "idShow",
+                        "Season",
+                        "Title",
+                        "Lock",
+                        "Mark",
+                        "New",
+                        "strTVDB",
+                        "strTMDB",
+                        "strAired",
+                        "strPlot"
+                    }
+                    If isNew Then
+                        sqlCommand.CommandText = "INSERT INTO seasons (" & String.Join(",", dbFields) & ") VALUES (" &
+                            String.Join(",", Enumerable.Repeat("?", dbFields.Length)) & "); SELECT last_insert_rowid();"
+                    Else
+                        sqlCommand.CommandText = "UPDATE seasons SET " & String.Join(",", dbFields.Select(Function(field) "[" & field & "]=?")) &
+                            " WHERE idSeason=" & lngID.ToString(Globalization.CultureInfo.InvariantCulture) & ";"
+                    End If
+
+                    Dim par_idShow As SQLiteParameter = sqlCommand.Parameters.Add("par_idShow", DbType.Int64, 0, "idShow")
+                    Dim par_Season As SQLiteParameter = sqlCommand.Parameters.Add("par_Season", DbType.Int64, 0, "Season")
+                    Dim par_Title As SQLiteParameter = sqlCommand.Parameters.Add("par_Title", DbType.String, 0, "Title")
+                    Dim par_Lock As SQLiteParameter = sqlCommand.Parameters.Add("par_Lock", DbType.Boolean, 0, "Lock")
+                    Dim par_Mark As SQLiteParameter = sqlCommand.Parameters.Add("par_Mark", DbType.Boolean, 0, "Mark")
+                    Dim par_New As SQLiteParameter = sqlCommand.Parameters.Add("par_New", DbType.Boolean, 0, "New")
+                    Dim par_strTVDB As SQLiteParameter = sqlCommand.Parameters.Add("par_strTVDB", DbType.String, 0, "strTVDB")
+                    Dim par_strTMDB As SQLiteParameter = sqlCommand.Parameters.Add("par_strTMDB", DbType.String, 0, "strTMDB")
+                    Dim par_strAired As SQLiteParameter = sqlCommand.Parameters.Add("par_strAired", DbType.String, 0, "strAired")
+                    Dim par_strPlot As SQLiteParameter = sqlCommand.Parameters.Add("par_strPlot", DbType.String, 0, "strPlot")
+
+                    'First let's save all images
+                    If toDisk Then dbElement.ImagesContainer.SaveAllImages(dbElement, False)
+
+                    par_idShow.Value = dbElement.ShowID
+                    par_Season.Value = dbElement.TVSeason.Season
+                    par_Title.Value = dbElement.TVSeason.Title
+                    par_Lock.Value = dbElement.IsLock
+                    par_Mark.Value = dbElement.IsMark
+                    par_New.Value = isNew
+
+                    With dbElement.TVSeason
+                        par_strTVDB.Value = If(.UniqueIDs.TVDbIdSpecified, .UniqueIDs.TVDbId.ToString, String.Empty)
+                        par_strTMDB.Value = If(.UniqueIDs.TMDbIdSpecified, .UniqueIDs.TMDbId.ToString, String.Empty)
+                        par_strAired.Value = .Aired
+                        par_strPlot.Value = .Plot
+                    End With
+
+                    If isNew Then
+                        lngID = Convert.ToInt64(sqlCommand.ExecuteScalar())
+                    Else
+                        sqlCommand.ExecuteNonQuery()
+                    End If
+                End Using
+
+                logger.Trace("TV season save: incoming seasonID={0}, saved seasonID={1}, ShowID={2}, season={3}",
+                             dbElement.ID, lngID, dbElement.ShowID, dbElement.TVSeason.Season)
+                dbElement.ID = lngID
+
+                If dbElement.IDSpecified Then
+                    'Images
+                    Using sqlCommand_art As SQLiteCommand = _myvideosDBConn.CreateCommand()
+                        sqlCommand_art.CommandText = String.Format("DELETE FROM art WHERE media_id = {0} AND media_type = 'season';", dbElement.ID)
+                        sqlCommand_art.ExecuteNonQuery()
+                    End Using
+                    If Not String.IsNullOrEmpty(dbElement.ImagesContainer.Banner.LocalFilePath) Then Set_ArtForItem(dbElement.ID, "season", "banner", dbElement.ImagesContainer.Banner.LocalFilePath)
+                    If Not String.IsNullOrEmpty(dbElement.ImagesContainer.Fanart.LocalFilePath) Then Set_ArtForItem(dbElement.ID, "season", "fanart", dbElement.ImagesContainer.Fanart.LocalFilePath)
+                    If Not String.IsNullOrEmpty(dbElement.ImagesContainer.Landscape.LocalFilePath) Then Set_ArtForItem(dbElement.ID, "season", "landscape", dbElement.ImagesContainer.Landscape.LocalFilePath)
+                    If Not String.IsNullOrEmpty(dbElement.ImagesContainer.Poster.LocalFilePath) Then Set_ArtForItem(dbElement.ID, "season", "poster", dbElement.ImagesContainer.Poster.LocalFilePath)
+
+                    'UniqueIDs
+                    Set_UniqueIDsForItem(dbElement.ID, dbElement.ContentType, dbElement.TVSeason.UniqueIDs)
+                End If
+
+                If sqlTransaction IsNot Nothing Then sqlTransaction.Commit()
             End Using
-        End Using
-
-        Dim sqlTransaction As SQLiteTransaction = Nothing
-        If Not batchMode Then sqlTransaction = _myvideosDBConn.BeginTransaction()
-
-        Using sqlCommand As SQLiteCommand = _myvideosDBConn.CreateCommand()
-            sqlCommand.CommandText = "INSERT OR REPLACE INTO seasons ("
-            If Not lngID = -1 Then
-                sqlCommand.CommandText = String.Concat(sqlCommand.CommandText, "idSeason,")
-            End If
-
-            Dim dbFields As String() = New String() {
-                "idShow",
-                "Season",
-                "Title",
-                "Lock",
-                "Mark",
-                "New",
-                "strTVDB",
-                "strTMDB",
-                "strAired",
-                "strPlot"
-            }
-            sqlCommand.CommandText = String.Format("{0}{1}) VALUES ({2}",
-                                                   sqlCommand.CommandText,
-                                                   String.Join(",", dbFields),
-                                                   String.Join(",", New String("?"c, dbFields.Count).ToList)
-                                                   )
-
-            If Not lngID = -1 Then
-                sqlCommand.CommandText = String.Concat(sqlCommand.CommandText, ",?")
-                Dim par_idSeason As SQLiteParameter = sqlCommand.Parameters.Add("par_idSeason", DbType.Int64, 0, "idSeason")
-                par_idSeason.Value = dbElement.ID
-            End If
-            sqlCommand.CommandText = String.Concat(sqlCommand.CommandText, "); SELECT LAST_INSERT_ROWID() FROM seasons;")
-
-            Dim par_idShow As SQLiteParameter = sqlCommand.Parameters.Add("par_idShow", DbType.Int64, 0, "idShow")
-            Dim par_Season As SQLiteParameter = sqlCommand.Parameters.Add("par_Season", DbType.Int64, 0, "Season")
-            Dim par_Title As SQLiteParameter = sqlCommand.Parameters.Add("par_Title", DbType.String, 0, "Title")
-            Dim par_Lock As SQLiteParameter = sqlCommand.Parameters.Add("par_Lock", DbType.Boolean, 0, "Lock")
-            Dim par_Mark As SQLiteParameter = sqlCommand.Parameters.Add("par_Mark", DbType.Boolean, 0, "Mark")
-            Dim par_New As SQLiteParameter = sqlCommand.Parameters.Add("par_New", DbType.Boolean, 0, "New")
-            Dim par_strTVDB As SQLiteParameter = sqlCommand.Parameters.Add("par_strTVDB", DbType.String, 0, "strTVDB")
-            Dim par_strTMDB As SQLiteParameter = sqlCommand.Parameters.Add("par_strTMDB", DbType.String, 0, "strTMDB")
-            Dim par_strAired As SQLiteParameter = sqlCommand.Parameters.Add("par_strAired", DbType.String, 0, "strAired")
-            Dim par_strPlot As SQLiteParameter = sqlCommand.Parameters.Add("par_strPlot", DbType.String, 0, "strPlot")
-
-            'First let's save all images
-            If toDisk Then dbElement.ImagesContainer.SaveAllImages(dbElement, False)
-
-            par_idShow.Value = dbElement.ShowID
-            par_Season.Value = dbElement.TVSeason.Season
-            par_Title.Value = dbElement.TVSeason.Title
-            par_Lock.Value = dbElement.IsLock
-            par_Mark.Value = dbElement.IsMark
-            par_New.Value = lngID = -1
-
-            With dbElement.TVSeason
-                par_strTVDB.Value = If(.UniqueIDs.TVDbIdSpecified, .UniqueIDs.TVDbId.ToString, String.Empty)
-                par_strTMDB.Value = If(.UniqueIDs.TMDbIdSpecified, .UniqueIDs.TMDbId.ToString, String.Empty)
-                par_strAired.Value = .Aired
-                par_strPlot.Value = .Plot
-            End With
-
-            lngID = CInt(sqlCommand.ExecuteScalar())
-        End Using
-
-        dbElement.ID = lngID
-
-        If dbElement.IDSpecified Then
-            'Images
-            Using sqlCommand_art As SQLiteCommand = _myvideosDBConn.CreateCommand()
-                sqlCommand_art.CommandText = String.Format("DELETE FROM art WHERE media_id = {0} AND media_type = 'season';", dbElement.ID)
-                sqlCommand_art.ExecuteNonQuery()
-            End Using
-            If Not String.IsNullOrEmpty(dbElement.ImagesContainer.Banner.LocalFilePath) Then Set_ArtForItem(dbElement.ID, "season", "banner", dbElement.ImagesContainer.Banner.LocalFilePath)
-            If Not String.IsNullOrEmpty(dbElement.ImagesContainer.Fanart.LocalFilePath) Then Set_ArtForItem(dbElement.ID, "season", "fanart", dbElement.ImagesContainer.Fanart.LocalFilePath)
-            If Not String.IsNullOrEmpty(dbElement.ImagesContainer.Landscape.LocalFilePath) Then Set_ArtForItem(dbElement.ID, "season", "landscape", dbElement.ImagesContainer.Landscape.LocalFilePath)
-            If Not String.IsNullOrEmpty(dbElement.ImagesContainer.Poster.LocalFilePath) Then Set_ArtForItem(dbElement.ID, "season", "poster", dbElement.ImagesContainer.Poster.LocalFilePath)
-
-            'UniqueIDs
-            Set_UniqueIDsForItem(dbElement.ID, dbElement.ContentType, dbElement.TVSeason.UniqueIDs)
-        End If
-
-        If Not batchMode Then sqlTransaction.Commit()
+        End SyncLock
 
         If doSync Then
             ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.Sync_TVSeason, Nothing, Nothing, False, dbElement)
@@ -4588,254 +4638,248 @@ Public Class Database
     Public Function Save_TVShow(ByRef dbElement As DBElement, ByVal batchMode As Boolean, ByVal toNfo As Boolean, ByVal toDisk As Boolean, ByVal withEpisodes As Boolean) As DBElement
         If dbElement.TVShow Is Nothing Then Return dbElement
 
-        Dim sqlTransaction As SQLiteTransaction = Nothing
-        If Not batchMode Then sqlTransaction = _myvideosDBConn.BeginTransaction()
+        SyncLock TVSaveLock
+            Using sqlTransaction As SQLiteTransaction = If(batchMode, Nothing, _myvideosDBConn.BeginTransaction())
 
-        Using sqlCommand As SQLiteCommand = _myvideosDBConn.CreateCommand()
-            sqlCommand.CommandText = "INSERT OR REPLACE INTO tvshow ("
-            If dbElement.IDSpecified Then
-                sqlCommand.CommandText = String.Concat(sqlCommand.CommandText, "idShow,")
-            End If
-
-            Dim dbFields As String() = New String() {
-                "idSource",
-                "TVShowPath",
-                "New",
-                "Mark",
-                "TVDB",
-                "Lock",
-                "EpisodeGuide",
-                "Plot",
-                "Premiered",
-                "MPAA",
-                "Rating",
-                "NfoPath",
-                "Language",
-                "Ordering",
-                "Status",
-                "ThemePath",
-                "EFanartsPath",
-                "Runtime",
-                "Title",
-                "Votes",
-                "EpisodeSorting",
-                "SortTitle",
-                "strIMDB",
-                "strTMDB",
-                "strOriginalTitle",
-                "iUserRating",
-                "Certification",
-                "userNote",
-                "Tagline"
-            }
-            sqlCommand.CommandText = String.Format("{0}{1}) VALUES ({2}",
-                                                   sqlCommand.CommandText,
-                                                   String.Join(",", dbFields),
-                                                   String.Join(",", New String("?"c, dbFields.Count).ToList)
-                                                   )
-
-            If dbElement.IDSpecified Then
-                sqlCommand.CommandText = String.Concat(sqlCommand.CommandText, ",?")
-                Dim par_idShowe As SQLiteParameter = sqlCommand.Parameters.Add("par_idShow", DbType.Int64, 0, "idShow")
-                par_idShowe.Value = dbElement.ID
-            End If
-            sqlCommand.CommandText = String.Concat(sqlCommand.CommandText, "); SELECT LAST_INSERT_ROWID() FROM tvshow;")
-
-            Dim par_idSource As SQLiteParameter = sqlCommand.Parameters.Add("par_idSource", DbType.Int64, 0, "idSource")
-            Dim par_TVShowPath As SQLiteParameter = sqlCommand.Parameters.Add("par_TVShowPath", DbType.String, 0, "TVShowPath")
-            Dim par_New As SQLiteParameter = sqlCommand.Parameters.Add("par_New", DbType.Boolean, 0, "New")
-            Dim par_Mark As SQLiteParameter = sqlCommand.Parameters.Add("par_Mark", DbType.Boolean, 0, "Mark")
-            Dim par_TVDB As SQLiteParameter = sqlCommand.Parameters.Add("par_TVDB", DbType.String, 0, "TVDB")
-            Dim par_Lock As SQLiteParameter = sqlCommand.Parameters.Add("par_Lock", DbType.Boolean, 0, "Lock")
-            Dim par_EpisodeGuide As SQLiteParameter = sqlCommand.Parameters.Add("par_EpisodeGuide", DbType.String, 0, "EpisodeGuide")
-            Dim par_Plot As SQLiteParameter = sqlCommand.Parameters.Add("par_Plot", DbType.String, 0, "Plot")
-            Dim par_Premiered As SQLiteParameter = sqlCommand.Parameters.Add("par_Premiered", DbType.String, 0, "Premiered")
-            Dim par_MPAA As SQLiteParameter = sqlCommand.Parameters.Add("par_MPAA", DbType.String, 0, "MPAA")
-            Dim par_Rating As SQLiteParameter = sqlCommand.Parameters.Add("par_Rating", DbType.String, 0, "Rating")
-            Dim par_NfoPath As SQLiteParameter = sqlCommand.Parameters.Add("par_NfoPath", DbType.String, 0, "NfoPath")
-            Dim par_Language As SQLiteParameter = sqlCommand.Parameters.Add("par_Language", DbType.String, 0, "Language")
-            Dim par_Ordering As SQLiteParameter = sqlCommand.Parameters.Add("par_Ordering", DbType.Int16, 0, "Ordering")
-            Dim par_Status As SQLiteParameter = sqlCommand.Parameters.Add("par_Status", DbType.String, 0, "Status")
-            Dim par_ThemePath As SQLiteParameter = sqlCommand.Parameters.Add("par_ThemePath", DbType.String, 0, "ThemePath")
-            Dim par_EFanartsPath As SQLiteParameter = sqlCommand.Parameters.Add("par_EFanartsPath", DbType.String, 0, "EFanartsPath")
-            Dim par_Runtime As SQLiteParameter = sqlCommand.Parameters.Add("par_Runtime", DbType.String, 0, "Runtime")
-            Dim par_Title As SQLiteParameter = sqlCommand.Parameters.Add("par_Title", DbType.String, 0, "Title")
-            Dim par_Votes As SQLiteParameter = sqlCommand.Parameters.Add("par_Votes", DbType.String, 0, "Votes")
-            Dim par_EpisodeSorting As SQLiteParameter = sqlCommand.Parameters.Add("par_EpisodeSorting", DbType.Int16, 0, "EpisodeSorting")
-            Dim par_SortTitle As SQLiteParameter = sqlCommand.Parameters.Add("par_SortTitle", DbType.String, 0, "SortTitle")
-            Dim par_strIMDB As SQLiteParameter = sqlCommand.Parameters.Add("par_strIMDB", DbType.String, 0, "strIMDB")
-            Dim par_strTMDB As SQLiteParameter = sqlCommand.Parameters.Add("par_strTMDB", DbType.String, 0, "strTMDB")
-            Dim par_strOriginalTitle As SQLiteParameter = sqlCommand.Parameters.Add("par_strOriginalTitle", DbType.String, 0, "strOriginalTitle")
-            Dim par_iUserRating As SQLiteParameter = sqlCommand.Parameters.Add("par_iUserRating", DbType.Int64, 0, "iUserRating")
-            Dim par_Certification As SQLiteParameter = sqlCommand.Parameters.Add("par_Certification", DbType.String, 0, "Certification")
-            Dim par_userNote As SQLiteParameter = sqlCommand.Parameters.Add("par_userNote", DbType.String, 0, "userNote")
-            Dim par_Tagline As SQLiteParameter = sqlCommand.Parameters.Add("par_Tagline", DbType.String, 0, "Tagline")
-
-            With dbElement.TVShow
-                par_Certification.Value = String.Join(" / ", .Certifications.ToArray)
-                par_iUserRating.Value = .UserRating
-                par_EpisodeGuide.Value = .EpisodeGuide.URL
-                par_strIMDB.Value = If(.UniqueIDs.IMDbIdSpecified, .UniqueIDs.IMDbId, String.Empty)
-                par_MPAA.Value = .MPAA
-                par_strOriginalTitle.Value = .OriginalTitle
-                par_Plot.Value = .Plot
-                par_Premiered.Value = NumUtils.DateToISO8601Date(.Premiered)
-                par_Rating.Value = .Rating
-                par_Runtime.Value = .Runtime
-                par_SortTitle.Value = .SortTitle
-                par_Status.Value = .Status
-                par_Tagline.Value = .Tagline
-                par_strTMDB.Value = If(.UniqueIDs.TMDbIdSpecified, .UniqueIDs.TMDbId.ToString, String.Empty)
-                par_TVDB.Value = If(.UniqueIDs.TVDbIdSpecified, .UniqueIDs.TVDbId.ToString, String.Empty)
-                par_Title.Value = .Title
-                par_Votes.Value = .Votes
-                par_userNote.Value = .UserNote
-            End With
-
-            'First let's save it to NFO, even because we will need the NFO path
-            'Also Save Images to get ExtrafanartsPath
-            'art Table be be linked later
-            If toNfo Then NFO.SaveToNFO_TVShow(dbElement)
-            If toDisk Then
-                dbElement.ImagesContainer.SaveAllImages(dbElement, False)
-                dbElement.Theme.Save(dbElement, Enums.ModifierType.MainTheme, False)
-                dbElement.TVShow.SaveAllActorThumbs(dbElement)
-            End If
-
-            par_EFanartsPath.Value = dbElement.ExtrafanartsPath
-            par_NfoPath.Value = dbElement.NfoPath
-            par_ThemePath.Value = If(Not String.IsNullOrEmpty(dbElement.Theme.LocalFilePath), dbElement.Theme.LocalFilePath, String.Empty)
-            par_TVShowPath.Value = dbElement.ShowPath
-
-            par_New.Value = Not dbElement.IDSpecified
-            par_Mark.Value = dbElement.IsMark
-            par_Lock.Value = dbElement.IsLock
-            par_idSource.Value = dbElement.Source.ID
-            par_Language.Value = dbElement.Language
-            par_Ordering.Value = dbElement.Ordering
-            par_EpisodeSorting.Value = dbElement.EpisodeSorting
-
-            If Not dbElement.IDSpecified Then
-                If Master.eSettings.TVGeneralMarkNewShows Then
-                    par_Mark.Value = True
-                    dbElement.IsMark = True
-                End If
-                Using rdrTVShow As SQLiteDataReader = sqlCommand.ExecuteReader()
-                    If rdrTVShow.Read Then
-                        dbElement.ID = Convert.ToInt64(rdrTVShow(0))
-                        dbElement.ShowID = dbElement.ID
+                Using sqlCommand As SQLiteCommand = _myvideosDBConn.CreateCommand()
+                    Dim dbFields As String() = New String() {
+                        "idSource",
+                        "TVShowPath",
+                        "New",
+                        "Mark",
+                        "TVDB",
+                        "Lock",
+                        "EpisodeGuide",
+                        "Plot",
+                        "Premiered",
+                        "MPAA",
+                        "Rating",
+                        "NfoPath",
+                        "Language",
+                        "Ordering",
+                        "Status",
+                        "ThemePath",
+                        "EFanartsPath",
+                        "Runtime",
+                        "Title",
+                        "Votes",
+                        "EpisodeSorting",
+                        "SortTitle",
+                        "strIMDB",
+                        "strTMDB",
+                        "strOriginalTitle",
+                        "iUserRating",
+                        "Certification",
+                        "userNote",
+                        "Tagline"
+                    }
+                    If dbElement.IDSpecified Then
+                        sqlCommand.CommandText = "UPDATE tvshow SET " & String.Join(",", dbFields.Select(Function(field) "[" & field & "]=?")) &
+                            " WHERE idShow=" & dbElement.ID.ToString(Globalization.CultureInfo.InvariantCulture) & ";"
                     Else
-                        logger.Error("Something very wrong here: SaveTVShowToDB", dbElement.ToString, "Error")
-                        dbElement.ID = -1
-                        dbElement.ShowID = dbElement.ID
-                        Return dbElement
-                        Exit Function
+                        sqlCommand.CommandText = "INSERT INTO tvshow (" & String.Join(",", dbFields) & ") VALUES (" &
+                            String.Join(",", Enumerable.Repeat("?", dbFields.Length)) & "); SELECT last_insert_rowid();"
+                    End If
+
+                    Dim par_idSource As SQLiteParameter = sqlCommand.Parameters.Add("par_idSource", DbType.Int64, 0, "idSource")
+                    Dim par_TVShowPath As SQLiteParameter = sqlCommand.Parameters.Add("par_TVShowPath", DbType.String, 0, "TVShowPath")
+                    Dim par_New As SQLiteParameter = sqlCommand.Parameters.Add("par_New", DbType.Boolean, 0, "New")
+                    Dim par_Mark As SQLiteParameter = sqlCommand.Parameters.Add("par_Mark", DbType.Boolean, 0, "Mark")
+                    Dim par_TVDB As SQLiteParameter = sqlCommand.Parameters.Add("par_TVDB", DbType.String, 0, "TVDB")
+                    Dim par_Lock As SQLiteParameter = sqlCommand.Parameters.Add("par_Lock", DbType.Boolean, 0, "Lock")
+                    Dim par_EpisodeGuide As SQLiteParameter = sqlCommand.Parameters.Add("par_EpisodeGuide", DbType.String, 0, "EpisodeGuide")
+                    Dim par_Plot As SQLiteParameter = sqlCommand.Parameters.Add("par_Plot", DbType.String, 0, "Plot")
+                    Dim par_Premiered As SQLiteParameter = sqlCommand.Parameters.Add("par_Premiered", DbType.String, 0, "Premiered")
+                    Dim par_MPAA As SQLiteParameter = sqlCommand.Parameters.Add("par_MPAA", DbType.String, 0, "MPAA")
+                    Dim par_Rating As SQLiteParameter = sqlCommand.Parameters.Add("par_Rating", DbType.String, 0, "Rating")
+                    Dim par_NfoPath As SQLiteParameter = sqlCommand.Parameters.Add("par_NfoPath", DbType.String, 0, "NfoPath")
+                    Dim par_Language As SQLiteParameter = sqlCommand.Parameters.Add("par_Language", DbType.String, 0, "Language")
+                    Dim par_Ordering As SQLiteParameter = sqlCommand.Parameters.Add("par_Ordering", DbType.Int16, 0, "Ordering")
+                    Dim par_Status As SQLiteParameter = sqlCommand.Parameters.Add("par_Status", DbType.String, 0, "Status")
+                    Dim par_ThemePath As SQLiteParameter = sqlCommand.Parameters.Add("par_ThemePath", DbType.String, 0, "ThemePath")
+                    Dim par_EFanartsPath As SQLiteParameter = sqlCommand.Parameters.Add("par_EFanartsPath", DbType.String, 0, "EFanartsPath")
+                    Dim par_Runtime As SQLiteParameter = sqlCommand.Parameters.Add("par_Runtime", DbType.String, 0, "Runtime")
+                    Dim par_Title As SQLiteParameter = sqlCommand.Parameters.Add("par_Title", DbType.String, 0, "Title")
+                    Dim par_Votes As SQLiteParameter = sqlCommand.Parameters.Add("par_Votes", DbType.String, 0, "Votes")
+                    Dim par_EpisodeSorting As SQLiteParameter = sqlCommand.Parameters.Add("par_EpisodeSorting", DbType.Int16, 0, "EpisodeSorting")
+                    Dim par_SortTitle As SQLiteParameter = sqlCommand.Parameters.Add("par_SortTitle", DbType.String, 0, "SortTitle")
+                    Dim par_strIMDB As SQLiteParameter = sqlCommand.Parameters.Add("par_strIMDB", DbType.String, 0, "strIMDB")
+                    Dim par_strTMDB As SQLiteParameter = sqlCommand.Parameters.Add("par_strTMDB", DbType.String, 0, "strTMDB")
+                    Dim par_strOriginalTitle As SQLiteParameter = sqlCommand.Parameters.Add("par_strOriginalTitle", DbType.String, 0, "strOriginalTitle")
+                    Dim par_iUserRating As SQLiteParameter = sqlCommand.Parameters.Add("par_iUserRating", DbType.Int64, 0, "iUserRating")
+                    Dim par_Certification As SQLiteParameter = sqlCommand.Parameters.Add("par_Certification", DbType.String, 0, "Certification")
+                    Dim par_userNote As SQLiteParameter = sqlCommand.Parameters.Add("par_userNote", DbType.String, 0, "userNote")
+                    Dim par_Tagline As SQLiteParameter = sqlCommand.Parameters.Add("par_Tagline", DbType.String, 0, "Tagline")
+
+                    With dbElement.TVShow
+                        par_Certification.Value = String.Join(" / ", .Certifications.ToArray)
+                        par_iUserRating.Value = .UserRating
+                        par_EpisodeGuide.Value = .EpisodeGuide.URL
+                        par_strIMDB.Value = If(.UniqueIDs.IMDbIdSpecified, .UniqueIDs.IMDbId, String.Empty)
+                        par_MPAA.Value = .MPAA
+                        par_strOriginalTitle.Value = .OriginalTitle
+                        par_Plot.Value = .Plot
+                        par_Premiered.Value = NumUtils.DateToISO8601Date(.Premiered)
+                        par_Rating.Value = .Rating
+                        par_Runtime.Value = .Runtime
+                        par_SortTitle.Value = .SortTitle
+                        par_Status.Value = .Status
+                        par_Tagline.Value = .Tagline
+                        par_strTMDB.Value = If(.UniqueIDs.TMDbIdSpecified, .UniqueIDs.TMDbId.ToString, String.Empty)
+                        par_TVDB.Value = If(.UniqueIDs.TVDbIdSpecified, .UniqueIDs.TVDbId.ToString, String.Empty)
+                        par_Title.Value = .Title
+                        par_Votes.Value = .Votes
+                        par_userNote.Value = .UserNote
+                    End With
+
+                    'First let's save it to NFO, even because we will need the NFO path
+                    'Also Save Images to get ExtrafanartsPath
+                    'art Table be be linked later
+                    If toNfo Then NFO.SaveToNFO_TVShow(dbElement)
+                    If toDisk Then
+                        dbElement.ImagesContainer.SaveAllImages(dbElement, False)
+                        dbElement.Theme.Save(dbElement, Enums.ModifierType.MainTheme, False)
+                        dbElement.TVShow.SaveAllActorThumbs(dbElement)
+                    End If
+
+                    par_EFanartsPath.Value = dbElement.ExtrafanartsPath
+                    par_NfoPath.Value = dbElement.NfoPath
+                    par_ThemePath.Value = If(Not String.IsNullOrEmpty(dbElement.Theme.LocalFilePath), dbElement.Theme.LocalFilePath, String.Empty)
+                    par_TVShowPath.Value = dbElement.ShowPath
+
+                    par_New.Value = Not dbElement.IDSpecified
+                    par_Mark.Value = dbElement.IsMark
+                    par_Lock.Value = dbElement.IsLock
+                    par_idSource.Value = dbElement.Source.ID
+                    par_Language.Value = dbElement.Language
+                    par_Ordering.Value = dbElement.Ordering
+                    par_EpisodeSorting.Value = dbElement.EpisodeSorting
+
+                    If Not dbElement.IDSpecified Then
+                        If Master.eSettings.TVGeneralMarkNewShows Then
+                            par_Mark.Value = True
+                            dbElement.IsMark = True
+                        End If
+                        Using rdrTVShow As SQLiteDataReader = sqlCommand.ExecuteReader()
+                            If rdrTVShow.Read Then
+                                dbElement.ID = Convert.ToInt64(rdrTVShow(0))
+                                dbElement.ShowID = dbElement.ID
+                            Else
+                                logger.Error("Something very wrong here: SaveTVShowToDB", dbElement.ToString, "Error")
+                                dbElement.ID = -1
+                                dbElement.ShowID = dbElement.ID
+                                Return dbElement
+                            End If
+                        End Using
+                    Else
+                        If sqlCommand.ExecuteNonQuery() = 0 Then
+                            logger.Warn("TV show save skipped: ShowID={0} no longer exists", dbElement.ID)
+                            Return dbElement
+                        End If
+                    End If
+
+                    If Not dbElement.ID = -1 Then
+
+                        'Actors
+                        Using sqlCommand_actorlink As SQLiteCommand = _myvideosDBConn.CreateCommand()
+                            sqlCommand_actorlink.CommandText = String.Format("DELETE FROM actorlinktvshow WHERE idShow = {0};", dbElement.ID)
+                            sqlCommand_actorlink.ExecuteNonQuery()
+                        End Using
+                        Add_Cast(dbElement.ID, "tvshow", "show", dbElement.TVShow.Actors)
+
+                        'Creators
+                        Using sqlCommand_creatorlink As SQLiteCommand = _myvideosDBConn.CreateCommand()
+                            sqlCommand_creatorlink.CommandText = String.Format("DELETE FROM creatorlinktvshow WHERE idShow = {0};", dbElement.ID)
+                            sqlCommand_creatorlink.ExecuteNonQuery()
+                        End Using
+                        For Each creator As String In dbElement.TVShow.Creators
+                            Add_Creator_TVShow(dbElement.ID, Add_Actor(creator, "", "", "", "", False))
+                        Next
+
+                        'Countries
+                        Using sqlCommand_countrylink As SQLiteCommand = _myvideosDBConn.CreateCommand()
+                            sqlCommand_countrylink.CommandText = String.Format("DELETE FROM countrylinktvshow WHERE idShow = {0};", dbElement.ID)
+                            sqlCommand_countrylink.ExecuteNonQuery()
+                        End Using
+                        For Each country As String In dbElement.TVShow.Countries
+                            Add_Country_TVShow(dbElement.ID, Add_Country(country))
+                        Next
+
+                        'Genres
+                        Using sqlCommand_genrelink As SQLiteCommand = _myvideosDBConn.CreateCommand()
+                            sqlCommand_genrelink.CommandText = String.Format("DELETE FROM genrelinktvshow WHERE idShow = {0};", dbElement.ID)
+                            sqlCommand_genrelink.ExecuteNonQuery()
+                        End Using
+                        Dim iGenre As Integer = 0
+                        For Each genre As String In dbElement.TVShow.Genres
+                            Add_Genre_TVShow(dbElement.ID, Add_Genre(genre), iGenre)
+                            iGenre += 1
+                        Next
+
+                        'Images
+                        Using sqlCommand_art As SQLiteCommand = _myvideosDBConn.CreateCommand()
+                            sqlCommand_art.CommandText = String.Format("DELETE FROM art WHERE media_id = {0} AND media_type = 'tvshow';", dbElement.ID)
+                            sqlCommand_art.ExecuteNonQuery()
+                        End Using
+                        If Not String.IsNullOrEmpty(dbElement.ImagesContainer.Banner.LocalFilePath) Then Set_ArtForItem(dbElement.ID, "tvshow", "banner", dbElement.ImagesContainer.Banner.LocalFilePath)
+                        If Not String.IsNullOrEmpty(dbElement.ImagesContainer.CharacterArt.LocalFilePath) Then Set_ArtForItem(dbElement.ID, "tvshow", "characterart", dbElement.ImagesContainer.CharacterArt.LocalFilePath)
+                        If Not String.IsNullOrEmpty(dbElement.ImagesContainer.ClearArt.LocalFilePath) Then Set_ArtForItem(dbElement.ID, "tvshow", "clearart", dbElement.ImagesContainer.ClearArt.LocalFilePath)
+                        If Not String.IsNullOrEmpty(dbElement.ImagesContainer.ClearLogo.LocalFilePath) Then Set_ArtForItem(dbElement.ID, "tvshow", "clearlogo", dbElement.ImagesContainer.ClearLogo.LocalFilePath)
+                        If Not String.IsNullOrEmpty(dbElement.ImagesContainer.Fanart.LocalFilePath) Then Set_ArtForItem(dbElement.ID, "tvshow", "fanart", dbElement.ImagesContainer.Fanart.LocalFilePath)
+                        If Not String.IsNullOrEmpty(dbElement.ImagesContainer.Keyart.LocalFilePath) Then Set_ArtForItem(dbElement.ID, "tvshow", "keyart", dbElement.ImagesContainer.Keyart.LocalFilePath)
+                        If Not String.IsNullOrEmpty(dbElement.ImagesContainer.Landscape.LocalFilePath) Then Set_ArtForItem(dbElement.ID, "tvshow", "landscape", dbElement.ImagesContainer.Landscape.LocalFilePath)
+                        If Not String.IsNullOrEmpty(dbElement.ImagesContainer.Poster.LocalFilePath) Then Set_ArtForItem(dbElement.ID, "tvshow", "poster", dbElement.ImagesContainer.Poster.LocalFilePath)
+
+                        'Ratings
+                        Set_RatingsForItem(dbElement.ID, dbElement.ContentType, dbElement.TVShow.Ratings)
+
+                        'Studios
+                        Using sqlCommand_studiolink As SQLiteCommand = _myvideosDBConn.CreateCommand()
+                            sqlCommand_studiolink.CommandText = String.Format("DELETE FROM studiolinktvshow WHERE idShow = {0};", dbElement.ID)
+                            sqlCommand_studiolink.ExecuteNonQuery()
+                        End Using
+                        For Each studio As String In dbElement.TVShow.Studios
+                            Add_Studio_TVShow(dbElement.ID, Add_Studio(studio))
+                        Next
+
+                        'Tags
+                        Using sqlCommand_taglinks As SQLiteCommand = _myvideosDBConn.CreateCommand()
+                            sqlCommand_taglinks.CommandText = String.Format("DELETE FROM taglinks WHERE idMedia = {0} AND media_type = 'tvshow';", dbElement.ID)
+                            sqlCommand_taglinks.ExecuteNonQuery()
+                        End Using
+                        Dim iTag As Integer = 0
+                        For Each tag As String In dbElement.TVShow.Tags
+                            Add_TagToItem(dbElement.ID, Add_Tag(tag), "tvshow", iTag)
+                            iTag += 1
+                        Next
+
+                        'UniqueIDs
+                        Set_UniqueIDsForItem(dbElement.ID, dbElement.ContentType, dbElement.TVShow.UniqueIDs)
                     End If
                 End Using
-            Else
-                sqlCommand.ExecuteNonQuery()
-            End If
 
-            If Not dbElement.ID = -1 Then
+                'save season informations
+                If dbElement.SeasonsSpecified Then
+                    For Each nSeason As DBElement In dbElement.Seasons
+                        Save_TVSeason(nSeason, True, True, True)
+                    Next
+                    Delete_Invalid_TVSeasons(dbElement.Seasons, dbElement.ID, True)
+                End If
 
-                'Actors
-                Using sqlCommand_actorlink As SQLiteCommand = _myvideosDBConn.CreateCommand()
-                    sqlCommand_actorlink.CommandText = String.Format("DELETE FROM actorlinktvshow WHERE idShow = {0};", dbElement.ID)
-                    sqlCommand_actorlink.ExecuteNonQuery()
-                End Using
-                Add_Cast(dbElement.ID, "tvshow", "show", dbElement.TVShow.Actors)
+                'save episode informations
+                If withEpisodes AndAlso dbElement.EpisodesSpecified Then
+                    For Each nEpisode As DBElement In dbElement.Episodes
+                        Save_TVEpisode(nEpisode, True, True, True, False, True)
+                    Next
+                    Delete_Invalid_TVEpisodes(dbElement.Episodes, dbElement.ID, True)
+                End If
 
-                'Creators
-                Using sqlCommand_creatorlink As SQLiteCommand = _myvideosDBConn.CreateCommand()
-                    sqlCommand_creatorlink.CommandText = String.Format("DELETE FROM creatorlinktvshow WHERE idShow = {0};", dbElement.ID)
-                    sqlCommand_creatorlink.ExecuteNonQuery()
-                End Using
-                For Each creator As String In dbElement.TVShow.Creators
-                    Add_Creator_TVShow(dbElement.ID, Add_Actor(creator, "", "", "", "", False))
-                Next
+                'delete empty seasons after saving all known episodes
+                Delete_Empty_TVSeasons(dbElement.ID, True)
 
-                'Countries
-                Using sqlCommand_countrylink As SQLiteCommand = _myvideosDBConn.CreateCommand()
-                    sqlCommand_countrylink.CommandText = String.Format("DELETE FROM countrylinktvshow WHERE idShow = {0};", dbElement.ID)
-                    sqlCommand_countrylink.ExecuteNonQuery()
-                End Using
-                For Each country As String In dbElement.TVShow.Countries
-                    Add_Country_TVShow(dbElement.ID, Add_Country(country))
-                Next
-
-                'Genres
-                Using sqlCommand_genrelink As SQLiteCommand = _myvideosDBConn.CreateCommand()
-                    sqlCommand_genrelink.CommandText = String.Format("DELETE FROM genrelinktvshow WHERE idShow = {0};", dbElement.ID)
-                    sqlCommand_genrelink.ExecuteNonQuery()
-                End Using
-                Dim iGenre As Integer = 0
-                For Each genre As String In dbElement.TVShow.Genres
-                    Add_Genre_TVShow(dbElement.ID, Add_Genre(genre), iGenre)
-                    iGenre += 1
-                Next
-
-                'Images
-                Using sqlCommand_art As SQLiteCommand = _myvideosDBConn.CreateCommand()
-                    sqlCommand_art.CommandText = String.Format("DELETE FROM art WHERE media_id = {0} AND media_type = 'tvshow';", dbElement.ID)
-                    sqlCommand_art.ExecuteNonQuery()
-                End Using
-                If Not String.IsNullOrEmpty(dbElement.ImagesContainer.Banner.LocalFilePath) Then Set_ArtForItem(dbElement.ID, "tvshow", "banner", dbElement.ImagesContainer.Banner.LocalFilePath)
-                If Not String.IsNullOrEmpty(dbElement.ImagesContainer.CharacterArt.LocalFilePath) Then Set_ArtForItem(dbElement.ID, "tvshow", "characterart", dbElement.ImagesContainer.CharacterArt.LocalFilePath)
-                If Not String.IsNullOrEmpty(dbElement.ImagesContainer.ClearArt.LocalFilePath) Then Set_ArtForItem(dbElement.ID, "tvshow", "clearart", dbElement.ImagesContainer.ClearArt.LocalFilePath)
-                If Not String.IsNullOrEmpty(dbElement.ImagesContainer.ClearLogo.LocalFilePath) Then Set_ArtForItem(dbElement.ID, "tvshow", "clearlogo", dbElement.ImagesContainer.ClearLogo.LocalFilePath)
-                If Not String.IsNullOrEmpty(dbElement.ImagesContainer.Fanart.LocalFilePath) Then Set_ArtForItem(dbElement.ID, "tvshow", "fanart", dbElement.ImagesContainer.Fanart.LocalFilePath)
-                If Not String.IsNullOrEmpty(dbElement.ImagesContainer.Keyart.LocalFilePath) Then Set_ArtForItem(dbElement.ID, "tvshow", "keyart", dbElement.ImagesContainer.Keyart.LocalFilePath)
-                If Not String.IsNullOrEmpty(dbElement.ImagesContainer.Landscape.LocalFilePath) Then Set_ArtForItem(dbElement.ID, "tvshow", "landscape", dbElement.ImagesContainer.Landscape.LocalFilePath)
-                If Not String.IsNullOrEmpty(dbElement.ImagesContainer.Poster.LocalFilePath) Then Set_ArtForItem(dbElement.ID, "tvshow", "poster", dbElement.ImagesContainer.Poster.LocalFilePath)
-
-                'Ratings
-                Set_RatingsForItem(dbElement.ID, dbElement.ContentType, dbElement.TVShow.Ratings)
-
-                'Studios
-                Using sqlCommand_studiolink As SQLiteCommand = _myvideosDBConn.CreateCommand()
-                    sqlCommand_studiolink.CommandText = String.Format("DELETE FROM studiolinktvshow WHERE idShow = {0};", dbElement.ID)
-                    sqlCommand_studiolink.ExecuteNonQuery()
-                End Using
-                For Each studio As String In dbElement.TVShow.Studios
-                    Add_Studio_TVShow(dbElement.ID, Add_Studio(studio))
-                Next
-
-                'Tags
-                Using sqlCommand_taglinks As SQLiteCommand = _myvideosDBConn.CreateCommand()
-                    sqlCommand_taglinks.CommandText = String.Format("DELETE FROM taglinks WHERE idMedia = {0} AND media_type = 'tvshow';", dbElement.ID)
-                    sqlCommand_taglinks.ExecuteNonQuery()
-                End Using
-                Dim iTag As Integer = 0
-                For Each tag As String In dbElement.TVShow.Tags
-                    Add_TagToItem(dbElement.ID, Add_Tag(tag), "tvshow", iTag)
-                    iTag += 1
-                Next
-
-                'UniqueIDs
-                Set_UniqueIDsForItem(dbElement.ID, dbElement.ContentType, dbElement.TVShow.UniqueIDs)
-            End If
-        End Using
-
-        'save season informations
-        If dbElement.SeasonsSpecified Then
-            For Each nSeason As DBElement In dbElement.Seasons
-                Save_TVSeason(nSeason, True, True, True)
-            Next
-            Delete_Invalid_TVSeasons(dbElement.Seasons, dbElement.ID, True)
-        End If
-
-        'save episode informations
-        If withEpisodes AndAlso dbElement.EpisodesSpecified Then
-            For Each nEpisode As DBElement In dbElement.Episodes
-                Save_TVEpisode(nEpisode, True, True, True, False, True)
-            Next
-            Delete_Invalid_TVEpisodes(dbElement.Episodes, dbElement.ID, True)
-        End If
-
-        'delete empty seasons after saving all known episodes
-        Delete_Empty_TVSeasons(dbElement.ID, True)
-
-        If Not batchMode Then sqlTransaction.Commit()
+                If sqlTransaction IsNot Nothing Then sqlTransaction.Commit()
+            End Using
+        End SyncLock
 
         ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.Sync_TVShow, Nothing, Nothing, False, dbElement)
 

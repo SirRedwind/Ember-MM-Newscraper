@@ -27,7 +27,7 @@ Public Class TaskManager
     Shared logger As Logger = LogManager.GetCurrentClassLogger()
 
     Private _bHasChanged As Boolean
-    Private TaskList As New Queue(Of TaskItem)
+    Private ReadOnly TaskList As New System.Collections.Concurrent.ConcurrentQueue(Of TaskItem)
 
     Friend WithEvents bwTaskManager As New ComponentModel.BackgroundWorker
 
@@ -61,11 +61,8 @@ Public Class TaskManager
     End Sub
 
     Private Sub bwTaskManager_DoWork(ByVal sender As Object, ByVal e As ComponentModel.DoWorkEventArgs) Handles bwTaskManager.DoWork
-        While TaskList.Count > 0
-            If bwTaskManager.CancellationPending Then Return
-
-            Dim currTask As TaskItem = TaskList.Dequeue()
-
+        Dim currTask As New TaskItem
+        While Not bwTaskManager.CancellationPending AndAlso TaskList.TryDequeue(currTask)
             Select Case currTask.TaskType
                 Case Enums.TaskManagerType.DataFields_ClearOrReplace
                     Using SQLTransaction As SQLite.SQLiteTransaction = Master.DB.MyVideosDBConn.BeginTransaction()
@@ -95,16 +92,24 @@ Public Class TaskManager
                     End Using
 
                 Case Enums.TaskManagerType.SetLockedState
-                    Using SQLTransaction As SQLite.SQLiteTransaction = Master.DB.MyVideosDBConn.BeginTransaction()
-                        SetLockedState(currTask)
-                        SQLTransaction.Commit()
-                    End Using
+                    Dim seasonRefreshes As New List(Of Long)
+                    SyncLock Master.DB.TVSaveLock
+                        Using SQLTransaction As SQLite.SQLiteTransaction = Master.DB.MyVideosDBConn.BeginTransaction()
+                            SetLockedState(currTask, seasonRefreshes)
+                            SQLTransaction.Commit()
+                        End Using
+                    End SyncLock
+                    ReportSeasonRefreshes(seasonRefreshes)
 
                 Case Enums.TaskManagerType.SetMarkedState
-                    Using SQLTransaction As SQLite.SQLiteTransaction = Master.DB.MyVideosDBConn.BeginTransaction()
-                        SetMarkedState(currTask)
-                        SQLTransaction.Commit()
-                    End Using
+                    Dim seasonRefreshes As New List(Of Long)
+                    SyncLock Master.DB.TVSaveLock
+                        Using SQLTransaction As SQLite.SQLiteTransaction = Master.DB.MyVideosDBConn.BeginTransaction()
+                            SetMarkedState(currTask, seasonRefreshes)
+                            SQLTransaction.Commit()
+                        End Using
+                    End SyncLock
+                    ReportSeasonRefreshes(seasonRefreshes)
 
                 Case Enums.TaskManagerType.SetWatchedState
                     Using SQLTransaction As SQLite.SQLiteTransaction = Master.DB.MyVideosDBConn.BeginTransaction()
@@ -113,7 +118,26 @@ Public Class TaskManager
                     End Using
             End Select
         End While
+        e.Cancel = bwTaskManager.CancellationPending
     End Sub
+
+    Private Sub ReportSeasonRefreshes(ByVal seasonIDs As List(Of Long))
+        For Each seasonID In seasonIDs.Where(Function(id) id >= 0).Distinct()
+            bwTaskManager.ReportProgress(-1, New ProgressValue With {
+                                         .ContentType = Enums.ContentType.TVSeason,
+                                         .EventType = Enums.TaskManagerEventType.RefreshRow,
+                                         .ID = seasonID})
+        Next
+    End Sub
+
+    Private Function IsRequestedSeason(ByVal task As TaskItem, ByVal seasonID As Long, ByVal showID As Long, ByVal seasonNumber As Integer) As Boolean
+        Dim expected = TryCast(task.GenericObject, Dictionary(Of Long, Tuple(Of Long, Integer)))
+        If expected Is Nothing Then Return True
+        Dim identity As Tuple(Of Long, Integer) = Nothing
+        If expected.TryGetValue(seasonID, identity) AndAlso identity.Item1 = showID AndAlso identity.Item2 = seasonNumber Then Return True
+        logger.Debug("Skipping stale TV season task: seasonID={0} now refers to ShowID={1}, season={2}", seasonID, showID, seasonNumber)
+        Return False
+    End Function
 
     Private Sub bwTaskManager_ProgressChanged(ByVal sender As Object, ByVal e As ComponentModel.ProgressChangedEventArgs) Handles bwTaskManager.ProgressChanged
         Dim tProgressValue As ProgressValue = DirectCast(e.UserState, ProgressValue)
@@ -121,7 +145,9 @@ Public Class TaskManager
     End Sub
 
     Private Sub bwTaskManager_RunWorkerCompleted(ByVal sender As Object, ByVal e As ComponentModel.RunWorkerCompletedEventArgs) Handles bwTaskManager.RunWorkerCompleted
+        If e.Error IsNot Nothing Then logger.Error(e.Error, "TaskManager worker failed")
         RaiseEvent ProgressUpdate(New ProgressValue With {.EventType = Enums.TaskManagerEventType.TaskManagerEnded})
+        If e.Error Is Nothing AndAlso Not e.Cancelled AndAlso Not TaskList.IsEmpty AndAlso Not bwTaskManager.IsBusy Then RunTaskManager()
     End Sub
 
     Public Sub Cancel()
@@ -280,6 +306,7 @@ Public Class TaskManager
                     If bwTaskManager.CancellationPending Then Return
                     Dim tmpDBElement As Database.DBElement = Master.DB.Load_TVSeason(tID, True, False)
 
+                    If Not tmpDBElement.IDSpecified Then Continue For
                     If Not tmpDBElement.IsLock Then
 
                         With tTaskItem.ScrapeOptions
@@ -593,7 +620,7 @@ Public Class TaskManager
         End If
     End Sub
 
-    Private Sub SetLockedState(ByVal tTaskItem As TaskItem, Optional ByVal bRegressiveSync As Boolean = False)
+    Private Sub SetLockedState(ByVal tTaskItem As TaskItem, ByVal seasonRefreshes As List(Of Long), Optional ByVal bRegressiveSync As Boolean = False)
         Select Case tTaskItem.ContentType
 
             Case Enums.ContentType.Movie
@@ -701,10 +728,7 @@ Public Class TaskManager
                     lstTVSeasonIDs = lstTVSeasonIDs.Distinct.ToList
                     lstTVShowIDs = lstTVShowIDs.Distinct.ToList
                     For Each nTVSeasonID In lstTVSeasonIDs
-                        bwTaskManager.ReportProgress(-1, New ProgressValue With {
-                                                     .ContentType = Enums.ContentType.TVSeason,
-                                                     .EventType = Enums.TaskManagerEventType.RefreshRow,
-                                                     .ID = nTVSeasonID})
+                        seasonRefreshes.Add(nTVSeasonID)
                     Next
                     For Each nTVShowID In lstTVShowIDs
                         bwTaskManager.ReportProgress(-1, New ProgressValue With {
@@ -721,6 +745,8 @@ Public Class TaskManager
                     Dim bHasChanged As Boolean = False
                     Dim tmpDBElement As Database.DBElement = Master.DB.Load_TVSeason(tID, True, False)
 
+                    If Not tmpDBElement.IDSpecified Then Continue For
+                    If Not IsRequestedSeason(tTaskItem, tID, tmpDBElement.ShowID, tmpDBElement.TVSeason.Season) Then Continue For
                     If tTaskItem.CommonBooleanValue Then
                         If Not tmpDBElement.IsLock Then
                             tmpDBElement.IsLock = True
@@ -741,10 +767,7 @@ Public Class TaskManager
 
                         Master.DB.Save_TVSeason(tmpDBElement, True, True, False)
 
-                        bwTaskManager.ReportProgress(-1, New ProgressValue With {
-                                                     .ContentType = tTaskItem.ContentType,
-                                                     .EventType = Enums.TaskManagerEventType.RefreshRow,
-                                                     .ID = tmpDBElement.ID})
+                        seasonRefreshes.Add(tmpDBElement.ID)
                     End If
                 Next
 
@@ -790,7 +813,7 @@ Public Class TaskManager
                                        .ContentType = Enums.ContentType.TVSeason,
                                        .ListOfID = lstSeasonsIDs,
                                        .TaskType = Enums.TaskManagerType.SetLockedState},
-                                       True)
+                                       seasonRefreshes, True)
                     End If
 
                     'Episode handling
@@ -804,7 +827,7 @@ Public Class TaskManager
                                        .ContentType = Enums.ContentType.TVEpisode,
                                        .ListOfID = lstEpisodeIDs,
                                        .TaskType = Enums.TaskManagerType.SetLockedState},
-                                       True)
+                                       seasonRefreshes, True)
                     End If
 
                     If bHasChanged Then
@@ -823,7 +846,7 @@ Public Class TaskManager
         End Select
     End Sub
 
-    Private Sub SetMarkedState(ByVal tTaskItem As TaskItem, Optional ByVal bRegressiveSync As Boolean = False)
+    Private Sub SetMarkedState(ByVal tTaskItem As TaskItem, ByVal seasonRefreshes As List(Of Long), Optional ByVal bRegressiveSync As Boolean = False)
         Select Case tTaskItem.ContentType
 
             Case Enums.ContentType.Movie
@@ -922,10 +945,7 @@ Public Class TaskManager
                     lstTVSeasonIDs = lstTVSeasonIDs.Distinct.ToList
                     lstTVShowIDs = lstTVShowIDs.Distinct.ToList
                     For Each nTVSeasonID In lstTVSeasonIDs
-                        bwTaskManager.ReportProgress(-1, New ProgressValue With {
-                                                     .ContentType = Enums.ContentType.TVSeason,
-                                                     .EventType = Enums.TaskManagerEventType.RefreshRow,
-                                                     .ID = nTVSeasonID})
+                        seasonRefreshes.Add(nTVSeasonID)
                     Next
                     For Each nTVShowID In lstTVShowIDs
                         bwTaskManager.ReportProgress(-1, New ProgressValue With {
@@ -950,7 +970,7 @@ Public Class TaskManager
                         .TaskType = Enums.TaskManagerType.SetMarkedState}
 
                     Using SQLCommand_Get As SQLite.SQLiteCommand = Master.DB.MyVideosDBConn.CreateCommand()
-                        SQLCommand_Get.CommandText = String.Format("SELECT idShow, Season FROM seasons WHERE idSeason = {0};", tID)
+                        SQLCommand_Get.CommandText = String.Format("SELECT s.idShow, s.Season FROM seasons s INNER JOIN tvshow t ON t.idShow=s.idShow WHERE s.idSeason = {0} AND t.idShow >= 0;", tID)
                         Using SQLReader_Get As SQLite.SQLiteDataReader = SQLCommand_Get.ExecuteReader()
                             While SQLReader_Get.Read
                                 intSeason = CInt(SQLReader_Get("Season"))
@@ -959,7 +979,12 @@ Public Class TaskManager
                         End Using
                     End Using
 
-                    If Not intSeason = -1 AndAlso Not lngShowID = -1 Then
+                    If lngShowID < 0 Then
+                        logger.Debug("Skipping Mark for stale seasonID={0}, ShowID={1}", tID, lngShowID)
+                        Continue For
+                    End If
+                    If Not IsRequestedSeason(tTaskItem, tID, lngShowID, intSeason) Then Continue For
+                    If intSeason <> -1 Then
                         Using SQLCommand_Get As SQLite.SQLiteCommand = Master.DB.MyVideosDBConn.CreateCommand()
                             SQLCommand_Get.CommandText = String.Format("SELECT idEpisode FROM episode WHERE idShow = {0} AND Season = {1};", lngShowID, intSeason)
                             Using SQLReader_Get As SQLite.SQLiteDataReader = SQLCommand_Get.ExecuteReader()
@@ -968,7 +993,7 @@ Public Class TaskManager
                                 End While
                             End Using
                         End Using
-                        SetMarkedState(nTaskItem, True)
+                        SetMarkedState(nTaskItem, seasonRefreshes, True)
                     End If
 
                     'now proceed the season
@@ -988,10 +1013,7 @@ Public Class TaskManager
                                     par_Mark.Value = tTaskItem.CommonBooleanValue
                                     SQLCommand_Update.ExecuteNonQuery()
                                     lstTVShowIDs.Add(CLng(SQLReader_Get("idShow")))
-                                    bwTaskManager.ReportProgress(-1, New ProgressValue With {
-                                                                 .ContentType = tTaskItem.ContentType,
-                                                                 .EventType = Enums.TaskManagerEventType.RefreshRow,
-                                                                 .ID = tID})
+                                    seasonRefreshes.Add(tID)
                                 End While
                             End Using
                         End Using
@@ -1028,7 +1050,7 @@ Public Class TaskManager
                             End While
                         End Using
                     End Using
-                    SetMarkedState(nTaskItem, True)
+                    SetMarkedState(nTaskItem, seasonRefreshes, True)
 
                     'now proceed the tv show
                     Using SQLCommand_Update As SQLite.SQLiteCommand = Master.DB.MyVideosDBConn.CreateCommand()
@@ -1155,6 +1177,7 @@ Public Class TaskManager
                 For Each tID In tTaskItem.ListOfID
                     If bwTaskManager.CancellationPending Then Return
                     Dim tmpDBElement_TVSeason As Database.DBElement = Master.DB.Load_TVSeason(tID, True, True)
+                    If Not tmpDBElement_TVSeason.IDSpecified Then Continue For
                     'exclude "* All Seasons" entry from changing WatchedState
                     If Not tmpDBElement_TVSeason.TVSeason.IsAllSeasons Then
                         For Each tmpDBElement As Database.DBElement In tmpDBElement_TVSeason.Episodes.OrderBy(Function(f) f.TVEpisode.Episode)
