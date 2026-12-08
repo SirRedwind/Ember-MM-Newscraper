@@ -4,6 +4,25 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## 1.11.2 x86 TVDB stability checkpoint
+
+- **Checkpoint:** `fernando-1.11.2-x86-tvdb-stability`, the sixth local recovery checkpoint. The portable copy is `EmberMM - Release - x86 - 1.11.2-tvdb-stability`. All 1,849 shipped files matched the Release x86 build and the accepted production deployment by SHA-256. The executable remains 1.11.2.0. The copy includes the shipped database schema and patches and excludes live profiles, databases, logs, and caches.
+- **Production acceptance:** The user accepted TVDB validation on December 8, 2026. From 18:07:00 through 18:08:51, the production log recorded completion of one TVDB show metadata run, three episode metadata runs, and four image runs. Across 26 TVDB trace entries, there were zero actor, series, or banner deserialization failures.
+- **Fixture validation:** Release x86 built with 0 errors and 177 baseline warnings. All 170 focused assertions passed. The isolated production-cache replay recovered 6 cast members, 10 episodes, and 21 distinct artwork URLs. Actor-image HTTP 403 errors remain a separate follow-up.
+
+## December 8 TVDB archive recovery
+
+- The user reported 10 contained `DeserializeActors` exceptions followed by 10 `DeserializeSeries` failures in `TVDB_Image`. The supplied CSV was unavailable at its local path. A copy of the ZIP in the production cache contained well-formed actor, series, and banner XML with no XML declarations. REA and CIL inspection of the pinned TVDB 1.2.0.0 DLL showed that all three deserializers expect the root at the second top-level node. In isolated replay, the prior `TVDB_Image` logged two actor/series exception pairs and returned zero artwork URLs. The log entries and cached ZIP could not be matched request by request.
+- The data and image scrapers now read each requested ZIP entry independently by its document root and retain the pinned library's record-level mappings. The full-series ZIP uses request-local memory. Invalid or missing cast, series, or banner XML leaves the other sections available. A response with episodes and no show record can still provide standalone episode metadata and artwork.
+- Clean Release x86 rebuilt with 0 errors and 177 baseline warnings. The focused x86 fixture passed 170 assertions, including all three XML sections without declarations, comments before roots, and missing or malformed sections. The copied production ZIP returned 6 cast members, 10 episodes, 10 distinct episode artwork URLs, and 11 distinct banner-file artwork URLs through the rebuilt scrapers. Live retrieval and artwork downloads remain unverified. [Regression fixture](../EmberAPI_Test/Fixtures/TVDBActors/TVDBActors.cs)
+
+## December 8 TVDB actor recovery and IMDb transport follow-up
+
+- The TV stability acceptance log recorded two TVDB `DeserializeActors` null references. The pinned TVDB 1.2.0.0 DLL and the previous Release x86 data scraper reproduced the exception with a loopback ZIP containing valid `actors.xml` without an XML declaration. The DLL indexes the second top-level node after caching an empty cast list. A first read through `Series` caches an unpopulated series before the cast exception, so retrying `Series` on that response loses usable metadata. The production payload was unavailable for comparison. [TVDB fixture](../EmberAPI_Test/Fixtures/TVDBActors/TVDBActors.cs)
+- The TVDB data and image scrapers now resolve the lazy cast list before reading the series. They log the actor failure with series ID and language, then use the cached cast entries and continue reading the rest of the response. TVDB actor-image HTTP 403 errors remain a separate issue.
+- Clean Release x86 rebuilt with 0 errors and 177 baseline warnings. The x86 loopback fixture passed 87 assertions across the reproduced failure, normal and empty cast, actor-disabled scrapes, season and episode data, guest stars, banners, and episode posters. The existing IMDb transport and metadata outcome harnesses passed 100 and 42 assertions. Live TVDB recovery remains unverified.
+- Documented the IMDb website challenge, official dataset comparison, Nagten x86 load failure, and licensed plot options. Further IMDb modernization is deferred. [IMDb transport investigation](IMDB-SCRAPER-EVOLUTION.md#december-8-transport-follow-up)
+
 ## 1.11.2 x86 IMDb stability checkpoint
 
 - **Checkpoint:** `fernando-1.11.2-x86-imdb-stability`, the fifth local recovery checkpoint. The portable copy is `EmberMM - Release - x86 - 1.11.2-imdb-stability`. All 1,849 files matched the Release x86 build and the accepted production deployment by SHA-256. The executable remains 1.11.2.0. The copy contains the shipped database schema and patches. Live profiles, databases, logs and caches stay outside the checkpoint.

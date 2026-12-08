@@ -2,6 +2,13 @@
 
 December 7, 2026 · `fernando-development` · `30bc9803b170f39efcb13e45178b60fcec188420` · `fernando-1.11.2-x86-tv-stable`
 
+## December 8 transport follow-up
+
+- Ember's live website probe for `tt1780594` followed an HTTP 301 to HTTPS and received HTTP 202 with `x-amzn-waf-action: challenge` and a zero-byte body. The empty DOM gave Stage B neither legacy HTML nor `__NEXT_DATA__` to parse. Stages B.1 and B.2 classify the retrieval failure, preserve metadata from successful requests, allow the next enabled provider to run, and report an interactive terminal failure. Successful live IMDb website extraction remains unverified. [IMDb stability changelog](FERNANDO-DEVELOPMENT-CHANGELOG.md#1112-x86-imdb-stability-checkpoint)
+- The official ratings feed returned HTTP 200 and listed `tt1780594` at 7.2 from 164 votes during the investigation. The personal, non-commercial downloads cover title basics, ratings, credits and episode links. Their schema omits plots and outlines. The licensed GraphQL API documents plot text, and the licensed bulk schema includes `plotShort` and `plotMedium`. Access and plot coverage for this title remain unverified. [Public dataset schema](https://data.imdb.com/non-commercial-datasets/) · [GraphQL plot example](https://data.imdb.com/documentation/api-documentation/sample-queries/title-name) · [Licensed bulk title schema](https://data.imdb.com/documentation/bulk-data-documentation/data-dictionary/titles/)
+- The verified Nagten 1.11.1.10 add-on targets AMD64. A 32-bit CLR load test failed with `BadImageFormatException`. Source review found a Selenium browser initialization step followed by HTTP requests. The browser wait starts after navigation, and the GET timeout applies per request. Startup timing, end-to-end cancellation latency, and live retrieval with Nagten remain unmeasured. [Nagten 1.11.1.10 release](https://github.com/nagten/Ember-MM-Newscraper/releases/tag/1.11.1.10)
+- Further IMDb modernization is deferred. Keep the checkpointed transport handling and provider fallback. If IMDb plot or outline becomes a requirement, revisit licensed access and verify field coverage before choosing a retrieval path.
+
 ## Conclusions
 
 - The original installation **already used Nagten’s scraper**. The IMDb DLL, HtmlAgilityPack, Newtonsoft.Json, and NLog extracted from `C:\Examples\Archives\EmberMediaManager.rar` match the four DLLs in Nagten’s published 1.11.1.8 ZIP by SHA-256. That establishes artifact identity, including parser improvements that have no equivalent in the checkpoint source. It does not establish who installed the files or how the ZIP was compiled.
@@ -76,7 +83,7 @@ An isolated x86 .NET Framework fixture used the shipped HtmlAgilityPack 1.11.42 
 - A wholesale replacement would risk losing operation-local identity provenance, the nonfatal Skip Provider path, updated dialog/progress behavior and integration with our scrape cancellation, artwork-only commands and TV storage/refresh fixes. Preserve those contracts through source changes and isolated regression tests. Browser initialization and additional transitive dependencies deserve a separate assessment of latency, availability, process lifetime and x86 packaging. The static comparison does not establish their suitability for our deployment.
 - The scraper source headers declare GPL v3 or later. Preserve upstream and Nagten attribution and license notices, cite the exact source commits for adapted portions, and keep corresponding source and build inputs for future distribution. Separately inventory notices and redistributability for any added libraries and packaged executables, including HtmlAgilityPack, Json.NET, NLog, Selenium and its manager. Repository licenses do not by themselves establish rights to redistribute IMDb content. Review the applicable terms before publishing fixtures or distributing new provider integrations. [Ember license](../EmberMediaManager/License.txt) · [Nagten scraper source header](https://github.com/nagten/Ember-MM-Newscraper/blob/38bdd99ebcef1f2bf8df1649067d43974065f0e5/Addons/scraper.IMDB.Data/IMDB_Data.vb)
 
-## Ranked follow-up and release gates
+## Original follow-up assessment and release gates
 
 | Priority | Candidate | Benefit / risk / effort | Acceptance tests |
 | --- | --- | --- | --- |

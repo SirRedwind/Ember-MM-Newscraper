@@ -125,6 +125,7 @@
     <Reference Include="System.Transactions" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Xml" />
+    <Reference Include="System.IO.Compression" />
     <Reference Include="System.Core" />
     <Reference Include="System.Xml.Linq" />
     <Reference Include="System.Data.DataSetExtensions" />
@@ -168,6 +169,7 @@
       <DesignTimeSharedInput>True</DesignTimeSharedInput>
     </Compile>
     <Compile Include="Scraper\clsScrapeTVDB.vb" />
+    <Compile Include="Scraper\TVDBSeriesArchive.vb" />
     <Compile Include="Scraper\dlgTVDBSearchResults.Designer.vb">
       <DependentUpon>dlgTVDBSearchResults.vb</DependentUpon>
     </Compile>

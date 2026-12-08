@@ -20,7 +20,6 @@
 
 Imports EmberAPI
 Imports NLog
-Imports System.IO
 
 Namespace TVDBs
 
@@ -32,7 +31,7 @@ Namespace TVDBs
 
         Friend WithEvents bwTVDB As New ComponentModel.BackgroundWorker
 
-        Private _TVDBApi As TVDB.Web.WebInterface
+        Private ReadOnly _ApiKey As String
         Private _TVDBMirror As TVDB.Model.Mirror
 
 #End Region 'Fields
@@ -40,15 +39,8 @@ Namespace TVDBs
 #Region "Methods"
 
         Public Sub New(ByVal SpecialSettings As TVDB_Image.SpecialSettings)
-            Try
-
-                If Not Directory.Exists(Path.Combine(Master.TempPath, "Shows")) Then Directory.CreateDirectory(Path.Combine(Master.TempPath, "Shows"))
-                _TVDBApi = New TVDB.Web.WebInterface(SpecialSettings.ApiKey, Path.Combine(Master.TempPath, "Shows"))
-                _TVDBMirror = New TVDB.Model.Mirror With {.Address = "http://thetvdb.com", .ContainsBannerFile = True, .ContainsXmlFile = True, .ContainsZipFile = False}
-
-            Catch ex As Exception
-                _Logger.Error(ex, New StackFrame().GetMethod().Name)
-            End Try
+            _ApiKey = SpecialSettings.ApiKey
+            _TVDBMirror = New TVDB.Model.Mirror With {.Address = "http://thetvdb.com", .ContainsBannerFile = True, .ContainsXmlFile = True, .ContainsZipFile = False}
         End Sub
 
         Public Function GetAllImages_TV(ByVal tvdbId As Integer, ByVal filteredModifiers As Structures.ScrapeModifiers, ByVal language As String) As MediaContainers.SearchResultsContainer
@@ -65,159 +57,135 @@ Namespace TVDBs
             alImagesContainer.SeasonPosters.AddRange(lstEnglishImages.SeasonPosters)
             Return alImagesContainer
         End Function
-        ''' <summary>
-        ''' Workaround to fix the theTVDB bug
-        ''' </summary>
-        ''' <param name="tvdbId"></param>
-        ''' <returns></returns>
-        ''' <remarks></remarks>
-        Private Async Function GetFullSeriesById(ByVal tvdbId As Integer, ByVal language As String) As Task(Of TVDB.Model.SeriesDetails)
-            Dim Result As TVDB.Model.SeriesDetails = Await _TVDBApi.GetFullSeriesById(tvdbId, language, _TVDBMirror)
-            Return Result
+        Private Function GetFullSeriesById(ByVal tvdbId As Integer, ByVal language As String,
+                                           ByVal includeEpisodes As Boolean, ByVal includeBanners As Boolean) As Task(Of TVDBSeriesArchive)
+            Return TVDBSeriesArchive.Download(tvdbId, language, _ApiKey, _TVDBMirror, _Logger,
+                                              includeSeries:=includeEpisodes, includeActors:=False, includeBanners:=includeBanners)
         End Function
 
         Private Function GetImages_TV(ByVal tvdbId As Integer, ByVal filteredModifiers As Structures.ScrapeModifiers, ByVal language As String) As MediaContainers.SearchResultsContainer
             Dim alImagesContainer As New MediaContainers.SearchResultsContainer
 
             Try
-                If _TVDBApi Is Nothing OrElse _TVDBMirror Is Nothing Then
-                    _Logger.Warn("[TVDB_Image] [GetImages_TV] [Abort] TVDB API or mirror is not initialized")
-                    Return alImagesContainer
-                End If
-
-                Dim APIResult As Task(Of TVDB.Model.SeriesDetails) = Task.Run(Function() GetFullSeriesById(tvdbId, language))
-                If APIResult Is Nothing OrElse APIResult.Result Is Nothing Then
+                Dim includeEpisodes = filteredModifiers.EpisodePoster
+                Dim Results = Task.Run(Function() GetFullSeriesById(tvdbId, language, includeEpisodes, True)).Result
+                If Results Is Nothing Then
                     _Logger.Warn(String.Format("[TVDB_Image] [GetImages_TV] [Abort] No result for TVDB ID {0}", tvdbId))
                     Return alImagesContainer
                 End If
-                Dim Results = APIResult.Result
 
                 If bwTVDB.CancellationPending Then Return alImagesContainer
 
-                Dim tSeries As TVDB.Model.Series = Nothing
+                'EpisodePoster
                 If filteredModifiers.EpisodePoster Then
-                    Try
-                        tSeries = Results.Series
-                    Catch ex As Exception
-                        _Logger.Error(ex, String.Format("[TVDB_Image] [GetImages_TV] Failed to deserialize series for TVDB ID {0}, Language={1}", tvdbId, language))
-                        Return alImagesContainer
-                    End Try
+                    For Each tEpisode As TVDB.Model.Episode In Results.Episodes.Where(Function(f) Not String.IsNullOrEmpty(f.PictureFilename))
+                        Dim img As New MediaContainers.Image With {
+                            .Episode = tEpisode.Number,
+                            .Height = CStr(tEpisode.ThumbHeight),
+                            .LongLang = If(tEpisode.Language IsNot Nothing, Localization.Languages.Get_Name_By_Alpha2(tEpisode.Language), String.Empty),
+                            .Scraper = "TVDB",
+                            .Season = tEpisode.SeasonNumber,
+                            .ShortLang = If(tEpisode.Language IsNot Nothing, tEpisode.Language, String.Empty),
+                            .URLOriginal = String.Concat(_TVDBMirror.Address, "/banners/", tEpisode.PictureFilename),
+                            .URLThumb = If(Not String.IsNullOrEmpty(tEpisode.PictureFilename), String.Concat(_TVDBMirror.Address, "/banners/_cache/", tEpisode.PictureFilename), String.Empty),
+                            .Width = CStr(tEpisode.ThumbWidth)
+                        }
+                        alImagesContainer.EpisodePosters.Add(img)
+                    Next
                 End If
 
-                If Results.Banners IsNot Nothing Then
+                'MainBanner
+                If filteredModifiers.MainBanner Then
+                    For Each image As TVDB.Model.Banner In Results.Banners.Where(Function(f) f IsNot Nothing AndAlso f.Type = TVDB.Model.BannerTyp.series)
+                        Dim img As New MediaContainers.Image With {
+                            .Height = "140",
+                            .LongLang = If(image.Language IsNot Nothing, Localization.Languages.Get_Name_By_Alpha2(image.Language), String.Empty),
+                            .Scraper = "TVDB",
+                            .Season = image.Season,
+                            .ShortLang = If(image.Language IsNot Nothing, image.Language, String.Empty),
+                            .URLOriginal = String.Concat(_TVDBMirror.Address, "/banners/", image.BannerPath),
+                            .URLThumb = If(Not String.IsNullOrEmpty(image.ThumbnailPath), String.Concat(_TVDBMirror.Address, "/banners/", image.ThumbnailPath), String.Empty),
+                            .VoteAverage = CStr(image.Rating),
+                            .VoteCount = image.RatingCount,
+                            .Width = "758"
+                        }
+                        alImagesContainer.MainBanners.Add(img)
+                    Next
+                End If
 
-                    'EpisodePoster
-                    If filteredModifiers.EpisodePoster AndAlso tSeries IsNot Nothing AndAlso tSeries.Episodes IsNot Nothing Then
-                        For Each tEpisode As TVDB.Model.Episode In tSeries.Episodes.Where(Function(f) f IsNot Nothing AndAlso f.PictureFilename IsNot Nothing)
-                            Dim img As New MediaContainers.Image With {
-                                .Episode = tEpisode.Number,
-                                .Height = CStr(tEpisode.ThumbHeight),
-                                .LongLang = If(tEpisode.Language IsNot Nothing, Localization.Languages.Get_Name_By_Alpha2(tEpisode.Language), String.Empty),
-                                .Scraper = "TVDB",
-                                .Season = tEpisode.SeasonNumber,
-                                .ShortLang = If(tEpisode.Language IsNot Nothing, tEpisode.Language, String.Empty),
-                                .URLOriginal = String.Concat(_TVDBMirror.Address, "/banners/", tEpisode.PictureFilename),
-                                .URLThumb = If(Not String.IsNullOrEmpty(tEpisode.PictureFilename), String.Concat(_TVDBMirror.Address, "/banners/_cache/", tEpisode.PictureFilename), String.Empty),
-                                .Width = CStr(tEpisode.ThumbWidth)
-                            }
-                            alImagesContainer.EpisodePosters.Add(img)
-                        Next
-                    End If
+                'SeasonBanner
+                If filteredModifiers.SeasonBanner Then
+                    For Each image As TVDB.Model.Banner In Results.Banners.Where(Function(f) f IsNot Nothing AndAlso f.Type = TVDB.Model.BannerTyp.season AndAlso Not String.IsNullOrEmpty(f.BannerPath) AndAlso f.BannerPath.Contains("seasonswide"))
+                        Dim img As New MediaContainers.Image With {
+                            .Height = "140",
+                            .LongLang = If(image.Language IsNot Nothing, Localization.Languages.Get_Name_By_Alpha2(image.Language), String.Empty),
+                            .Scraper = "TVDB",
+                            .Season = image.Season,
+                            .ShortLang = If(image.Language IsNot Nothing, image.Language, String.Empty),
+                            .URLOriginal = String.Concat(_TVDBMirror.Address, "/banners/", image.BannerPath),
+                            .URLThumb = If(Not String.IsNullOrEmpty(image.ThumbnailPath), String.Concat(_TVDBMirror.Address, "/banners/", image.ThumbnailPath), String.Empty),
+                            .VoteAverage = CStr(image.Rating),
+                            .VoteCount = image.RatingCount,
+                            .Width = "758"
+                        }
+                        alImagesContainer.SeasonBanners.Add(img)
+                    Next
+                End If
 
-                    'MainBanner
-                    If filteredModifiers.MainBanner Then
-                        For Each image As TVDB.Model.Banner In Results.Banners.Where(Function(f) f IsNot Nothing AndAlso f.Type = TVDB.Model.BannerTyp.series)
-                            Dim img As New MediaContainers.Image With {
-                                .Height = "140",
-                                .LongLang = If(image.Language IsNot Nothing, Localization.Languages.Get_Name_By_Alpha2(image.Language), String.Empty),
-                                .Scraper = "TVDB",
-                                .Season = image.Season,
-                                .ShortLang = If(image.Language IsNot Nothing, image.Language, String.Empty),
-                                .URLOriginal = String.Concat(_TVDBMirror.Address, "/banners/", image.BannerPath),
-                                .URLThumb = If(Not String.IsNullOrEmpty(image.ThumbnailPath), String.Concat(_TVDBMirror.Address, "/banners/", image.ThumbnailPath), String.Empty),
-                                .VoteAverage = CStr(image.Rating),
-                                .VoteCount = image.RatingCount,
-                                .Width = "758"
-                            }
-                            alImagesContainer.MainBanners.Add(img)
-                        Next
-                    End If
+                'MainFanart
+                If filteredModifiers.MainFanart Then
+                    For Each image As TVDB.Model.Banner In Results.Banners.Where(Function(f) f IsNot Nothing AndAlso f.Type = TVDB.Model.BannerTyp.fanart)
+                        alImagesContainer.MainFanarts.Add(New MediaContainers.Image With {
+                                                          .Height = StringUtils.StringToSize(image.Dimension).Height.ToString,
+                                                          .LongLang = If(image.Language IsNot Nothing, Localization.Languages.Get_Name_By_Alpha2(image.Language), String.Empty),
+                                                          .Scraper = "TVDB",
+                                                          .Season = image.Season,
+                                                          .ShortLang = If(image.Language IsNot Nothing, image.Language, String.Empty),
+                                                          .URLOriginal = String.Concat(_TVDBMirror.Address, "/banners/", image.BannerPath),
+                                                          .URLThumb = If(Not String.IsNullOrEmpty(image.ThumbnailPath), String.Concat(_TVDBMirror.Address, "/banners/", image.ThumbnailPath), String.Empty),
+                                                          .VoteAverage = CStr(image.Rating),
+                                                          .VoteCount = image.RatingCount,
+                                                          .Width = StringUtils.StringToSize(image.Dimension).Width.ToString
+                                                          })
+                    Next
+                End If
 
-                    'SeasonBanner
-                    If filteredModifiers.SeasonBanner Then
-                        For Each image As TVDB.Model.Banner In Results.Banners.Where(Function(f) f IsNot Nothing AndAlso f.Type = TVDB.Model.BannerTyp.season AndAlso Not String.IsNullOrEmpty(f.BannerPath) AndAlso f.BannerPath.Contains("seasonswide"))
-                            Dim img As New MediaContainers.Image With {
-                                .Height = "140",
-                                .LongLang = If(image.Language IsNot Nothing, Localization.Languages.Get_Name_By_Alpha2(image.Language), String.Empty),
-                                .Scraper = "TVDB",
-                                .Season = image.Season,
-                                .ShortLang = If(image.Language IsNot Nothing, image.Language, String.Empty),
-                                .URLOriginal = String.Concat(_TVDBMirror.Address, "/banners/", image.BannerPath),
-                                .URLThumb = If(Not String.IsNullOrEmpty(image.ThumbnailPath), String.Concat(_TVDBMirror.Address, "/banners/", image.ThumbnailPath), String.Empty),
-                                .VoteAverage = CStr(image.Rating),
-                                .VoteCount = image.RatingCount,
-                                .Width = "758"
-                            }
-                            alImagesContainer.SeasonBanners.Add(img)
-                        Next
-                    End If
+                'MainPoster / MainKeyart
+                If filteredModifiers.MainPoster OrElse filteredModifiers.MainKeyart Then
+                    For Each image As TVDB.Model.Banner In Results.Banners.Where(Function(f) f IsNot Nothing AndAlso f.Type = TVDB.Model.BannerTyp.poster)
+                        Dim img As New MediaContainers.Image With {
+                            .Height = StringUtils.StringToSize(image.Dimension).Height.ToString,
+                            .LongLang = If(image.Language IsNot Nothing, Localization.Languages.Get_Name_By_Alpha2(image.Language), String.Empty),
+                            .Scraper = "TVDB",
+                            .Season = image.Season,
+                            .ShortLang = If(image.Language IsNot Nothing, image.Language, String.Empty),
+                            .URLOriginal = String.Concat(_TVDBMirror.Address, "/banners/", image.BannerPath),
+                            .URLThumb = If(Not String.IsNullOrEmpty(image.ThumbnailPath), String.Concat(_TVDBMirror.Address, "/banners/", image.ThumbnailPath), String.Empty),
+                            .VoteAverage = CStr(image.Rating),
+                            .VoteCount = image.RatingCount,
+                            .Width = StringUtils.StringToSize(image.Dimension).Width.ToString
+                        }
+                        alImagesContainer.MainPosters.Add(img)
+                    Next
+                End If
 
-                    'MainFanart
-                    If filteredModifiers.MainFanart Then
-                        For Each image As TVDB.Model.Banner In Results.Banners.Where(Function(f) f IsNot Nothing AndAlso f.Type = TVDB.Model.BannerTyp.fanart)
-                            alImagesContainer.MainFanarts.Add(New MediaContainers.Image With {
-                                                              .Height = StringUtils.StringToSize(image.Dimension).Height.ToString,
-                                                              .LongLang = If(image.Language IsNot Nothing, Localization.Languages.Get_Name_By_Alpha2(image.Language), String.Empty),
-                                                              .Scraper = "TVDB",
-                                                              .Season = image.Season,
-                                                              .ShortLang = If(image.Language IsNot Nothing, image.Language, String.Empty),
-                                                              .URLOriginal = String.Concat(_TVDBMirror.Address, "/banners/", image.BannerPath),
-                                                              .URLThumb = If(Not String.IsNullOrEmpty(image.ThumbnailPath), String.Concat(_TVDBMirror.Address, "/banners/", image.ThumbnailPath), String.Empty),
-                                                              .VoteAverage = CStr(image.Rating),
-                                                              .VoteCount = image.RatingCount,
-                                                              .Width = StringUtils.StringToSize(image.Dimension).Width.ToString
-                                                              })
-                        Next
-                    End If
-
-                    'MainPoster / MainKeyart
-                    If filteredModifiers.MainPoster OrElse filteredModifiers.MainKeyart Then
-                        For Each image As TVDB.Model.Banner In Results.Banners.Where(Function(f) f IsNot Nothing AndAlso f.Type = TVDB.Model.BannerTyp.poster)
-                            Dim img As New MediaContainers.Image With {
-                                .Height = StringUtils.StringToSize(image.Dimension).Height.ToString,
-                                .LongLang = If(image.Language IsNot Nothing, Localization.Languages.Get_Name_By_Alpha2(image.Language), String.Empty),
-                                .Scraper = "TVDB",
-                                .Season = image.Season,
-                                .ShortLang = If(image.Language IsNot Nothing, image.Language, String.Empty),
-                                .URLOriginal = String.Concat(_TVDBMirror.Address, "/banners/", image.BannerPath),
-                                .URLThumb = If(Not String.IsNullOrEmpty(image.ThumbnailPath), String.Concat(_TVDBMirror.Address, "/banners/", image.ThumbnailPath), String.Empty),
-                                .VoteAverage = CStr(image.Rating),
-                                .VoteCount = image.RatingCount,
-                                .Width = StringUtils.StringToSize(image.Dimension).Width.ToString
-                            }
-                            alImagesContainer.MainPosters.Add(img)
-                        Next
-                    End If
-
-                    'SeasonPoster
-                    If filteredModifiers.SeasonPoster Then
-                        For Each image As TVDB.Model.Banner In Results.Banners.Where(Function(f) f IsNot Nothing AndAlso f.Type = TVDB.Model.BannerTyp.season AndAlso Not String.IsNullOrEmpty(f.BannerPath) AndAlso Not f.BannerPath.Contains("seasonswide"))
-                            Dim img As New MediaContainers.Image With {
-                                .Height = "578",
-                                .LongLang = If(image.Language IsNot Nothing, Localization.Languages.Get_Name_By_Alpha2(image.Language), String.Empty),
-                                .Scraper = "TVDB",
-                                .Season = image.Season,
-                                .ShortLang = If(image.Language IsNot Nothing, image.Language, String.Empty),
-                                .URLThumb = If(Not String.IsNullOrEmpty(image.ThumbnailPath), String.Concat(_TVDBMirror.Address, "/banners/", image.ThumbnailPath), String.Empty),
-                                .URLOriginal = String.Concat(_TVDBMirror.Address, "/banners/", image.BannerPath),
-                                .VoteAverage = CStr(image.Rating),
-                                .VoteCount = image.RatingCount,
-                                .Width = "400"
-                            }
-                            alImagesContainer.SeasonPosters.Add(img)
-                        Next
-                    End If
-
+                'SeasonPoster
+                If filteredModifiers.SeasonPoster Then
+                    For Each image As TVDB.Model.Banner In Results.Banners.Where(Function(f) f IsNot Nothing AndAlso f.Type = TVDB.Model.BannerTyp.season AndAlso Not String.IsNullOrEmpty(f.BannerPath) AndAlso Not f.BannerPath.Contains("seasonswide"))
+                        Dim img As New MediaContainers.Image With {
+                            .Height = "578",
+                            .LongLang = If(image.Language IsNot Nothing, Localization.Languages.Get_Name_By_Alpha2(image.Language), String.Empty),
+                            .Scraper = "TVDB",
+                            .Season = image.Season,
+                            .ShortLang = If(image.Language IsNot Nothing, image.Language, String.Empty),
+                            .URLThumb = If(Not String.IsNullOrEmpty(image.ThumbnailPath), String.Concat(_TVDBMirror.Address, "/banners/", image.ThumbnailPath), String.Empty),
+                            .URLOriginal = String.Concat(_TVDBMirror.Address, "/banners/", image.BannerPath),
+                            .VoteAverage = CStr(image.Rating),
+                            .VoteCount = image.RatingCount,
+                            .Width = "400"
+                        }
+                        alImagesContainer.SeasonPosters.Add(img)
+                    Next
                 End If
 
             Catch ex As Exception
@@ -231,58 +199,42 @@ Namespace TVDBs
             Dim alImagesContainer As New MediaContainers.SearchResultsContainer
 
             Try
-                If _TVDBApi Is Nothing OrElse _TVDBMirror Is Nothing Then
-                    _Logger.Warn("[TVDB_Image] [GetImages_TVEpisode] [Abort] TVDB API or mirror is not initialized")
-                    Return alImagesContainer
-                End If
+                If Not filteredModifiers.EpisodePoster Then Return alImagesContainer
 
-                Dim APIResult As Task(Of TVDB.Model.SeriesDetails) = Task.Run(Function() GetFullSeriesById(tvdbId, "en"))
-                If APIResult Is Nothing OrElse APIResult.Result Is Nothing Then
+                Dim Results = Task.Run(Function() GetFullSeriesById(tvdbId, "en", True, False)).Result
+                If Results Is Nothing Then
                     _Logger.Warn(String.Format("[TVDB_Image] [GetImages_TVEpisode] [Abort] No result for TVDB ID {0}", tvdbId))
                     Return alImagesContainer
                 End If
-                Dim Results = APIResult.Result
 
                 If bwTVDB.CancellationPending Then Return alImagesContainer
 
-                Dim tSeries As TVDB.Model.Series = Nothing
-                If filteredModifiers.EpisodePoster Then
-                    Try
-                        tSeries = Results.Series
-                    Catch ex As Exception
-                        _Logger.Error(ex, String.Format("[TVDB_Image] [GetImages_TVEpisode] Failed to deserialize series for TVDB ID {0}, Language=en, Season={1}, Episode={2}", tvdbId, iSeason, iEpisode))
-                        Return alImagesContainer
-                    End Try
-                End If
-
                 'EpisodePoster
-                If filteredModifiers.EpisodePoster AndAlso tSeries IsNot Nothing AndAlso tSeries.Episodes IsNot Nothing Then
-                    Dim ieEpisodes As IEnumerable(Of TVDB.Model.Episode) = Nothing
-                    Select Case tEpisodeOrdering
-                        Case Enums.EpisodeOrdering.Absolute
-                            ieEpisodes = tSeries.Episodes.Where(Function(f) f IsNot Nothing AndAlso f.AbsoluteNumber = iEpisode)
-                        Case Enums.EpisodeOrdering.DVD
-                            ieEpisodes = tSeries.Episodes.Where(Function(f) f IsNot Nothing AndAlso f.DVDSeason = iSeason And f.DVDEpisodeNumber = iEpisode)
-                        Case Enums.EpisodeOrdering.Standard
-                            ieEpisodes = tSeries.Episodes.Where(Function(f) f IsNot Nothing AndAlso f.SeasonNumber = iSeason And f.Number = iEpisode)
-                    End Select
+                Dim ieEpisodes As IEnumerable(Of TVDB.Model.Episode) = Nothing
+                Select Case tEpisodeOrdering
+                    Case Enums.EpisodeOrdering.Absolute
+                        ieEpisodes = Results.Episodes.Where(Function(f) f.AbsoluteNumber = iEpisode)
+                    Case Enums.EpisodeOrdering.DVD
+                        ieEpisodes = Results.Episodes.Where(Function(f) f.DVDSeason = iSeason AndAlso f.DVDEpisodeNumber = iEpisode)
+                    Case Enums.EpisodeOrdering.Standard
+                        ieEpisodes = Results.Episodes.Where(Function(f) f.SeasonNumber = iSeason And f.Number = iEpisode)
+                End Select
 
-                    If ieEpisodes IsNot Nothing Then
-                        For Each tEpisode As TVDB.Model.Episode In ieEpisodes.Where(Function(f) f IsNot Nothing AndAlso f.PictureFilename IsNot Nothing)
-                            Dim img As New MediaContainers.Image With {
-                                .Episode = iEpisode,
-                                .Height = CStr(tEpisode.ThumbHeight),
-                                .LongLang = If(tEpisode.Language IsNot Nothing, Localization.Languages.Get_Name_By_Alpha2(tEpisode.Language), String.Empty),
-                                .Scraper = "TVDB",
-                                .Season = iSeason,
-                                .ShortLang = If(tEpisode.Language IsNot Nothing, tEpisode.Language, String.Empty),
-                                .URLOriginal = String.Concat(_TVDBMirror.Address, "/banners/", tEpisode.PictureFilename),
-                                .URLThumb = If(Not String.IsNullOrEmpty(tEpisode.PictureFilename), String.Concat(_TVDBMirror.Address, "/banners/_cache/", tEpisode.PictureFilename), String.Empty),
-                                .Width = CStr(tEpisode.ThumbWidth)
-                            }
-                            alImagesContainer.EpisodePosters.Add(img)
-                        Next
-                    End If
+                If ieEpisodes IsNot Nothing Then
+                    For Each tEpisode As TVDB.Model.Episode In ieEpisodes.Where(Function(f) Not String.IsNullOrEmpty(f.PictureFilename))
+                        Dim img As New MediaContainers.Image With {
+                            .Episode = iEpisode,
+                            .Height = CStr(tEpisode.ThumbHeight),
+                            .LongLang = If(tEpisode.Language IsNot Nothing, Localization.Languages.Get_Name_By_Alpha2(tEpisode.Language), String.Empty),
+                            .Scraper = "TVDB",
+                            .Season = iSeason,
+                            .ShortLang = If(tEpisode.Language IsNot Nothing, tEpisode.Language, String.Empty),
+                            .URLOriginal = String.Concat(_TVDBMirror.Address, "/banners/", tEpisode.PictureFilename),
+                            .URLThumb = If(Not String.IsNullOrEmpty(tEpisode.PictureFilename), String.Concat(_TVDBMirror.Address, "/banners/_cache/", tEpisode.PictureFilename), String.Empty),
+                            .Width = CStr(tEpisode.ThumbWidth)
+                        }
+                        alImagesContainer.EpisodePosters.Add(img)
+                    Next
                 End If
 
             Catch ex As Exception

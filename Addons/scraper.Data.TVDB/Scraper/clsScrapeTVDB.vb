@@ -157,20 +157,10 @@ Namespace TVDBs
 
             Return R
         End Function
-        ''' <summary>
-        ''' Workaround to fix the theTVDB bug
-        ''' </summary>
-        ''' <param name="tvdbID"></param>
-        ''' <returns></returns>
-        ''' <remarks></remarks>
-        Private Async Function GetFullSeriesById(ByVal tvdbID As Integer, Optional overwriteLanguage As String = "") As Task(Of TVDB.Model.SeriesDetails)
-            Dim strLanguage As String = String.Empty
-            If Not String.IsNullOrEmpty(overwriteLanguage) Then
-                strLanguage = overwriteLanguage
-            Else
-                strLanguage = _SpecialSettings.Language
-            End If
-            Return Await _TVDBApi.GetFullSeriesById(tvdbID, strLanguage, _TVDBMirror)
+        Private Function GetFullSeriesById(ByVal tvdbID As Integer, Optional overwriteLanguage As String = "") As Task(Of TVDBSeriesArchive)
+            Dim language = If(String.IsNullOrEmpty(overwriteLanguage), _SpecialSettings.Language, overwriteLanguage)
+            Return TVDBSeriesArchive.Download(tvdbID, language, _SpecialSettings.APIKey, _TVDBMirror, _Logger,
+                                              includeSeries:=True, includeActors:=True, includeBanners:=False)
         End Function
         ''' <summary>
         ''' 
@@ -196,8 +186,8 @@ Namespace TVDBs
 
             If intTvdbId = -1 Then Return Nothing
 
-            Dim APIResult As Task(Of TVDB.Model.SeriesDetails) = Task.Run(Function() GetFullSeriesById(intTvdbId))
-            If APIResult Is Nothing OrElse APIResult.Result Is Nothing Then
+            Dim APIResult = Task.Run(Function() GetFullSeriesById(intTvdbId))
+            If APIResult.Result Is Nothing OrElse APIResult.Result.Series Is Nothing Then
                 Return Nothing
             End If
             Dim TVShowInfo = APIResult.Result
@@ -260,8 +250,8 @@ Namespace TVDBs
                 ElseIf _SpecialSettings.FallBackEng Then
                     'looks like TVDb does an auto fallback to EN, so this is only used as backup
                     Dim intTVShowId = TVShowInfo.Series.Id
-                    Dim APIResultEN As Task(Of TVDB.Model.SeriesDetails) = Task.Run(Function() GetFullSeriesById(intTVShowId, "en"))
-                    If APIResultEN IsNot Nothing AndAlso APIResultEN.Result IsNot Nothing AndAlso
+                    Dim APIResultEN = Task.Run(Function() GetFullSeriesById(intTVShowId, "en"))
+                    If APIResultEN.Result?.Series IsNot Nothing AndAlso
                         APIResultEN.Result.Series.Overview IsNot Nothing AndAlso Not String.IsNullOrEmpty(APIResultEN.Result.Series.Overview) Then
                         nTVShow.Plot = APIResultEN.Result.Series.Overview
                     End If
@@ -334,7 +324,7 @@ Namespace TVDBs
             If bwTVDB.CancellationPending Then Return Nothing
 
             'Seasons and Episodes
-            For Each aEpisode As TVDB.Model.Episode In TVShowInfo.Series.Episodes
+            For Each aEpisode As TVDB.Model.Episode In TVShowInfo.Episodes
                 If ScrapeModifiers.withSeasons Then
                     'check if we have already saved season information for this scraped season
                     Dim lSeasonList = nTVShow.KnownSeasons.Where(Function(f) f.Season = aEpisode.SeasonNumber)
@@ -348,7 +338,7 @@ Namespace TVDBs
                 End If
 
                 If ScrapeModifiers.withEpisodes Then
-                    Dim nEpisode As MediaContainers.EpisodeDetails = GetTVEpisodeInfo(aEpisode, TVShowInfo, FilteredOptions)
+                    Dim nEpisode As MediaContainers.EpisodeDetails = MapEpisode(aEpisode, TVShowInfo, intTvdbId, FilteredOptions)
                     nTVShow.KnownEpisodes.Add(nEpisode)
                 End If
             Next
@@ -358,7 +348,7 @@ Namespace TVDBs
 
         Public Function GetTVEpisodeInfo(ByVal tvdbID As Integer, ByVal SeasonNumber As Integer, ByVal EpisodeNumber As Integer, ByVal tEpisodeOrdering As Enums.EpisodeOrdering, ByRef FilteredOptions As Structures.ScrapeOptions) As MediaContainers.EpisodeDetails
             Try
-                Dim APIResult As Task(Of TVDB.Model.SeriesDetails) = Task.Run(Function() GetFullSeriesById(tvdbID))
+                Dim APIResult = Task.Run(Function() GetFullSeriesById(tvdbID))
                 If APIResult Is Nothing OrElse APIResult.Result Is Nothing Then
                     Return Nothing
                 End If
@@ -368,15 +358,15 @@ Namespace TVDBs
 
                 Select Case tEpisodeOrdering
                     Case Enums.EpisodeOrdering.Absolute
-                        EpisodeInfo = TVShowInfo.Series.Episodes.FirstOrDefault(Function(f) f.AbsoluteNumber = EpisodeNumber)
+                        EpisodeInfo = TVShowInfo.Episodes.FirstOrDefault(Function(f) f.AbsoluteNumber = EpisodeNumber)
                     Case Enums.EpisodeOrdering.DVD
-                        EpisodeInfo = TVShowInfo.Series.Episodes.FirstOrDefault(Function(f) f.DVDEpisodeNumber = EpisodeNumber AndAlso f.DVDSeason = SeasonNumber)
+                        EpisodeInfo = TVShowInfo.Episodes.FirstOrDefault(Function(f) f.DVDEpisodeNumber = EpisodeNumber AndAlso f.DVDSeason = SeasonNumber)
                     Case Enums.EpisodeOrdering.Standard
-                        EpisodeInfo = TVShowInfo.Series.Episodes.FirstOrDefault(Function(f) f.Number = EpisodeNumber AndAlso f.SeasonNumber = SeasonNumber)
+                        EpisodeInfo = TVShowInfo.Episodes.FirstOrDefault(Function(f) f.Number = EpisodeNumber AndAlso f.SeasonNumber = SeasonNumber)
                 End Select
 
                 If Not EpisodeInfo Is Nothing Then
-                    Dim nEpisode As MediaContainers.EpisodeDetails = GetTVEpisodeInfo(EpisodeInfo, TVShowInfo, FilteredOptions)
+                    Dim nEpisode As MediaContainers.EpisodeDetails = MapEpisode(EpisodeInfo, TVShowInfo, tvdbID, FilteredOptions)
                     Return nEpisode
                 Else
                     Return Nothing
@@ -391,15 +381,15 @@ Namespace TVDBs
             Dim dAired As New Date
             If Not Date.TryParse(aired, dAired) Then Return Nothing
 
-            Dim APIResult As Task(Of TVDB.Model.SeriesDetails) = Task.Run(Function() GetFullSeriesById(tvdbId))
+            Dim APIResult = Task.Run(Function() GetFullSeriesById(tvdbId))
             If APIResult Is Nothing OrElse APIResult.Result Is Nothing Then
                 Return Nothing
             End If
             Dim TVShowInfo = APIResult.Result
 
-            Dim EpisodeList As IEnumerable(Of TVDB.Model.Episode) = TVShowInfo.Series.Episodes.Where(Function(f) f.FirstAired = dAired)
+            Dim EpisodeList As IEnumerable(Of TVDB.Model.Episode) = TVShowInfo.Episodes.Where(Function(f) f.FirstAired = dAired)
             If EpisodeList IsNot Nothing AndAlso EpisodeList.Count = 1 Then
-                Dim nEpisode As MediaContainers.EpisodeDetails = GetTVEpisodeInfo(EpisodeList(0), TVShowInfo, filteredOptions)
+                Dim nEpisode As MediaContainers.EpisodeDetails = MapEpisode(EpisodeList(0), TVShowInfo, tvdbId, filteredOptions)
                 Return nEpisode
             Else
                 Return Nothing
@@ -407,7 +397,8 @@ Namespace TVDBs
 
         End Function
 
-        Public Function GetTVEpisodeInfo(ByRef EpisodeInfo As TVDB.Model.Episode, ByRef TVShowInfo As TVDB.Model.SeriesDetails, ByRef FilteredOptions As Structures.ScrapeOptions) As MediaContainers.EpisodeDetails
+        Private Function MapEpisode(ByVal EpisodeInfo As TVDB.Model.Episode, ByVal TVShowInfo As TVDBSeriesArchive,
+                                    ByVal seriesId As Integer, ByVal FilteredOptions As Structures.ScrapeOptions) As MediaContainers.EpisodeDetails
             Dim nEpisode As New MediaContainers.EpisodeDetails
 
             'IDs
@@ -467,8 +458,9 @@ Namespace TVDBs
 
             'Actors
             If FilteredOptions.bEpisodeActors Then
-                If TVShowInfo.Actors IsNot Nothing Then
-                    For Each aCast As TVDB.Model.Actor In TVShowInfo.Actors.Where(Function(f) f.Name IsNot Nothing AndAlso f.Role IsNot Nothing).OrderBy(Function(f) f.SortOrder)
+                Dim actors = TVShowInfo.Actors
+                If actors IsNot Nothing Then
+                    For Each aCast As TVDB.Model.Actor In actors.Where(Function(f) f.Name IsNot Nothing AndAlso f.Role IsNot Nothing).OrderBy(Function(f) f.SortOrder)
                         nEpisode.Actors.Add(New MediaContainers.Person With {
                                             .Name = aCast.Name,
                                             .Order = aCast.SortOrder,
@@ -524,12 +516,11 @@ Namespace TVDBs
                 If EpisodeInfo.Overview IsNot Nothing Then
                     nEpisode.Plot = EpisodeInfo.Overview
                 ElseIf _SpecialSettings.FallBackEng Then
-                    Dim intTVShowId = TVShowInfo.Series.Id
-                    Dim APIResult As Task(Of TVDB.Model.SeriesDetails) = Task.Run(Function() GetFullSeriesById(intTVShowId, "en"))
+                    Dim APIResult = Task.Run(Function() GetFullSeriesById(seriesId, "en"))
                     If APIResult IsNot Nothing AndAlso APIResult.Result IsNot Nothing Then
                         'find episode
                         Dim intEpisodeId = EpisodeInfo.Id
-                        Dim nEpisodeInfoEN = APIResult.Result.Series.Episodes.FirstOrDefault(Function(f) f.Id = intEpisodeId)
+                        Dim nEpisodeInfoEN = APIResult.Result.Episodes.FirstOrDefault(Function(f) f.Id = intEpisodeId)
                         If nEpisodeInfoEN IsNot Nothing AndAlso Not String.IsNullOrEmpty(nEpisodeInfoEN.Overview) Then
                             nEpisode.Plot = nEpisodeInfoEN.Overview
                         End If
