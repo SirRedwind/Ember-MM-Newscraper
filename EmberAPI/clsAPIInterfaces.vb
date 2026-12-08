@@ -431,6 +431,7 @@ Public Class Interfaces
         ''' <remarks></remarks>
         Public Cancelled As Boolean
 
+        Public RetrievalFailed As Boolean
         Public Result As MediaContainers.Movie
 
 #End Region 'Fields
@@ -479,6 +480,7 @@ Public Class Interfaces
         ''' <remarks></remarks>
         Public Cancelled As Boolean
 
+        Public RetrievalFailed As Boolean
         Public Result As MediaContainers.EpisodeDetails
 
 #End Region 'Fields
@@ -527,6 +529,7 @@ Public Class Interfaces
         ''' <remarks></remarks>
         Public Cancelled As Boolean
 
+        Public RetrievalFailed As Boolean
         Public Result As MediaContainers.TVShow
 
 #End Region 'Fields

@@ -19,6 +19,7 @@
 ' ################################################################################
 
 Imports EmberAPI
+Imports MetadataScrapeOutcome = EmberAPI.ModulesManager.MetadataScrapeOutcome
 Imports NLog
 Imports System.IO
 Imports System.Reflection
@@ -15437,13 +15438,11 @@ Public Class frmMain
             DBScrapeMovie = Master.DB.Load_Movie(Convert.ToInt64(tScrapeItem.DataRow.Item("idMovie")))
 
             If tScrapeItem.ScrapeModifiers.MainNFO Then
-                If ModulesManager.Instance.ScrapeData_Movie(DBScrapeMovie, tScrapeItem.ScrapeModifiers, Args.ScrapeType, Args.ScrapeOptions, Args.ScrapeList.Count = 1) Then
-                    logger.Trace(String.Format("[Movie Scraper] [Cancelled] Scraping {0}", OldTitle))
-                    Cancelled = True
-                    If Args.ScrapeType = Enums.ScrapeType.SingleAuto OrElse Args.ScrapeType = Enums.ScrapeType.SingleField OrElse Args.ScrapeType = Enums.ScrapeType.SingleScrape Then
-                        bwMovieScraper.CancelAsync()
-                    End If
-                End If
+                Dim outcome = ModulesManager.Instance.ScrapeData_MovieWithOutcome(
+                    DBScrapeMovie, tScrapeItem.ScrapeModifiers, Args.ScrapeType, Args.ScrapeOptions, Args.ScrapeList.Count = 1,
+                    requireMetadataProvider:=IsSingleMetadataScrape(Args.ScrapeType))
+                If FinishSingleMetadataScrape(Args.ScrapeType, outcome, bwMovieScraper.CancellationPending, e) Then Return
+                Cancelled = outcome <> MetadataScrapeOutcome.Success
             Else
                 ' if we do not have the movie ID we need to retrive it even if is just a Poster/Fanart/Trailer/Actors update
                 If Not DBScrapeMovie.Movie.UniqueIDsSpecified AndAlso (
@@ -15765,13 +15764,10 @@ Public Class frmMain
 
             If tScrapeItem.ScrapeModifiers.EpisodeNFO Then
                 bwTVEpisodeScraper.ReportProgress(-3, String.Concat(Master.eLang.GetString(253, "Scraping Data"), ":"))
-                If ModulesManager.Instance.ScrapeData_TVEpisode(DBScrapeEpisode, Args.ScrapeOptions, Args.ScrapeList.Count = 1) Then
-                    Cancelled = True
-                    If Args.ScrapeType = Enums.ScrapeType.SingleAuto OrElse Args.ScrapeType = Enums.ScrapeType.SingleField OrElse Args.ScrapeType = Enums.ScrapeType.SingleScrape Then
-                        logger.Trace(String.Concat("Canceled scraping: ", OldEpisodeTitle))
-                        bwTVEpisodeScraper.CancelAsync()
-                    End If
-                End If
+                Dim outcome = ModulesManager.Instance.ScrapeData_TVEpisodeWithOutcome(
+                    DBScrapeEpisode, Args.ScrapeOptions, Args.ScrapeList.Count = 1)
+                If FinishSingleMetadataScrape(Args.ScrapeType, outcome, bwTVEpisodeScraper.CancellationPending, e) Then Return
+                Cancelled = outcome <> MetadataScrapeOutcome.Success
             Else
                 ' if we do not have the episode ID we need to retrive it even if is just a Poster/Fanart/Trailer/Actors update
                 If Not DBScrapeEpisode.TVEpisode.UniqueIDsSpecified AndAlso (
@@ -15990,13 +15986,10 @@ Public Class frmMain
                 (tScrapeItem.ScrapeModifiers.withEpisodes AndAlso tScrapeItem.ScrapeModifiers.EpisodeNFO) OrElse
                 (tScrapeItem.ScrapeModifiers.withSeasons AndAlso tScrapeItem.ScrapeModifiers.SeasonNFO)) Then
                 bwTVScraper.ReportProgress(-3, String.Concat(Master.eLang.GetString(253, "Scraping Data"), ":"))
-                If ModulesManager.Instance.ScrapeData_TVShow(DBScrapeShow, tScrapeItem.ScrapeModifiers, Args.ScrapeType, Args.ScrapeOptions, Args.ScrapeList.Count = 1) Then
-                    Cancelled = True
-                    If Args.ScrapeType = Enums.ScrapeType.SingleAuto OrElse Args.ScrapeType = Enums.ScrapeType.SingleField OrElse Args.ScrapeType = Enums.ScrapeType.SingleScrape Then
-                        logger.Trace(String.Concat("Canceled scraping: ", OldTitle))
-                        bwTVScraper.CancelAsync()
-                    End If
-                End If
+                Dim outcome = ModulesManager.Instance.ScrapeData_TVShowWithOutcome(
+                    DBScrapeShow, tScrapeItem.ScrapeModifiers, Args.ScrapeType, Args.ScrapeOptions, Args.ScrapeList.Count = 1)
+                If FinishSingleMetadataScrape(Args.ScrapeType, outcome, bwTVScraper.CancellationPending, e) Then Return
+                Cancelled = outcome <> MetadataScrapeOutcome.Success
             Else
                 ' if we do not have the tvshow ID we need to retrive it even if is just a Poster/Fanart/Trailer/Actors update
                 If Not DBScrapeShow.TVShow.UniqueIDsSpecified AndAlso (
@@ -16181,6 +16174,8 @@ Public Class frmMain
                 logger.Error(e.Error, "Scraper_RunWorkerCompleted_Movie")
             ElseIf e.Cancelled Then
                 logger.Trace("[Movie Scraper] [Cancelled] BackgroundWorker")
+            ElseIf TypeOf e.Result Is MetadataScrapeOutcome Then
+                NotifyMetadataScrapeOutcome(DirectCast(e.Result, MetadataScrapeOutcome))
             ElseIf e.Result Is Nothing Then
                 ' Artwork selection dismissed or unavailable. No library changes.
             Else
@@ -16253,6 +16248,8 @@ Public Class frmMain
                 logger.Error(e.Error, "Scraper_RunWorkerCompleted_TVEpisode")
             ElseIf e.Cancelled Then
                 logger.Trace("[TVEpisode Scraper] [Cancelled] BackgroundWorker")
+            ElseIf TypeOf e.Result Is MetadataScrapeOutcome Then
+                NotifyMetadataScrapeOutcome(DirectCast(e.Result, MetadataScrapeOutcome))
             Else
                 Dim Res As Results = DirectCast(e.Result, Results)
                 ShowMediaInfoWarningSummary(Res.MediaInfoWarningCount)
@@ -16320,6 +16317,8 @@ Public Class frmMain
                 logger.Error(e.Error, "Scraper_RunWorkerCompleted_TVShow")
             ElseIf e.Cancelled Then
                 logger.Trace("[TVShow Scraper] [Cancelled] BackgroundWorker")
+            ElseIf TypeOf e.Result Is MetadataScrapeOutcome Then
+                NotifyMetadataScrapeOutcome(DirectCast(e.Result, MetadataScrapeOutcome))
             Else
                 Dim Res As Results = DirectCast(e.Result, Results)
                 ShowMediaInfoWarningSummary(Res.MediaInfoWarningCount)
@@ -16346,6 +16345,35 @@ Public Class frmMain
             pnlCancel.Visible = False
             SetControlsEnabled(True)
         End Try
+    End Sub
+
+    Private Shared Function IsSingleMetadataScrape(scrapeType As Enums.ScrapeType) As Boolean
+        Return scrapeType = Enums.ScrapeType.SingleScrape OrElse scrapeType = Enums.ScrapeType.SingleAuto OrElse
+            scrapeType = Enums.ScrapeType.SingleField
+    End Function
+
+    Private Shared Function FinishSingleMetadataScrape(scrapeType As Enums.ScrapeType, outcome As MetadataScrapeOutcome,
+                                                       cancellationPending As Boolean, e As ComponentModel.DoWorkEventArgs) As Boolean
+        If Not IsSingleMetadataScrape(scrapeType) Then Return False
+        If cancellationPending OrElse outcome = MetadataScrapeOutcome.Cancelled Then
+            e.Cancel = True
+        ElseIf outcome = MetadataScrapeOutcome.Success Then
+            Return False
+        Else
+            e.Result = outcome
+        End If
+        Return True
+    End Function
+
+    Private Shared Sub NotifyMetadataScrapeOutcome(outcome As MetadataScrapeOutcome)
+        Select Case outcome
+            Case MetadataScrapeOutcome.RetrievalFailed
+                Notifications.NewNotification(Notifications.Type.Warning, "Metadata scrape failed",
+                                              "No provider returned metadata. A retrieval request failed. See the log for details.")
+            Case MetadataScrapeOutcome.NoResult
+                Notifications.NewNotification(Notifications.Type.Warning, "No metadata found",
+                                              "No enabled metadata provider returned a result.")
+        End Select
     End Sub
 
     Private Sub ShowMediaInfoWarningSummary(ByVal warningCount As Integer)

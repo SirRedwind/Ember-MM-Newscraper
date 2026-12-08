@@ -26,6 +26,21 @@ Imports NLog
 
 Public Class ModulesManager
 
+    Public Enum MetadataScrapeOutcome
+        Success
+        NoResult
+        RetrievalFailed
+        Cancelled
+        Offline
+    End Enum
+
+    Private Shared Function CompleteMetadataScrape(operation As String, resultCount As Integer, retrievalFailed As Boolean) As MetadataScrapeOutcome
+        Dim outcome = If(resultCount > 0, MetadataScrapeOutcome.Success,
+            If(retrievalFailed, MetadataScrapeOutcome.RetrievalFailed, MetadataScrapeOutcome.NoResult))
+        logger.Trace("[ModulesManager] [{0}] Metadata outcome: {1}", operation, outcome)
+        Return outcome
+    End Function
+
 #Region "Fields"
     Shared logger As Logger = LogManager.GetCurrentClassLogger()
 
@@ -913,11 +928,16 @@ Public Class ModulesManager
     ''' <returns><c>True</c> if one of the scrapers was cancelled</returns>
     ''' <remarks>Note that if no movie scrapers are enabled, a silent warning is generated.</remarks>
     Public Function ScrapeData_Movie(ByRef DBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByVal ScrapeType As Enums.ScrapeType, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal showMessage As Boolean) As Boolean
+        Return ScrapeData_MovieWithOutcome(DBElement, ScrapeModifiers, ScrapeType, ScrapeOptions, showMessage) <> MetadataScrapeOutcome.Success
+    End Function
+
+    Public Function ScrapeData_MovieWithOutcome(ByRef DBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByVal ScrapeType As Enums.ScrapeType, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal showMessage As Boolean, Optional requireMetadataProvider As Boolean = False) As MetadataScrapeOutcome
         logger.Trace(String.Format("[ModulesManager] [ScrapeData_Movie] [Start] {0}", DBElement.Filename))
         If DBElement.IsOnline OrElse FileUtils.Common.CheckOnlineStatus_Movie(DBElement, showMessage) Then
             Dim modules As IEnumerable(Of _externalScraperModuleClass_Data_Movie) = externalScrapersModules_Data_Movie.Where(Function(e) e.ProcessorModule.ScraperEnabled).OrderBy(Function(e) e.ModuleOrder)
             Dim ret As Interfaces.ModuleResult_Data_Movie
             Dim ScrapedList As New List(Of MediaContainers.Movie)
+            Dim retrievalFailed As Boolean = False
 
             While Not ModulesLoaded
                 Application.DoEvents()
@@ -944,9 +964,17 @@ Public Class ModulesManager
                     logger.Trace(String.Format("[ModulesManager] [ScrapeData_Movie] [Using] {0}", _externalScraperModule.ProcessorModule.ModuleName))
                     AddHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_Movie
 
-                    ret = _externalScraperModule.ProcessorModule.Scraper_Movie(oDBMovie, ScrapeModifiers, ScrapeType, ScrapeOptions)
+                    Try
+                        ret = _externalScraperModule.ProcessorModule.Scraper_Movie(oDBMovie, ScrapeModifiers, ScrapeType, ScrapeOptions)
+                    Finally
+                        RemoveHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_Movie
+                    End Try
 
-                    If ret.Cancelled Then Return ret.Cancelled
+                    If ret.Cancelled Then
+                logger.Trace("[ModulesManager] [ScrapeData_Movie] Cancelled by provider")
+                        Return MetadataScrapeOutcome.Cancelled
+                    End If
+                    retrievalFailed = retrievalFailed OrElse ret.RetrievalFailed
 
                     If ret.Result IsNot Nothing Then
                         ScrapedList.Add(ret.Result)
@@ -965,12 +993,12 @@ Public Class ModulesManager
                             oDBMovie.Movie.Year = ret.Result.Year
                         End If
                     End If
-                    RemoveHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_Movie
                     If ret.breakChain Then Exit For
                 Next
 
                 'workaround to get trailer links from trailer scrapers
-                If ScrapeOptions.bMainTrailer AndAlso Master.eSettings.MovieScraperTrailerFromTrailerScrapers Then
+                If (Not requireMetadataProvider OrElse ScrapedList.Count > 0) AndAlso
+                    ScrapeOptions.bMainTrailer AndAlso Master.eSettings.MovieScraperTrailerFromTrailerScrapers Then
                     Dim nTrailerList As New List(Of MediaContainers.MediaFile)
                     Instance.ScrapeTrailer_Movie(oDBMovie, Enums.ModifierType.MainTrailer, nTrailerList)
                     If nTrailerList IsNot Nothing Then
@@ -993,16 +1021,10 @@ Public Class ModulesManager
                 DBElement.Movie.CreateCachePaths_ActorsThumbs()
             End If
 
-            If ScrapedList.Count > 0 Then
-                logger.Trace(String.Format("[ModulesManager] [ScrapeData_Movie] [Done] {0}", DBElement.Filename))
-            Else
-                logger.Trace(String.Format("[ModulesManager] [ScrapeData_Movie] [Done] [No Scraper Results] {0}", DBElement.Filename))
-                Return True 'TODO: need a new trigger
-            End If
-            Return ret.Cancelled
+            Return CompleteMetadataScrape("ScrapeData_Movie", ScrapedList.Count, retrievalFailed)
         Else
             logger.Trace(String.Format("[ModulesManager] [ScrapeData_Movie] [Abort] [Offline] {0}", DBElement.Filename))
-            Return True 'Cancelled
+            Return MetadataScrapeOutcome.Offline
         End If
     End Function
     ''' <summary>
@@ -1083,11 +1105,16 @@ Public Class ModulesManager
     End Function
 
     Public Function ScrapeData_TVEpisode(ByRef DBElement As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal showMessage As Boolean) As Boolean
+        Return ScrapeData_TVEpisodeWithOutcome(DBElement, ScrapeOptions, showMessage) <> MetadataScrapeOutcome.Success
+    End Function
+
+    Public Function ScrapeData_TVEpisodeWithOutcome(ByRef DBElement As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal showMessage As Boolean) As MetadataScrapeOutcome
         logger.Trace(String.Format("[ModulesManager] [ScrapeData_TVEpisode] [Start] {0}", DBElement.Filename))
         If DBElement.IsOnline OrElse FileUtils.Common.CheckOnlineStatus_TVShow(DBElement, showMessage) Then
             Dim modules As IEnumerable(Of _externalScraperModuleClass_Data_TV) = externalScrapersModules_Data_TV.Where(Function(e) e.ProcessorModule.ScraperEnabled).OrderBy(Function(e) e.ModuleOrder)
             Dim ret As Interfaces.ModuleResult_Data_TVEpisode
             Dim ScrapedList As New List(Of MediaContainers.EpisodeDetails)
+            Dim retrievalFailed As Boolean = False
 
             While Not ModulesLoaded
                 Application.DoEvents()
@@ -1103,9 +1130,17 @@ Public Class ModulesManager
                     logger.Trace(String.Format("[ModulesManager] [ScrapeData_TVEpisode] [Using] {0}", _externalScraperModule.ProcessorModule.ModuleName))
                     AddHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_TV
 
-                    ret = _externalScraperModule.ProcessorModule.Scraper_TVEpisode(oEpisode, ScrapeOptions)
+                    Try
+                        ret = _externalScraperModule.ProcessorModule.Scraper_TVEpisode(oEpisode, ScrapeOptions)
+                    Finally
+                        RemoveHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_TV
+                    End Try
 
-                    If ret.Cancelled Then Return ret.Cancelled
+                    If ret.Cancelled Then
+                logger.Trace("[ModulesManager] [ScrapeData_TVEpisode] Cancelled by provider")
+                        Return MetadataScrapeOutcome.Cancelled
+                    End If
+                    retrievalFailed = retrievalFailed OrElse ret.RetrievalFailed
 
                     If ret.Result IsNot Nothing Then
                         ScrapedList.Add(ret.Result)
@@ -1127,7 +1162,6 @@ Public Class ModulesManager
                             oEpisode.TVEpisode.Title = ret.Result.Title
                         End If
                     End If
-                    RemoveHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_TV
                     If ret.breakChain Then Exit For
                 Next
 
@@ -1138,16 +1172,10 @@ Public Class ModulesManager
                 DBElement.TVEpisode.CreateCachePaths_ActorsThumbs()
             End If
 
-            If ScrapedList.Count > 0 Then
-                logger.Trace(String.Format("[ModulesManager] [ScrapeData_TVEpisode] [Done] {0}", DBElement.Filename))
-            Else
-                logger.Trace(String.Format("[ModulesManager] [ScrapeData_TVEpisode] [Done] [No Scraper Results] {0}", DBElement.Filename))
-                Return True 'TODO: need a new trigger
-            End If
-            Return ret.Cancelled
+            Return CompleteMetadataScrape("ScrapeData_TVEpisode", ScrapedList.Count, retrievalFailed)
         Else
             logger.Trace(String.Format("[ModulesManager] [ScrapeData_TVEpisode] [Abort] [Offline] {0}", DBElement.Filename))
-            Return True 'Cancelled
+            Return MetadataScrapeOutcome.Offline
         End If
     End Function
 
@@ -1213,6 +1241,10 @@ Public Class ModulesManager
     ''' <returns><c>True</c> if one of the scrapers was cancelled</returns>
     ''' <remarks>Note that if no movie scrapers are enabled, a silent warning is generated.</remarks>
     Public Function ScrapeData_TVShow(ByRef DBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByVal ScrapeType As Enums.ScrapeType, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal showMessage As Boolean) As Boolean
+        Return ScrapeData_TVShowWithOutcome(DBElement, ScrapeModifiers, ScrapeType, ScrapeOptions, showMessage) <> MetadataScrapeOutcome.Success
+    End Function
+
+    Public Function ScrapeData_TVShowWithOutcome(ByRef DBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByVal ScrapeType As Enums.ScrapeType, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal showMessage As Boolean) As MetadataScrapeOutcome
         logger.Trace(String.Format("[ModulesManager] [ScrapeData_TVShow] [Start] {0}", DBElement.TVShow.Title))
         ScrapeModifiers.TVShowIdentityEstablished = False
         Try
@@ -1220,6 +1252,7 @@ Public Class ModulesManager
             Dim modules As IEnumerable(Of _externalScraperModuleClass_Data_TV) = externalScrapersModules_Data_TV.Where(Function(e) e.ProcessorModule.ScraperEnabled).OrderBy(Function(e) e.ModuleOrder)
             Dim ret As Interfaces.ModuleResult_Data_TVShow
             Dim ScrapedList As New List(Of MediaContainers.TVShow)
+            Dim retrievalFailed As Boolean = False
 
             While Not ModulesLoaded
                 Application.DoEvents()
@@ -1257,9 +1290,17 @@ Public Class ModulesManager
                     logger.Trace(String.Format("[ModulesManager] [ScrapeData_TVShow] [Using] {0}", _externalScraperModule.ProcessorModule.ModuleName))
                     AddHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_TV
 
-                    ret = _externalScraperModule.ProcessorModule.Scraper_TVShow(oShow, ScrapeModifiers, ScrapeType, ScrapeOptions)
+                    Try
+                        ret = _externalScraperModule.ProcessorModule.Scraper_TVShow(oShow, ScrapeModifiers, ScrapeType, ScrapeOptions)
+                    Finally
+                        RemoveHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_TV
+                    End Try
 
-                    If ret.Cancelled Then Return ret.Cancelled
+                    If ret.Cancelled Then
+                    logger.Trace("[ModulesManager] [ScrapeData_TVShow] Cancelled by provider")
+                        Return MetadataScrapeOutcome.Cancelled
+                    End If
+                    retrievalFailed = retrievalFailed OrElse ret.RetrievalFailed
 
                     If ret.Result IsNot Nothing Then
                         ScrapedList.Add(ret.Result)
@@ -1276,7 +1317,6 @@ Public Class ModulesManager
                             oShow.TVShow.Title = ret.Result.Title
                         End If
                     End If
-                    RemoveHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_TV
                     If ret.breakChain Then Exit For
                 Next
 
@@ -1292,16 +1332,10 @@ Public Class ModulesManager
                 End If
             End If
 
-            If ScrapedList.Count > 0 Then
-                logger.Trace(String.Format("[ModulesManager] [ScrapeData_TVShow] [Done] {0}", DBElement.TVShow.Title))
-            Else
-                logger.Trace(String.Format("[ModulesManager] [ScrapeData_TVShow] [Done] [No Scraper Results] {0}", DBElement.TVShow.Title))
-                Return True 'TODO: need a new trigger
-            End If
-            Return ret.Cancelled
+            Return CompleteMetadataScrape("ScrapeData_TVShow", ScrapedList.Count, retrievalFailed)
             Else
                 logger.Trace(String.Format("[ModulesManager] [ScrapeData_TVShow] [Abort] [Offline] {0}", DBElement.TVShow.Title))
-                Return True 'Cancelled
+                Return MetadataScrapeOutcome.Offline
             End If
         Finally
             ScrapeModifiers.TVShowIdentityEstablished = False

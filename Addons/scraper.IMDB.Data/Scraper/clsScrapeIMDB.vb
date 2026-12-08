@@ -20,8 +20,11 @@
 
 Imports EmberAPI
 Imports HtmlAgilityPack
+Imports Newtonsoft.Json
+Imports Newtonsoft.Json.Linq
 Imports NLog
 Imports System.IO
+Imports System.Net
 Imports System.Text.RegularExpressions
 
 Public Class SearchResults_Movie
@@ -64,6 +67,8 @@ Public Class Scraper
 
     Private Const REGEX_Certifications As String = "<a href=""/search/title\?certificates=[^""]*"">([^<]*):([^<]*)</a>[^<]*(<i>([^<]*)</i>)?"
     Private Const REGEX_IMDBID As String = "tt\d\d\d\d\d\d\d"
+    Private ReadOnly _baseUrl As String
+    Private _retrievalFailed As Boolean
 
     Private htmldPlotSummary As HtmlDocument = Nothing
     Private htmldReleaseInfo As HtmlDocument = Nothing
@@ -100,8 +105,62 @@ Public Class Scraper
 #Region "Methods"
 
     Public Sub New(ByVal SpecialSettings As IMDB_Data.SpecialSettings)
-        _SpecialSettings = SpecialSettings
+        Me.New(SpecialSettings, "https://www.imdb.com")
     End Sub
+
+    Private Sub New(ByVal SpecialSettings As IMDB_Data.SpecialSettings, ByVal baseUrl As String)
+        _SpecialSettings = SpecialSettings
+        _baseUrl = baseUrl
+    End Sub
+
+    Friend ReadOnly Property RetrievalFailed As Boolean
+        Get
+            Return _retrievalFailed
+        End Get
+    End Property
+
+    Private Function LoadPage(path As String, Optional web As HtmlWeb = Nothing) As HtmlDocument
+        If bwIMDB.CancellationPending Then Return Nothing
+        If web Is Nothing Then web = New HtmlWeb
+
+        Dim wafAction As String = Nothing
+        web.PostResponse = Sub(request, response)
+                               wafAction = response?.Headers("x-amzn-waf-action")
+                           End Sub
+        Dim failure As String
+        Try
+            Dim document = web.Load(_baseUrl & path)
+            If bwIMDB.CancellationPending Then Return Nothing
+            Dim status = CInt(web.StatusCode)
+            If status = 202 AndAlso String.Equals(wafAction, "challenge", StringComparison.OrdinalIgnoreCase) Then
+                failure = "HTTP 202 WAF challenge"
+            ElseIf status <> 200 Then
+                failure = String.Format("HTTP {0}", status)
+            ElseIf String.IsNullOrWhiteSpace(document?.DocumentNode.InnerHtml) Then
+                failure = "HTTP 200 empty document"
+            Else
+                Return document
+            End If
+        Catch ex As WebException
+            Dim response = TryCast(ex.Response, HttpWebResponse)
+            If response Is Nothing Then
+                failure = ex.Status.ToString()
+            Else
+                Using response
+                    failure = String.Format("HTTP {0}", CInt(response.StatusCode))
+                End Using
+            End If
+        Catch ex As IOException
+            failure = ex.GetType().Name
+        Finally
+            web.PostResponse = Nothing
+        End Try
+
+        If bwIMDB.CancellationPending Then Return Nothing
+        _retrievalFailed = True
+        logger.Warn("[IMDB] Retrieval failed for {0}: {1}", path.Split("?"c)(0), failure)
+        Return Nothing
+    End Function
 
     Public Sub CancelAsync()
 
@@ -205,8 +264,8 @@ Public Class Scraper
             htmldPlotSummary = Nothing
             htmldReleaseInfo = Nothing
 
-            Dim webParsing As New HtmlWeb
-            Dim htmldReference As HtmlDocument = webParsing.Load(String.Concat("http://www.imdb.com/title/", id, "/reference"))
+            Dim htmldReference = LoadPage(String.Concat("/title/", id, "/reference"))
+            If htmldReference Is Nothing Then Return Nothing
 
             If bwIMDB.CancellationPending Then Return Nothing
 
@@ -317,9 +376,14 @@ Public Class Scraper
 
             If bwIMDB.CancellationPending Then Return Nothing
 
+            Dim plotData As JToken = Nothing
+            If bIsScraperLanguage AndAlso (filteredoptions.bMainOutline OrElse filteredoptions.bMainPlot) Then
+                plotData = ReadJsonPlotData(htmldReference)
+            End If
+
             'Outline
             If filteredoptions.bMainOutline AndAlso bIsScraperLanguage Then
-                Dim strOutline = ParseOutline(htmldReference, id)
+                Dim strOutline = If(ParseJsonOutline(plotData), ParseOutline(htmldReference, id))
                 If strOutline IsNot Nothing Then
                     nMovie.Outline = strOutline
                 Else
@@ -331,7 +395,7 @@ Public Class Scraper
 
             'Plot
             If filteredoptions.bMainPlot AndAlso bIsScraperLanguage Then
-                Dim strPlot = ParsePlot(htmldReference)
+                Dim strPlot = If(ParseJsonPlot(plotData), ParsePlot(htmldReference))
                 If strPlot IsNot Nothing Then
                     nMovie.Plot = strPlot
                 Else
@@ -342,8 +406,6 @@ Public Class Scraper
                         strPlot = ParsePlotFromSummaryPage(id)
                         If Not String.IsNullOrEmpty(strPlot) Then
                             nMovie.Plot = strPlot
-                        Else
-                            logger.Trace(String.Format("[IMDB] [GetMovieInfo] [ID:""{0}""] no result from ""plotsummary"" page for Plot", id))
                         End If
                     End If
                 End If
@@ -472,8 +534,8 @@ Public Class Scraper
             htmldPlotSummary = Nothing
             htmldReleaseInfo = Nothing
 
-            Dim webParsingSeasons As New HtmlWeb
-            Dim htmldReference As HtmlDocument = webParsingSeasons.Load(String.Concat("http://www.imdb.com/title/", id, "/reference"))
+            Dim htmldReference = LoadPage(String.Concat("/title/", id, "/reference"))
+            If htmldReference Is Nothing Then Return Nothing
 
             If bwIMDB.CancellationPending Then Return Nothing
 
@@ -558,29 +620,8 @@ Public Class Scraper
 
             'Plot
             If filteredoptions.bEpisodePlot AndAlso bIsScraperLanguage Then
-                Dim selNodes = htmldReference.DocumentNode.SelectNodes("//section[@class=""titlereference-section-overview""]/div[2]/text()")
-                If selNodes IsNot Nothing Then
-                    Dim selNode = selNodes.FirstOrDefault
-                    If selNode IsNot Nothing AndAlso selNode.InnerText IsNot Nothing Then
-                        'get the outline, even if only a part of the outline is available
-                        nTVEpisode.Plot = HttpUtility.HtmlDecode(selNode.InnerText.Trim)
-                        'remove the three dots to search the same text on the "plotsummary" page
-                        Dim strPlot As String = Regex.Replace(nTVEpisode.Plot, "\.\.\.", String.Empty)
-                        If selNode.NextSibling IsNot Nothing AndAlso selNode.NextSibling.InnerText.Trim.ToLower.StartsWith("see more") Then
-                            'parse the "plotsummary" page for full outline text
-                            strPlot = ParsePlotFromSummaryPage(id, strPlot)
-                            If Not String.IsNullOrEmpty(strPlot) Then
-                                nTVEpisode.Plot = strPlot
-                            Else
-                                logger.Trace(String.Format("[IMDB] [GetTVEpisodeInfo] [ID:""{0}""] no result from ""plotsummary"" page for Plot", id))
-                            End If
-                        End If
-                    Else
-                        logger.Trace(String.Format("[IMDB] [GetTVEpisodeInfo] [ID:""{0}""] can't parse Plot", id))
-                    End If
-                Else
-                    logger.Trace(String.Format("[IMDB] [GetTVEpisodeInfo] [ID:""{0}""] can't parse Plot", id))
-                End If
+                Dim strPlot = If(ParseJsonPlot(ReadJsonPlotData(htmldReference)), ParseEpisodePlot(htmldReference, id))
+                If strPlot IsNot Nothing Then nTVEpisode.Plot = strPlot
             End If
 
             'Rating
@@ -612,9 +653,8 @@ Public Class Scraper
     Public Function GetTVEpisodeInfo(ByVal showid As String, ByVal season As Integer, ByVal episode As Integer, ByRef filteredoptions As Structures.ScrapeOptions) As MediaContainers.EpisodeDetails
         If String.IsNullOrEmpty(showid) OrElse season = -1 OrElse episode = -1 Then Return Nothing
 
-        Dim webParsing As New HtmlWeb
-        Dim webParsingSeasons As New HtmlWeb
-        Dim htmldEpisodes As HtmlDocument = webParsingSeasons.Load(String.Concat("http://www.imdb.com/title/", showid, "/episodes?season=", season))
+        Dim htmldEpisodes = LoadPage(String.Concat("/title/", showid, "/episodes?season=", season))
+        If htmldEpisodes Is Nothing Then Return Nothing
 
         Dim selNode = htmldEpisodes.DocumentNode.SelectSingleNode("//div[@class=""list detail eplist""]")
         If selNode IsNot Nothing Then
@@ -638,8 +678,8 @@ Public Class Scraper
     Public Sub GetTVSeasonInfo(ByRef nTVShow As MediaContainers.TVShow, ByVal showid As String, ByVal season As Integer, ByRef scrapemodifiers As Structures.ScrapeModifiers, ByRef filteredoptions As Structures.ScrapeOptions)
         Try
             If scrapemodifiers.withEpisodes Then
-                Dim webParsingSeasons As New HtmlWeb
-                Dim htmldEpisodes As HtmlDocument = webParsingSeasons.Load(String.Concat("http://www.imdb.com/title/", showid, "/episodes?season=", season))
+                Dim htmldEpisodes = LoadPage(String.Concat("/title/", showid, "/episodes?season=", season))
+                If htmldEpisodes Is Nothing Then Return
 
                 Dim selNode = htmldEpisodes.DocumentNode.SelectSingleNode("//div[@class=""list detail eplist""]")
                 If selNode IsNot Nothing Then
@@ -683,8 +723,8 @@ Public Class Scraper
             htmldPlotSummary = Nothing
             htmldReleaseInfo = Nothing
 
-            Dim webParsing As New HtmlWeb
-            Dim htmldReference As HtmlDocument = webParsing.Load(String.Concat("http://www.imdb.com/title/", id, "/reference"))
+            Dim htmldReference = LoadPage(String.Concat("/title/", id, "/reference"))
+            If htmldReference Is Nothing Then Return Nothing
 
             If bwIMDB.CancellationPending Then Return Nothing
 
@@ -773,15 +813,13 @@ Public Class Scraper
 
             'Plot
             If filteredoptions.bMainPlot AndAlso bIsScraperLanguage Then
-                Dim strPlot = ParsePlot(htmldReference)
+                Dim strPlot = If(ParseJsonPlot(ReadJsonPlotData(htmldReference)), ParsePlot(htmldReference))
                 If strPlot IsNot Nothing Then
                     nTVShow.Plot = strPlot
                 Else
                     strPlot = ParsePlotFromSummaryPage(id)
                     If Not String.IsNullOrEmpty(strPlot) Then
                         nTVShow.Plot = strPlot
-                    Else
-                        logger.Trace(String.Format("[IMDB] [GetTVShowInfo] [ID:""{0}""] no result from ""plotsummary"" page for Plot", id))
                     End If
                 End If
             End If
@@ -856,8 +894,9 @@ Public Class Scraper
 
             'Seasons and Episodes
             If scrapemodifier.withEpisodes OrElse scrapemodifier.withSeasons Then
-                Dim webParsingSeasons As New HtmlWeb
-                Dim htmldEpisodes As HtmlDocument = webParsingSeasons.Load(String.Concat("http://www.imdb.com/title/", id, "/episodes"))
+                Dim htmldEpisodes = LoadPage(String.Concat("/title/", id, "/episodes"))
+                If bwIMDB.CancellationPending Then Return Nothing
+                If htmldEpisodes Is Nothing Then Return nTVShow
 
                 'parse the "Season:" dropdown menu to get all season numbers
                 Dim lstSeasons As New List(Of Integer)
@@ -888,8 +927,7 @@ Public Class Scraper
     End Function
 
     Public Function GetMovieStudios(ByVal id As String) As List(Of String)
-        Dim webParsingSeasons As New HtmlWeb
-        Dim htmldReference As HtmlDocument = webParsingSeasons.Load(String.Concat("http://www.imdb.com/title/", id, "/reference"))
+        Dim htmldReference = LoadPage(String.Concat("/title/", id, "/reference"))
         If htmldReference IsNot Nothing Then
             Dim lstStudios = ParseStudios(htmldReference)
             If lstStudios IsNot Nothing Then
@@ -1156,8 +1194,7 @@ Public Class Scraper
 
     Private Function ParseForcedTitle(ByVal id As String, ByVal originaltitle As String) As String
         If htmldReleaseInfo Is Nothing Then
-            Dim webParsing As New HtmlWeb
-            htmldReleaseInfo = webParsing.Load(String.Concat("http://www.imdb.com/title/", id, "/releaseinfo"))
+            htmldReleaseInfo = LoadPage(String.Concat("/title/", id, "/releaseinfo"))
         End If
 
         If htmldReleaseInfo IsNot Nothing Then
@@ -1172,7 +1209,7 @@ Public Class Scraper
         End If
 
         'fallback
-        If _SpecialSettings.FallBackWorldwide Then
+        If _SpecialSettings.FallBackWorldwide AndAlso htmldReleaseInfo IsNot Nothing Then
             Dim selFallback = htmldReleaseInfo.DocumentNode.SelectNodes("//table[@id=""akas""]/tr/td")
             If selFallback IsNot Nothing Then
                 For Each nNode In selFallback
@@ -1202,9 +1239,8 @@ Public Class Scraper
     Private Function ParseMPAA(ByRef htmldReference As HtmlDocument, id As String) As String
         'try to get the full MPAA from "Parents Guide" page
         If _SpecialSettings.MPAADescription Then
-            Dim webParsing As New HtmlWeb
-            Dim htmldParentsGuide As HtmlDocument = webParsing.Load(String.Concat("http://www.imdb.com/title/", id, "/parentalguide"))
-            Dim selNode = htmldParentsGuide.DocumentNode.SelectSingleNode("//tr[@class=""ipl-zebra-list__item""]/td[@class=""ipl-zebra-list__label""][.='MPAA']")
+            Dim htmldParentsGuide = LoadPage(String.Concat("/title/", id, "/parentalguide"))
+            Dim selNode = htmldParentsGuide?.DocumentNode.SelectSingleNode("//tr[@class=""ipl-zebra-list__item""]/td[@class=""ipl-zebra-list__label""][.='MPAA']")
             If selNode IsNot Nothing AndAlso selNode.ParentNode IsNot Nothing Then
                 Dim ncMPAA = selNode.ParentNode.Descendants("td").Where(Function(f) Not f.InnerText = "MPAA").FirstOrDefault
                 If ncMPAA IsNot Nothing AndAlso Not String.IsNullOrEmpty(ncMPAA.InnerText.Trim) Then
@@ -1229,6 +1265,86 @@ Public Class Scraper
         Return Nothing
     End Function
 
+    ' IMDb __NEXT_DATA__ paths adapted from Nagten (1e926603, 065f9879, verified at
+    ' 7930a93de72bf7d617124a2d29be5570aca16778), under GPL v3 or later.
+    Private Function ReadJsonPlotData(reference As HtmlDocument) As JObject
+        Dim script = reference?.DocumentNode.SelectSingleNode("//script[@id='__NEXT_DATA__']")
+        If String.IsNullOrWhiteSpace(script?.InnerHtml) Then Return Nothing
+
+        Try
+            Using reader As New JsonTextReader(New StringReader(script.InnerHtml)) With {.DateParseHandling = DateParseHandling.None}
+                Dim root = JToken.ReadFrom(reader)
+                If reader.Read() Then Return Nothing
+                Return TryCast(root.SelectToken("props.pageProps.mainColumnData"), JObject)
+            End Using
+        Catch ex As JsonException
+            logger.Trace("[IMDB] Cannot read plot metadata from __NEXT_DATA__")
+            Return Nothing
+        End Try
+    End Function
+
+    Private Function ParseJsonPlot(plotData As JToken) As String
+        Dim text = plotData?.SelectToken("plot.plotText.plainText")
+        If text Is Nothing OrElse text.Type <> JTokenType.String Then Return Nothing
+        Return NormalizeJsonPlotText(CStr(text))
+    End Function
+
+    Private Function ParseJsonOutline(plotData As JToken) As String
+        Dim edges = TryCast(plotData?.SelectToken("outlines.edges"), JArray)
+        If edges Is Nothing Then Return Nothing
+
+        For Each edge In edges
+            Dim html = edge.SelectToken("node.plotText.plaidHtml")
+            If html Is Nothing OrElse html.Type <> JTokenType.String Then Continue For
+
+            Dim fragment As New HtmlDocument
+            fragment.LoadHtml(CStr(html))
+            Dim outline = NormalizeJsonPlotText(ReadOutlineHtml(fragment.DocumentNode))
+            If outline IsNot Nothing Then Return outline
+        Next
+        Return Nothing
+    End Function
+
+    Private Function ReadOutlineHtml(node As HtmlNode) As String
+        Select Case node.Name
+            Case "#text"
+                Return DirectCast(node, HtmlTextNode).Text
+            Case "br"
+                Return Environment.NewLine
+            Case "script", "style", "#comment"
+                Return String.Empty
+        End Select
+
+        Dim text = String.Concat(node.ChildNodes.Select(AddressOf ReadOutlineHtml))
+        If node.Name = "p" OrElse node.Name = "div" Then Return text & Environment.NewLine
+        Return text
+    End Function
+
+    Private Function NormalizeJsonPlotText(text As String) As String
+        Dim decoded = HttpUtility.HtmlDecode(text).Trim()
+        If String.IsNullOrWhiteSpace(decoded) OrElse
+            decoded.Equals("know what this is about?", StringComparison.OrdinalIgnoreCase) OrElse
+            decoded.StartsWith("it looks like we don't have any plot summaries", StringComparison.OrdinalIgnoreCase) Then
+            Return Nothing
+        End If
+        Return decoded
+    End Function
+
+    Private Function ParseEpisodePlot(reference As HtmlDocument, id As String) As String
+        Dim excerpt = reference.DocumentNode.SelectSingleNode("//section[@class=""titlereference-section-overview""]/div[2]/text()")
+        If excerpt Is Nothing OrElse excerpt.InnerText Is Nothing Then
+            logger.Trace(String.Format("[IMDB] [GetTVEpisodeInfo] [ID:""{0}""] can't parse Plot", id))
+            Return Nothing
+        End If
+
+        Dim plot = HttpUtility.HtmlDecode(excerpt.InnerText.Trim)
+        If excerpt.NextSibling IsNot Nothing AndAlso excerpt.NextSibling.InnerText.Trim.ToLower.StartsWith("see more") Then
+            Dim summary = ParsePlotFromSummaryPage(id, Regex.Replace(plot, "\.\.\.", String.Empty))
+            If Not String.IsNullOrEmpty(summary) Then Return summary
+        End If
+        Return plot
+    End Function
+
     Private Function ParseOutline(ByRef htmldReference As HtmlDocument, id As String) As String
         Dim selNode = htmldReference.DocumentNode.SelectSingleNode("//section[@class=""titlereference-section-overview""]/div/text()")
         If selNode IsNot Nothing AndAlso selNode.InnerText IsNot Nothing Then
@@ -1241,8 +1357,6 @@ Public Class Scraper
                 strOutlineForSearch = ParsePlotFromSummaryPage(id, strOutlineForSearch)
                 If Not String.IsNullOrEmpty(strOutlineForSearch) Then
                     Return strOutlineForSearch
-                Else
-                    logger.Trace(String.Format("[IMDB] [ParseOutline] [ID:""{0}""] no result from ""plotsummary"" page for Outline", id))
                 End If
             End If
             If Not String.IsNullOrEmpty(strReferenceOutline) AndAlso Not strReferenceOutline.ToLower = "know what this is about?" Then
@@ -1265,8 +1379,7 @@ Public Class Scraper
 
     Private Function ParsePlotFromSummaryPage(ByVal id As String, Optional ByVal outline As String = "") As String
         If htmldPlotSummary Is Nothing Then
-            Dim webParsing As New HtmlWeb
-            htmldPlotSummary = webParsing.Load(String.Concat("http://www.imdb.com/title/", id, "/plotsummary"))
+            htmldPlotSummary = LoadPage(String.Concat("/title/", id, "/plotsummary"))
         End If
         If htmldPlotSummary IsNot Nothing Then
             Dim selNode As HtmlNode = Nothing
@@ -1283,10 +1396,8 @@ Public Class Scraper
             If selNode IsNot Nothing AndAlso Not selNode.InnerText.Trim.ToLower.StartsWith("it looks like we don't have any plot summaries") Then
                 Return HttpUtility.HtmlDecode(selNode.InnerText.Trim)
             Else
-                logger.Trace(String.Format("[IMDB] [ParsePlotFromSummaryPage] [ID:""{0}""] no proper result from the ""plotsummary"" page for Outline", id))
+                logger.Trace("[IMDB] [ID:""{0}""] No matching text on the plotsummary page", id)
             End If
-        Else
-            logger.Trace(String.Format("[IMDB] [ParsePlotFromSummaryPage] [ID:""{0}""] can't parse the ""plotsummary"" page", id))
         End If
         Return String.Empty
     End Function
@@ -1354,8 +1465,7 @@ Public Class Scraper
 
     Private Function ParsePremiered(ByVal id As String, ByRef releasedate As Date) As Boolean
         If htmldReleaseInfo Is Nothing Then
-            Dim webParsing As New HtmlWeb
-            htmldReleaseInfo = webParsing.Load(String.Concat("http://www.imdb.com/title/", id, "/releaseinfo"))
+            htmldReleaseInfo = LoadPage(String.Concat("/title/", id, "/releaseinfo"))
         End If
         If htmldReleaseInfo IsNot Nothing Then
             'get all release dates from table
@@ -1415,6 +1525,7 @@ Public Class Scraper
     End Function
 
     Private Function SearchMovie(ByVal title As String, ByVal year As String) As SearchResults_Movie
+        _retrievalFailed = False
         Dim R As New SearchResults_Movie
 
         Dim strTitle As String = String.Concat(title, " ", If(Not String.IsNullOrEmpty(year), String.Concat("(", year, ")"), String.Empty)).Trim
@@ -1426,28 +1537,28 @@ Public Class Scraper
         Dim htmldResultsVideoTitles As HtmlDocument = Nothing
 
         Dim webParsing As New HtmlWeb
-        Dim htmldResultStandard As HtmlDocument = webParsing.Load(String.Concat("http://www.imdb.com/find?q=", HttpUtility.UrlEncode(strTitle), "&s=tt&ttype=ft"))
-        Dim htmldResultsExact As HtmlDocument = webParsing.Load(String.Concat("http://www.imdb.com/find?q=", HttpUtility.UrlEncode(strTitle), "&s=tt&ttype=ft&exact=true&ref_=fn_tt_ex"))
-        Dim strResponseUri = webParsing.ResponseUri.ToString
+        LoadPage(String.Concat("/find?q=", HttpUtility.UrlEncode(strTitle), "&s=tt&ttype=ft"))
+        Dim htmldResultsExact = LoadPage(String.Concat("/find?q=", HttpUtility.UrlEncode(strTitle), "&s=tt&ttype=ft&exact=true&ref_=fn_tt_ex"), webParsing)
+        Dim strResponseUri = If(htmldResultsExact Is Nothing, String.Empty, webParsing.ResponseUri?.ToString())
 
         If _SpecialSettings.SearchTvTitles Then
-            htmldResultsTvTitles = webParsing.Load(String.Concat("http://www.imdb.com/search/title?title=", HttpUtility.UrlEncode(strTitle), "&title_type=tv_movie&view=simple"))
+            htmldResultsTvTitles = LoadPage(String.Concat("/search/title?title=", HttpUtility.UrlEncode(strTitle), "&title_type=tv_movie&view=simple"))
         End If
         If _SpecialSettings.SearchVideoTitles Then
-            htmldResultsVideoTitles = webParsing.Load(String.Concat("http://www.imdb.com/search/title?title=", HttpUtility.UrlEncode(strTitle), "&title_type=video&view=simple"))
+            htmldResultsVideoTitles = LoadPage(String.Concat("/search/title?title=", HttpUtility.UrlEncode(strTitle), "&title_type=video&view=simple"))
         End If
         If _SpecialSettings.SearchShortTitles Then
-            htmldResultsShortTitles = webParsing.Load(String.Concat("http://www.imdb.com/search/title?title=", HttpUtility.UrlEncode(strTitle), "&title_type=short&view=simple"))
+            htmldResultsShortTitles = LoadPage(String.Concat("/search/title?title=", HttpUtility.UrlEncode(strTitle), "&title_type=short&view=simple"))
         End If
         If _SpecialSettings.SearchPartialTitles Then
-            htmldResultsPartialTitles = webParsing.Load(String.Concat("http://www.imdb.com/find?q=", HttpUtility.UrlEncode(strTitle), "&s=tt&ttype=ft&ref_=fn_ft"))
+            htmldResultsPartialTitles = LoadPage(String.Concat("/find?q=", HttpUtility.UrlEncode(strTitle), "&s=tt&ttype=ft&ref_=fn_ft"))
         End If
         If _SpecialSettings.SearchPopularTitles Then
-            htmldResultsPopularTitles = webParsing.Load(String.Concat("http://www.imdb.com/find?q=", HttpUtility.UrlEncode(strTitle), "&s=tt&ttype=ft&ref_=fn_tt_pop"))
+            htmldResultsPopularTitles = LoadPage(String.Concat("/find?q=", HttpUtility.UrlEncode(strTitle), "&s=tt&ttype=ft&ref_=fn_tt_pop"))
         End If
 
         'Check if we've been redirected straight to the movie page
-        If Regex.IsMatch(strResponseUri, REGEX_IMDBID) Then
+        If strResponseUri IsNot Nothing AndAlso Regex.IsMatch(strResponseUri, REGEX_IMDBID) Then
             Return R
         End If
 
@@ -1557,12 +1668,13 @@ Public Class Scraper
     End Sub
 
     Private Function SearchTVShow(ByVal title As String) As SearchResults_TVShow
+        _retrievalFailed = False
         Dim R As New SearchResults_TVShow
 
-        Dim webParsing As New HtmlWeb
-        Dim htmldSearchResults As HtmlDocument = webParsing.Load(String.Concat("http://www.imdb.com/search/title?title=",
+        Dim htmldSearchResults = LoadPage(String.Concat("/search/title?title=",
                                                                                HttpUtility.UrlEncode(title),
                                                                                "&title_type=tv_series&view=simple"))
+        If htmldSearchResults Is Nothing Then Return R
 
         Dim selNodes = htmldSearchResults.DocumentNode.SelectNodes("//div[@class=""lister-item mode-simple""]")
         If selNodes IsNot Nothing Then

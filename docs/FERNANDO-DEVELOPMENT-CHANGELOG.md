@@ -4,6 +4,31 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## 1.11.2 x86 IMDb stability checkpoint
+
+- **Checkpoint:** `fernando-1.11.2-x86-imdb-stability`, the fifth local recovery checkpoint. The portable copy is `EmberMM - Release - x86 - 1.11.2-imdb-stability`. All 1,849 files matched the Release x86 build and the accepted production deployment by SHA-256. The executable remains 1.11.2.0. The copy contains the shipped database schema and patches. Live profiles, databases, logs and caches stay outside the checkpoint.
+- **Production movie acceptance:** The user accepted IMDb Stages B, B.1 and B.2 on December 8, 2026. The terminal failure notification was visually verified. Successful provider continuation and explicit cancellation were confirmed in the production log.
+- **Fixture validation:** Release x86 built with 0 errors and 177 baseline warnings. The Stage B harness passed 100 parser and transport assertions, including TV show and episode paths. The metadata outcome harness passed 42 assertions covering the movie provider chain and shared completion and notification handling. IMDb TV workflows were fixture-validated and still need separate production acceptance.
+- **Remaining limitation:** IMDb can return an empty HTTP 202 AWS WAF challenge, as observed for `tt1780594`. Ember classifies the failure and can continue to another enabled provider. IMDb-only retrieval remains unavailable when challenged, and successful live IMDb payload extraction remains unverified.
+
+## IMDb Stage B.2 terminal scrape feedback
+
+- Production testing confirmed Stage B.1 transport classification and provider continuation. An IMDb-only retrieval failure still appeared as worker cancellation and gave no visible feedback.
+- Movie, TV show and episode metadata workers now distinguish retrieval failure, no result and explicit cancellation. An interactive terminal failure sends one warning through the existing notification system. Provider success suppresses the warning, explicit cancellation stays quiet, and batch scrapes retain their existing per-item behavior.
+- Release x86 rebuilt with 0 errors and 177 baseline warnings. All 42 [metadata outcome assertions](../EmberAPI_Test/Fixtures/IMDbStageB/MetadataOutcomes.cs) and 100 Stage B transport and parser assertions passed. The outcome fixture exercises the provider chain and notification event with no production profile.
+
+## IMDb Stage B.1 transport failure handling
+
+- The December 8 live check for `tt1780594` followed HTTP 301 to HTTPS and received HTTP 202 with `x-amzn-waf-action: challenge` and a zero-byte body. HtmlAgilityPack returned an empty DOM with no legacy selectors or `__NEXT_DATA__`. That response entered the old parsers and produced individual field misses.
+- IMDb page requests now start on HTTPS. The shared retrieval check distinguishes WAF challenges, other non-200 responses, empty HTTP 200 documents, and request errors from valid pages with no matching metadata. Failed primary pages yield no IMDb result and leave the next provider eligible. Failed optional pages preserve metadata from successful pages. Search dialogs distinguish retrieval failure from no matches and retain their existing manual, Skip Provider and cancel behavior.
+- Release x86 rebuilt with 0 errors and the baseline 177 warnings. The [x86 loopback harness](../EmberAPI_Test/Fixtures/IMDbStageB/StageB.cs) passed 100 assertions, including empty HTTP 200, HTTP 202 with and without a WAF header, 403/404/429/503, connection closure, and preservation of successful reference metadata when the summary request fails. Provider continuation was checked against the existing module chain.
+
+## IMDb Stage B plot and outline
+
+- On December 8, 2026, added optional `__NEXT_DATA__` extraction from the existing IMDb reference response. Movie plot and outline, TV show plot, and episode plot use valid JSON text first and fall back through their existing HTML paths. Empty text, placeholder text, and invalid or missing JSON leave the fallback available. Movie outlines use the first usable entry and preserve text, entities, and line breaks.
+- Adapted the field paths from [Nagten’s 1.11.1.8 scraper](https://github.com/nagten/Ember-MM-Newscraper/blob/7930a93de72bf7d617124a2d29be5570aca16778/Addons/scraper.IMDB.Data/Scraper/clsScrapeIMDB.vb) under GPL v3 or later. The module uses the host’s existing Json.NET 13.0.1. Existing field and language filters, metadata protection, provider selection, and request routing continue to apply.
+- Clean Release x86 rebuild completed with 0 errors and the baseline 177 warnings. The compiled x86 scraper passed 44 loopback fixture assertions covering movie, show, and episode entry points, partial and malformed JSON, Unicode and HTML, placeholder rejection, legacy summary and episode prefix fallbacks, missing fields, and request counts. Live IMDb and production deployment were outside this validation.
+
 ## 1.11.2 x86 performance checkpoint
 
 - **Checkpoint:** `fernando-1.11.2-x86-performance`. Production accepted the IMDb legacy plot fix and movie editor performance fix. The portable deployment retains version 1.11.2.0. All 1,849 Release files matched the active installation and portable copy by SHA-256. Build baseline remains 0 errors and 177 warnings.

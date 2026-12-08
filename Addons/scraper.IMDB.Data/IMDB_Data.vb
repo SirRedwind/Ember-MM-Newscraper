@@ -452,12 +452,15 @@ Public Class IMDB_Data
                 'no IMDB-ID for movie --> search first!
                 nMovie = _scraper.GetSearchMovieInfo(oDBElement.Movie.Title, oDBElement.Movie.Year, oDBElement, ScrapeType, FilteredOptions)
                 'if still no search result -> exit
-                logger.Trace(String.Format("[IMDB_Data] [Scraper_Movie] [Abort] No search result found"))
-                If nMovie Is Nothing Then Return New Interfaces.ModuleResult_Data_Movie With {.Result = Nothing}
+                If nMovie Is Nothing Then
+                    If Not _scraper.RetrievalFailed Then logger.Trace("[IMDB_Data] [Scraper_Movie] No search result found")
+                    Return New Interfaces.ModuleResult_Data_Movie With {.RetrievalFailed = _scraper.RetrievalFailed}
+                End If
             End If
         End If
 
         If nMovie Is Nothing Then
+            If _scraper.RetrievalFailed Then Return New Interfaces.ModuleResult_Data_Movie With {.RetrievalFailed = True}
             Select Case ScrapeType
                 Case Enums.ScrapeType.AllAuto, Enums.ScrapeType.FilterAuto, Enums.ScrapeType.MarkedAuto, Enums.ScrapeType.MissingAuto, Enums.ScrapeType.NewAuto, Enums.ScrapeType.SelectedAuto
                     logger.Trace(String.Format("[IMDB_Data] [Scraper_Movie] [Abort] No search result found"))
@@ -474,7 +477,7 @@ Public Class IMDB_Data
                     If dlgSearch.ShowDialog(oDBElement.Movie.Title, oDBElement.Movie.Year, oDBElement.Filename, FilteredOptions) = DialogResult.OK Then
                         nMovie = _scraper.GetMovieInfo(dlgSearch.Result.UniqueIDs.IMDbId, False, FilteredOptions)
                         'if a movie is found, set DoSearch back to "false" for following scrapers
-                        ScrapeModifiers.DoSearch = False
+                        If nMovie IsNot Nothing Then ScrapeModifiers.DoSearch = False
                     Else
                         logger.Trace(String.Format("[IMDB_Data] [Scraper_Movie] [Cancelled] Cancelled by user"))
                         Return New Interfaces.ModuleResult_Data_Movie With {.Cancelled = True, .Result = Nothing}
@@ -484,7 +487,7 @@ Public Class IMDB_Data
         End If
 
         logger.Trace("[IMDB_Data] [Scraper_Movie] [Done]")
-        Return New Interfaces.ModuleResult_Data_Movie With {.Result = nMovie}
+        Return New Interfaces.ModuleResult_Data_Movie With {.Result = nMovie, .RetrievalFailed = nMovie Is Nothing AndAlso _scraper.RetrievalFailed}
     End Function
     ''' <summary>
     '''  Scrape MovieDetails from IMDB
@@ -514,12 +517,15 @@ Public Class IMDB_Data
                 'no IMDB-ID for tvshow --> search first!
                 nTVShow = _scraper.GetSearchTVShowInfo(oDBElement.TVShow.Title, oDBElement, ScrapeType, ScrapeModifiers, FilteredOptions)
                 'if still no search result -> exit
-                logger.Trace(String.Format("[IMDB_Data] [Scraper_TV] [Abort] No search result found"))
-                If nTVShow Is Nothing Then Return New Interfaces.ModuleResult_Data_TVShow With {.Result = Nothing}
+                If nTVShow Is Nothing Then
+                    If Not _scraper.RetrievalFailed Then logger.Trace("[IMDB_Data] [Scraper_TV] No search result found")
+                    Return New Interfaces.ModuleResult_Data_TVShow With {.RetrievalFailed = _scraper.RetrievalFailed}
+                End If
             End If
         End If
 
         If nTVShow Is Nothing Then
+            If _scraper.RetrievalFailed Then Return New Interfaces.ModuleResult_Data_TVShow With {.RetrievalFailed = True}
             Select Case ScrapeType
                 Case Enums.ScrapeType.AllAuto, Enums.ScrapeType.FilterAuto, Enums.ScrapeType.MarkedAuto, Enums.ScrapeType.MissingAuto, Enums.ScrapeType.NewAuto, Enums.ScrapeType.SelectedAuto
                     logger.Trace(String.Format("[IMDB_Data] [Scraper_TV] [Abort] No search result found"))
@@ -542,7 +548,7 @@ Public Class IMDB_Data
                             End If
                             nTVShow = _scraper.GetTVShowInfo(dlgSearch.Result.UniqueIDs.IMDbId, ScrapeModifiers, FilteredOptions, False)
                             'if a tvshow is found, set DoSearch back to "false" for following scrapers
-                            ScrapeModifiers.DoSearch = False
+                            If nTVShow IsNot Nothing Then ScrapeModifiers.DoSearch = False
                         Case DialogResult.Ignore
                             logger.Trace("[IMDB_Data] [Scraper_TV] [Skip] Provider skipped by user")
                             Return New Interfaces.ModuleResult_Data_TVShow With {.Result = Nothing}
@@ -555,7 +561,7 @@ Public Class IMDB_Data
         End If
 
         logger.Trace("[IMDB_Data] [Scraper_TV] [Done]")
-        Return New Interfaces.ModuleResult_Data_TVShow With {.Result = nTVShow}
+        Return New Interfaces.ModuleResult_Data_TVShow With {.Result = nTVShow, .RetrievalFailed = nTVShow Is Nothing AndAlso _scraper.RetrievalFailed}
     End Function
 
     Public Function Scraper_TVEpisode(ByRef oDBTVEpisode As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_TVEpisode Implements Interfaces.ScraperModule_Data_TV.Scraper_TVEpisode
@@ -578,7 +584,7 @@ Public Class IMDB_Data
         End If
 
         logger.Trace("[IMDB_Data] [Scraper_TVEpisode] [Done]")
-        Return New Interfaces.ModuleResult_Data_TVEpisode With {.Result = nTVEpisode}
+        Return New Interfaces.ModuleResult_Data_TVEpisode With {.Result = nTVEpisode, .RetrievalFailed = nTVEpisode Is Nothing AndAlso _scraper.RetrievalFailed}
     End Function
 
     Public Function Scraper_TVSeason(ByRef oDBTVSeason As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_TVSeason Implements Interfaces.ScraperModule_Data_TV.Scraper_TVSeason

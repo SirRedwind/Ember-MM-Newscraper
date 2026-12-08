@@ -451,7 +451,8 @@ Public Class dlgIMDBSearchResults_Movie
                     End If
                     tvResults.Focus()
                 Else
-                    tvResults.Nodes.Add(New TreeNode With {.Text = Master.eLang.GetString(833, "No Matches Found")})
+                    tvResults.Nodes.Add(New TreeNode With {.Text = If(_IMDB.RetrievalFailed,
+                        "IMDb search could not retrieve results.", Master.eLang.GetString(833, "No Matches Found"))})
                 End If
             End If
             pnlLoading.Visible = False
