@@ -6021,10 +6021,13 @@ Public Class frmMain
 
         If fScanner.IsBusy OrElse bwLoadImages_Movie.IsBusy OrElse bwReload_Movies.IsBusy OrElse bwRewriteContent.IsBusy OrElse bwMovieScraper.IsBusy OrElse bwCleanDB.IsBusy Then Return
 
+        Dim timing = If(logger.IsTraceEnabled, Stopwatch.StartNew(), Nothing)
         Dim indX As Integer = dgvMovies.SelectedRows(0).Index
         Dim ID As Long = Convert.ToInt64(dgvMovies.Item("idMovie", indX).Value)
+        If timing IsNot Nothing Then logger.Trace("[PERF] [Movie Editor] Double-click: movieID={0}", ID)
         Dim tmpDBMovie As Database.DBElement = Master.DB.Load_Movie(ID)
-        Edit_Movie(tmpDBMovie)
+        If timing IsNot Nothing Then logger.Trace("[PERF] [Movie Editor] Selected movie load, including file checks: {0} ms", timing.ElapsedMilliseconds)
+        Edit_Movie(tmpDBMovie, openTiming:=timing)
     End Sub
 
     Private Sub dgvMovies_CellEnter(ByVal sender As Object, ByVal e As DataGridViewCellEventArgs) Handles dgvMovies.CellEnter
@@ -8825,11 +8828,22 @@ Public Class frmMain
         DataGridView_Sorting_Save_TVShow()
     End Sub
 
-    Private Sub Edit_Movie(ByRef DBMovie As Database.DBElement, Optional ByVal EventType As Enums.ModuleEventType = Enums.ModuleEventType.AfterEdit_Movie)
+    Private Sub Edit_Movie(ByRef DBMovie As Database.DBElement, Optional ByVal EventType As Enums.ModuleEventType = Enums.ModuleEventType.AfterEdit_Movie,
+                           Optional ByVal openTiming As Stopwatch = Nothing)
+        Dim started = If(openTiming?.ElapsedMilliseconds, 0L)
         SetControlsEnabled(False)
-        If DBMovie.IsOnline OrElse FileUtils.Common.CheckOnlineStatus_Movie(DBMovie, True) Then
+        If openTiming IsNot Nothing Then logger.Trace("[PERF] [Movie Editor] Disable main controls: {0} ms", openTiming.ElapsedMilliseconds - started)
+        started = If(openTiming?.ElapsedMilliseconds, 0L)
+        Dim isOnline = DBMovie.IsOnline OrElse FileUtils.Common.CheckOnlineStatus_Movie(DBMovie, True)
+        If openTiming IsNot Nothing Then logger.Trace("[PERF] [Movie Editor] Online check: {0} ms", openTiming.ElapsedMilliseconds - started)
+        If isOnline Then
+            started = If(openTiming?.ElapsedMilliseconds, 0L)
             Using dEditMovie As New dlgEdit_Movie
+                dEditMovie.AttachOpenTiming(openTiming)
+                If openTiming IsNot Nothing Then logger.Trace("[PERF] [Movie Editor] Dialog construction: {0} ms", openTiming.ElapsedMilliseconds - started)
+                started = If(openTiming?.ElapsedMilliseconds, 0L)
                 ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.BeforeEdit_Movie, Nothing, Nothing, False, DBMovie)
+                If openTiming IsNot Nothing Then logger.Trace("[PERF] [Movie Editor] BeforeEdit_Movie callbacks: {0} ms", openTiming.ElapsedMilliseconds - started)
                 Dim editorItem = DBMovie
                 Select Case Master.ShowScrapeDialog(Function() dEditMovie.ShowDialog(editorItem))
                     Case DialogResult.OK

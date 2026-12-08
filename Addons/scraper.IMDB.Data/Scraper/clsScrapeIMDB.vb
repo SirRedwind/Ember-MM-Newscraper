@@ -1271,10 +1271,14 @@ Public Class Scraper
         If htmldPlotSummary IsNot Nothing Then
             Dim selNode As HtmlNode = Nothing
             If Not String.IsNullOrEmpty(outline) Then
-                selNode = htmldPlotSummary.DocumentNode.SelectNodes("//p").Where(Function(f) f.InnerText IsNot Nothing AndAlso
-                                                                                           HttpUtility.HtmlDecode(f.InnerText.Trim).StartsWith(outline)).FirstOrDefault
+                Dim paragraphs = htmldPlotSummary.DocumentNode.SelectNodes("//p")
+                If paragraphs IsNot Nothing Then
+                    selNode = paragraphs.FirstOrDefault(Function(f) f.InnerText IsNot Nothing AndAlso
+                                                            HttpUtility.HtmlDecode(f.InnerText.Trim).StartsWith(outline))
+                End If
             Else
-                selNode = htmldPlotSummary.DocumentNode.SelectNodes("//ul[@id=""plot-summaries-content""]/li/p").FirstOrDefault
+                Dim summaries = htmldPlotSummary.DocumentNode.SelectNodes("//ul[@id=""plot-summaries-content""]/li/p")
+                If summaries IsNot Nothing Then selNode = summaries.FirstOrDefault()
             End If
             If selNode IsNot Nothing AndAlso Not selNode.InnerText.Trim.ToLower.StartsWith("it looks like we don't have any plot summaries") Then
                 Return HttpUtility.HtmlDecode(selNode.InnerText.Trim)

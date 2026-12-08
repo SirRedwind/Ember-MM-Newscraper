@@ -4,6 +4,24 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## 1.11.2 x86 performance checkpoint
+
+- **Checkpoint:** `fernando-1.11.2-x86-performance`. Production accepted the IMDb legacy plot fix and movie editor performance fix. The portable deployment retains version 1.11.2.0. All 1,849 Release files matched the active installation and portable copy by SHA-256. Build baseline remains 0 errors and 177 warnings.
+
+### IMDb legacy plot fallback
+
+- Guarded both XPath node collections in `ParsePlotFromSummaryPage`. Missing nodes now reach the existing empty-summary fallback, so the caller can keep the rest of the metadata and any reference-page outline or episode excerpt. First-match selection, placeholder filtering, and HTML decoding are preserved.
+- The compiled TV stability checkpoint reproduced `ArgumentNullException(source)` in both branches. With the rebuilt scraper and HtmlAgilityPack 1.11.42, isolated fixtures passed for missing and unexpected markup, unmatched prefixes, valid and escaped text, and placeholders. The actual movie, episode and TV metadata methods and both asynchronous search previews passed using loopback HTML responses. Clean Release x86 built with 0 errors and 177 warnings. Version remains 1.11.2.0.
+- Production acceptance reported no recurrence of the plot exception, no loss of existing metadata, and previously blank fields remaining blank. Individual IMDb-only episode scrapes returned no results for KISStory and Get Smart S01E08/S01E09. The operation ended without visible no-result feedback. Investigate provider results and user feedback in a later IMDb stage.
+
+### Movie editor opening time
+
+- The collection picker synchronously loaded every complete collection and every member movie before displaying the editor. This inherited path includes member metadata queries, media existence checks, and extra-art directory enumeration. The TV show editor has no equivalent collection lookup. The code appears in `19c784d7` and in earlier local checkpoints.
+- Load collection ID, title, plot, and TMDb ID with a single metadata query. Reuse that result for the primary and optional YAMJ lists. Full collection loads remain available in workflows that need their members.
+- In a copied library with 451 collections and 1,083 membership rows redirected to local fixture media, the collection lookup went from 30,954 traced SQLite statements to one. The three-open median for movie editor construction through Shown fell from 1,324 ms to 162 ms. All 451 collection records matched the previous output, and the selected primary collection stayed the same. Both collection modes opened successfully. These times exclude production NAS and enabled addon traffic.
+- Added TRACE timings from double-click through Shown and the first posted UI callback. Stages include the selected record load and path checks, dialog construction, pre-edit hooks, stored file-info controls, collection and TV-link choices, metadata binding, and artwork loading. Opening the movie editor displays stored file info without launching MediaInfo.
+- Production acceptance recorded a median of **285 ms** and a maximum of **444 ms** across **15** editor openings. The movie-set dropdown was visually verified. The latest production log contained zero warning or error entries at checkpoint verification.
+
 ## 1.11.2 x86 TV stability checkpoint
 
 - **Checkpoint:** `fernando-1.11.2-x86-tv-stable`. The December 7, 2026 production stress test was accepted. The user reported successful cancellation and no recurrence of the invalid ShowID, duplicate season, open-transaction `VACUUM`, or WinForms binding crashes. Get Smart retained all six season IDs across repeated saves and UI refreshes.

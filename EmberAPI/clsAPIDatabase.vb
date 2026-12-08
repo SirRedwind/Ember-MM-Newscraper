@@ -1676,14 +1676,24 @@ Public Class Database
 
     Public Function GetAll_MoviesetDetails() As List(Of MediaContainers.MoviesetDetails)
         Dim nList As New List(Of MediaContainers.MoviesetDetails)
-        For Each tSet In LoadAll_Moviesets()
-            nList.Add(New MediaContainers.MoviesetDetails With {
-                      .ID = tSet.ID,
-                      .Plot = tSet.MovieSet.Plot,
-                      .Title = tSet.MovieSet.Title,
-                      .UniqueIDs = New MediaContainers.UniqueidContainer(Enums.ContentType.MovieSet) With {.TMDbId = tSet.MovieSet.UniqueIDs.TMDbId}
-                      })
-        Next
+        'A collection choice needs no members or artwork. Loading those also probes every member's media path.
+        Using command As SQLiteCommand = _myvideosDBConn.CreateCommand()
+            command.CommandText = "SELECT s.idSet, s.Plot, s.Title, " &
+                "(SELECT u.value FROM uniqueid u WHERE u.media_type='set' AND u.media_id=s.idSet AND u.type='tmdb' " &
+                "ORDER BY u.isDefault=0, u.idUniqueID LIMIT 1) AS TMDbId FROM sets s ORDER BY s.Title;"
+            Using reader As SQLiteDataReader = command.ExecuteReader()
+                While reader.Read()
+                    Dim tmdbID As Integer
+                    If Not Integer.TryParse(reader("TMDbId").ToString(), tmdbID) Then tmdbID = -1
+                    nList.Add(New MediaContainers.MoviesetDetails With {
+                              .ID = Convert.ToInt64(reader("idSet")),
+                              .Plot = reader("Plot").ToString(),
+                              .Title = reader("Title").ToString(),
+                              .UniqueIDs = New MediaContainers.UniqueidContainer(Enums.ContentType.MovieSet) With {.TMDbId = tmdbID}
+                              })
+                End While
+            End Using
+        End Using
         Return nList
     End Function
 

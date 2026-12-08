@@ -25,6 +25,18 @@ Imports System.Text.RegularExpressions
 
 Public Class dlgEdit_Movie
 
+    Private _openTiming As Stopwatch
+
+    Friend Sub AttachOpenTiming(ByVal timing As Stopwatch)
+        _openTiming = timing
+    End Sub
+
+    Private Sub TraceOpenStage(ByVal stage As String, ByVal started As Long)
+        If _openTiming IsNot Nothing Then
+            logger.Trace("[PERF] [Movie Editor] {0}: {1} ms (total {2} ms)", stage, _openTiming.ElapsedMilliseconds - started, _openTiming.ElapsedMilliseconds)
+        End If
+    End Sub
+
 #Region "Fields"
 
     Shared logger As Logger = LogManager.GetCurrentClassLogger()
@@ -79,7 +91,11 @@ Public Class dlgEdit_Movie
     End Sub
 
     Private Sub Dialog_Load(ByVal sender As Object, ByVal e As EventArgs) Handles MyBase.Load
-        If tmpDBElement.IsOnline OrElse FileUtils.Common.CheckOnlineStatus_Movie(tmpDBElement, True) Then
+        Dim started = If(_openTiming?.ElapsedMilliseconds, 0L)
+        Dim isOnline = tmpDBElement.IsOnline OrElse FileUtils.Common.CheckOnlineStatus_Movie(tmpDBElement, True)
+        TraceOpenStage("Dialog online check", started)
+        If isOnline Then
+            started = If(_openTiming?.ElapsedMilliseconds, 0L)
             pbBanner.AllowDrop = True
             pbClearArt.AllowDrop = True
             pbClearLogo.AllowDrop = True
@@ -100,7 +116,9 @@ Public Class dlgEdit_Movie
                 g.FillRectangle(New Drawing2D.LinearGradientBrush(pnlTop.ClientRectangle, Color.SteelBlue, Color.LightSteelBlue, Drawing2D.LinearGradientMode.Horizontal), pnlTop.ClientRectangle)
                 pnlTop.BackgroundImage = iBackground
             End Using
+            TraceOpenStage("Control setup", started)
 
+            started = If(_openTiming?.ElapsedMilliseconds, 0L)
             Dim dFileInfoEdit As New dlgFileInfo(tmpDBElement.Movie.FileInfo) With {
                 .BackColor = Color.White,
                 .Dock = DockStyle.Fill,
@@ -109,8 +127,11 @@ Public Class dlgEdit_Movie
             }
             pnlFileInfo.Controls.Add(dFileInfoEdit)
             dFileInfoEdit.Show()
+            TraceOpenStage("Stored file information clone and controls", started)
 
+            started = If(_openTiming?.ElapsedMilliseconds, 0L)
             Data_Fill()
+            TraceOpenStage("Data binding and content initialization", started)
         Else
             DialogResult = DialogResult.Cancel
         End If
@@ -119,6 +140,12 @@ Public Class dlgEdit_Movie
     Private Sub Dialog_Shown(ByVal sender As Object, ByVal e As EventArgs) Handles Me.Shown
         Activate()
         ClearSelection()
+        TraceOpenStage("Shown", 0)
+        Dim timing = _openTiming
+        _openTiming = Nothing
+        If timing IsNot Nothing Then
+            BeginInvoke(New MethodInvoker(Sub() logger.Trace("[PERF] [Movie Editor] First UI callback: {0} ms", timing.ElapsedMilliseconds)))
+        End If
     End Sub
 
     Private Sub DialogResult_Cancel_Click(ByVal sender As Object, ByVal e As EventArgs) Handles btnCancel.Click
@@ -399,6 +426,8 @@ Public Class dlgEdit_Movie
     End Function
 
     Private Sub Data_Fill(Optional ByVal DoAll As Boolean = True)
+        Dim started = If(_openTiming?.ElapsedMilliseconds, 0L)
+        Dim sectionsStarted = started
         'Database related part
         With tmpDBElement
             chkLocked.Checked = .IsLock
@@ -473,7 +502,11 @@ Public Class dlgEdit_Movie
                 lblMoviesetAdditional.Visible = False
                 clbMoviesets.Visible = False
             End If
+            TraceOpenStage("Metadata controls before collections", started)
+            started = If(_openTiming?.ElapsedMilliseconds, 0L)
             Moviesets_Fill()
+            TraceOpenStage("Collection choices", started)
+            started = If(_openTiming?.ElapsedMilliseconds, 0L)
             'MPAA
             MPAA_Fill()
             MPAA_Select()
@@ -515,7 +548,11 @@ Public Class dlgEdit_Movie
             btnLinkTrailerPlay.Enabled = tmpDBElement.Movie.TrailerSpecified
             btnLinkTrailerGet.Enabled = Master.eSettings.MovieScraperTrailer
             'TV Show Links
+            TraceOpenStage("Metadata controls before TV links", started)
+            started = If(_openTiming?.ElapsedMilliseconds, 0L)
             TVShowLinks_Fill()
+            TraceOpenStage("TV show link choices", started)
+            started = If(_openTiming?.ElapsedMilliseconds, 0L)
             'Unique IDs
             UniqueIds_Fill()
             'UserNote
@@ -543,6 +580,9 @@ Public Class dlgEdit_Movie
         End With
 
         If DoAll Then
+            TraceOpenStage("Remaining metadata controls", started)
+            TraceOpenStage("Metadata controls total", sectionsStarted)
+            started = If(_openTiming?.ElapsedMilliseconds, 0L)
             'Images and TabPages/Panels control
             Dim bNeedTab_Images As Boolean
             Dim bNeedTab_Other As Boolean
@@ -550,6 +590,7 @@ Public Class dlgEdit_Movie
             With tmpDBElement.ImagesContainer
                 'Load all images to MemoryStream and Bitmap
                 tmpDBElement.LoadAllImages(True, True)
+                TraceOpenStage("Artwork loading", started)
 
                 'Banner
                 If Master.eSettings.MovieBannerAnyEnabled Then
@@ -1682,6 +1723,7 @@ Public Class dlgEdit_Movie
     End Sub
 
     Private Sub Moviesets_Fill()
+        Dim availableSets = Master.DB.GetAll_MoviesetDetails()
         'primary movieset
         Dim primaryItems As New Dictionary(Of MediaContainers.MoviesetDetails, String) From {
             {New MediaContainers.MoviesetDetails, Master.eLang.None}
@@ -1691,7 +1733,7 @@ Public Class dlgEdit_Movie
             primaryItems.Add(tmpDBElement.Movie.Sets.Items.OrderBy(Function(f) f.Order).First, tmpDBElement.Movie.Sets.Items.OrderBy(Function(f) f.Order).First.Title)
         End If
         'load all other moviesets into DropDownList
-        For Each nSet In Master.DB.GetAll_MoviesetDetails.Where(Function(f) Not primaryItems.Keys.Contains(f) AndAlso Not primaryItems.Values.Contains(f.Title))
+        For Each nSet In availableSets.Where(Function(f) Not primaryItems.Keys.Contains(f) AndAlso Not primaryItems.Values.Contains(f.Title))
             primaryItems.Add(nSet, nSet.Title)
         Next
         'fill DropDownList
@@ -1715,8 +1757,14 @@ Public Class dlgEdit_Movie
                 additionalItems.Add(tmpDBElement.Movie.Sets.Items(i), tmpDBElement.Movie.Sets.Items(i).Title)
             Next
             'load all other moviesets into CheckedListBox
-            For Each nSet In Master.DB.GetAll_MoviesetDetails.Where(Function(f) Not additionalItems.Keys.Contains(f) AndAlso Not additionalItems.Values.Contains(f.Title))
-                additionalItems.Add(nSet, nSet.Title)
+            For Each nSet In availableSets.Where(Function(f) Not additionalItems.Keys.Contains(f) AndAlso Not additionalItems.Values.Contains(f.Title))
+                'Each list owns its selection because saving assigns an independent order to each entry.
+                additionalItems.Add(New MediaContainers.MoviesetDetails With {
+                                    .ID = nSet.ID,
+                                    .Title = nSet.Title,
+                                    .Plot = nSet.Plot,
+                                    .UniqueIDs = New MediaContainers.UniqueidContainer(Enums.ContentType.MovieSet) With {.TMDbId = nSet.UniqueIDs.TMDbId}
+                                    }, nSet.Title)
             Next
             'fill CheckedListBox
             clbMoviesets.DataSource = additionalItems.ToList
