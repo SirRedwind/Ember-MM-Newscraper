@@ -23,6 +23,7 @@ Imports EmberAPI
 
 Public Class MoviepilotDE_Data
     Implements Interfaces.ScraperModule_Data_Movie
+    Implements Interfaces.CancellableMovieMetadataProvider
 
 
 #Region "Fields"
@@ -143,27 +144,25 @@ Public Class MoviepilotDE_Data
             _setup.Dispose()
         End If
     End Sub
-    ''' <summary>
-    '''  Scrape MovieDetails from Moviepilot.de (German site)
-    ''' </summary>
-    ''' <param name="DBMovie">Movie to be scraped. DBMovie as ByRef to use existing data for identifing movie and to fill with IMDB/TMDB ID for next scraper</param>
-    ''' <param name="Options">What kind of data is being requested from the scrape(global scraper settings)</param>
-    ''' <returns>Database.DBElement Object (nMovie) which contains the scraped data</returns>
-    ''' <remarks></remarks>
     Function Scraper_Movie(ByRef oDBMovie As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByRef ScrapeType As Enums.ScrapeType, ByRef ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_Movie Implements Interfaces.ScraperModule_Data_Movie.Scraper_Movie
-        logger.Trace("[MoviepilotDE_Data] [Scraper_Movie] [Start]")
+        Return ScrapeMovie(oDBMovie, ScrapeModifiers, ScrapeType, ScrapeOptions, Nothing)
+    End Function
 
-        LoadSettings()
-
-        Dim nMovie As New MediaContainers.Movie
-        Dim FilteredOptions As Structures.ScrapeOptions = Functions.ScrapeOptionsAndAlso(ScrapeOptions, ConfigScrapeOptions)
-
-        If ScrapeModifiers.MainNFO Then
-            nMovie = _scraper.GetMovieInfo(oDBMovie.Movie.OriginalTitle, oDBMovie.Movie.Title, oDBMovie.Movie.Year, FilteredOptions, oDBMovie.Language)
+    Private Function ScrapeMovie(ByRef movie As Database.DBElement, ByRef modifiers As Structures.ScrapeModifiers,
+                                 ByRef scrapeType As Enums.ScrapeType, ByRef options As Structures.ScrapeOptions,
+                                 cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_Movie Implements Interfaces.CancellableMovieMetadataProvider.ScrapeMovie
+        If Not modifiers.MainNFO Then
+            logger.Trace("[MoviepilotDE_Data] Skipped HTTP. Movie metadata was not requested.")
+            Return New Interfaces.ModuleResult_Data_Movie()
         End If
-
-        logger.Trace("[MoviepilotDE_Data] [Scraper_Movie] [Done]")
-        Return New Interfaces.ModuleResult_Data_Movie With {.Result = nMovie}
+        logger.Trace("[MoviepilotDE_Data] [Scraper_Movie] [Start]")
+        LoadSettings()
+        Dim filteredOptions = Functions.ScrapeOptionsAndAlso(options, ConfigScrapeOptions)
+        Dim result = _scraper.FetchMovie(movie.Movie.OriginalTitle, movie.Movie.Title, movie.Movie.Year,
+                                         movie.Movie.UniqueIDs.IMDbId, filteredOptions, movie.Language, cancellationPending)
+        logger.Trace("[MoviepilotDE_Data] [Scraper_Movie] [Done] metadata={0}; failed={1}; cancelled={2}",
+                     result.Result IsNot Nothing, result.RetrievalFailed, result.Cancelled)
+        Return result
     End Function
 
     Public Sub ScraperOrderChanged() Implements Interfaces.ScraperModule_Data_Movie.ScraperOrderChanged

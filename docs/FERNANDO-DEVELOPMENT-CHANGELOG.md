@@ -4,6 +4,21 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## 1.11.2 x86 MoviepilotDE stability checkpoint
+
+- The eighth local recovery checkpoint is `fernando-1.11.2-x86-moviepilot-stability`. It preserves the accepted MoviepilotDE endpoint, film identification, metadata parsing, request cancellation, and skip diagnostics.
+- All 1,855 files in `EmberMM - Release - x86 - 1.11.2-moviepilot-stability` matched the accepted production deployment by SHA-256. The portable copy includes the shipped schema and patches. Live profiles, databases, logs, and caches remain outside the copy.
+
+## December 9 MoviepilotDE metadata
+
+- Production logged four immediate skips with no HTTP requests. In an isolated database copy, all four movie records and their sources used `en-US`. The copied settings enabled plot and outline and disabled global certifications, so Moviepilot had no eligible field. The pre-diagnostics build reproduced the exact outcome using those settings and language.
+- Moviepilot now logs the reason when it skips HTTP because of language and field settings, no requested metadata, or a missing title. Search misses also explain why the detail request was skipped. German text still follows the movie language, and certifications remain available across languages when enabled.
+- The rebuilt x86 fixture passed 51 loopback assertions, including zero requests for the production settings and successful control cases for German text and English-language certification. Release x86 rebuilt with 0 errors and 177 baseline warnings.
+- The legacy HTTP search redirects to the HTTPS search page. Its initial HTML no longer contains film search results. The current scraper uses the public JSON search used by that page and downloads one film page for an unambiguous title and year match. Alternate-title search runs only for a distinct title after a no-match. The film page must confirm the selected Moviepilot record and any available IMDb cross-reference.
+- The scraper reads the film teaser, story, and explicit German age rating from the page data. It separates the synopsis from editorial background, keeps the existing German-language and field filters, and distinguishes no results, retrieval failures, and user cancellation. Search and detail requests share an eight-second budget.
+- The checkpoint scraper returned no outline, plot, or certification for three public film records. The rebuilt x86 scraper verified each IMDb cross-reference and returned all three requested fields for Pulp Fiction, Die Verurteilten, and Léon - Der Profi. Each used one search and one film request. Total time was 1.799 s, 1.312 s, and 1.465 s respectively.
+- Release x86 rebuilt with 0 errors and 177 baseline warnings. All 40 loopback and 18 live assertions passed. The loopback fixture stopped a stalled detail response in 407 ms with a 400 ms total budget and returned from serial cancellation in 53 ms. [MoviepilotDE fixture](../EmberAPI_Test/Fixtures/MoviepilotMetadata/MoviepilotMetadata.cs)
+
 ## 1.11.2 x86 OFDb stability checkpoint
 
 - The seventh local recovery checkpoint is `fernando-1.11.2-x86-ofdb-stability`. It includes the production-validated TMDb initialization and OFDb metadata fixes and the existing opt-in metadata pilot.

@@ -11,6 +11,7 @@ The current local release line is **1.11.2 x86 / .NET Framework 4.8**. The [deve
 - Checkpointed IMDb Stages B, B.1 and B.2 in `fernando-1.11.2-x86-imdb-stability`. Production movie acceptance covered the visible terminal failure notification, provider continuation and explicit cancellation. IMDb TV show and episode paths were validated with fixtures.
 - Checkpointed TVDB archive recovery in `fernando-1.11.2-x86-tvdb-stability`. Production accepted the show, episode, and artwork runs with zero deserialization failures. Isolated fixtures and a production-cache replay verified recovery from XML without declarations.
 - Production validated TMDb metadata initialization. Three scraper clients reported ready and three movie metadata requests completed without the configuration exception.
+- Checkpointed the accepted TMDb and OFDb fixes. Production accepted four OFDb metadata retrievals in 357–862 ms with zero OFDb errors.
 
 ## Open issues
 
@@ -20,7 +21,7 @@ The current local release line is **1.11.2 x86 / .NET Framework 4.8**. The [deve
 
 ## Planned enhancements
 
-1. **Improve each metadata provider independently.** Start with OFDb. Verify live endpoints and field coverage, measure request counts and elapsed time, and exercise timeouts, cancellation, and fallback before accepting performance changes.
+1. **Improve each metadata provider independently.** Continue with MoviepilotDE. Verify live endpoints and field coverage, measure request counts and elapsed time, and exercise timeouts, cancellation, and fallback before accepting performance changes.
 2. **Verify metadata protection and provider priority.** Compare each provider's isolated results and merged results for confirmed IDs, missing fields, localized text, and existing or locked values. Use the existing save path for production acceptance.
 
 ## Deferred
