@@ -4,6 +4,20 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## 1.11.2 x86 TMDb metadata checkpoint
+
+- The ninth local recovery checkpoint is `fernando-1.11.2-x86-tmdb-metadata`. Production accepted the TMDb metadata changes on December 9. The acceptance session showed three configured data clients and four movie, two TV show, and two standalone episode provider completions. All 195 timed TMDb metadata requests completed and TMDb logged zero warnings or errors.
+- All 1,855 files in `EmberMM - Release - x86 - 1.11.2-tmdb-metadata` matched the accepted deployment by SHA-256. The portable copy includes the shipped schema and patches. Live profiles, databases, logs, and caches remain outside the copy.
+
+## December 9 TMDb metadata requests
+
+- Movie and TV searches stop at the last usable page. Movie year fallback tries the preferred language first and carries the successful language and year through later pages. A successful page stays usable if a later request fails.
+- TMDb requests only the appended credits, ratings, releases, and videos needed by the selected fields. TV external IDs still come from detail responses, including episode IDs in season and show scrapes. Empty English fallback is attempted once per resource, and an English primary request skips the duplicate fallback.
+- Fixed missing English trailer metadata, stale title and year values in TV search results, and loss of a movie's known collection ID when the collection detail request fails. The TV air-date scan fetches only the season episode list before requesting the matching episode details.
+- Configuration, search, and detail calls use cancellable TMDbLib requests with an eight-second deadline per request. The movie and TV workers propagate cancellation to TMDb. Cancelling while startup configuration is pending releases the worker and lets shared initialization finish for the next scrape.
+- With a 120 ms loopback delay per request, the eighth checkpoint and rebuilt x86 ran the same cases. One-page movie search went from 259 ms to 130 ms and TV search from 266 ms to 129 ms, each from two requests to one. TV details with a missing English fallback went from 551 ms to 280 ms and four requests to two, retaining the primary external IDs.
+- Release x86 rebuilt with 0 errors and 177 baseline warnings. The TMDb metadata fixture passed 8 baseline and 52 updated assertions. A 400 ms fixture deadline ended the stalled movie lookup in 402 ms, and TV cancellation returned in 65 ms. All 25 TMDb initialization and 54 metadata outcome assertions also passed. The measurements use a loopback fixture. [TMDb metadata fixture](../EmberAPI_Test/Fixtures/TMDbMetadata/TMDbMetadata.cs)
+
 ## 1.11.2 x86 MoviepilotDE stability checkpoint
 
 - The eighth local recovery checkpoint is `fernando-1.11.2-x86-moviepilot-stability`. It preserves the accepted MoviepilotDE endpoint, film identification, metadata parsing, request cancellation, and skip diagnostics.

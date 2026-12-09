@@ -23,6 +23,8 @@ Imports NLog
 
 Public Class TMDB_Data
     Implements Interfaces.ScraperModule_Data_Movie
+    Implements Interfaces.CancellableMovieMetadataProvider
+    Implements Interfaces.CancellableTVMetadataProvider
     Implements Interfaces.ScraperModule_Data_MovieSet
     Implements Interfaces.ScraperModule_Data_TV
 
@@ -631,6 +633,24 @@ Public Class TMDB_Data
     ''' <returns>Database.DBElement Object (nMovie) which contains the scraped data</returns>
     ''' <remarks></remarks>
     Function Scraper_Movie(ByRef oDBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByRef ScrapeType As Enums.ScrapeType, ByRef ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_Movie Implements Interfaces.ScraperModule_Data_Movie.Scraper_Movie
+        Return ScrapeMovie(oDBElement, ScrapeModifiers, ScrapeType, ScrapeOptions, Nothing)
+    End Function
+
+    Private Function ScrapeMovie(ByRef oDBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByRef ScrapeType As Enums.ScrapeType, ByRef ScrapeOptions As Structures.ScrapeOptions,
+                                     cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_Movie Implements Interfaces.CancellableMovieMetadataProvider.ScrapeMovie
+        Using _TMDBAPI_Movie.BeginRequests(cancellationPending)
+            Try
+                Dim value = ScrapeMovieCore(oDBElement, ScrapeModifiers, ScrapeType, ScrapeOptions)
+                _TMDBAPI_Movie.ThrowIfCancelled()
+                If value.Result Is Nothing AndAlso Not value.Cancelled AndAlso _TMDBAPI_Movie.RequestFailed Then value.RetrievalFailed = True
+                Return value
+            Catch ex As OperationCanceledException
+                Return New Interfaces.ModuleResult_Data_Movie With {.Cancelled = True}
+            End Try
+        End Using
+    End Function
+
+    Private Function ScrapeMovieCore(ByRef oDBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByRef ScrapeType As Enums.ScrapeType, ByRef ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_Movie
         logger.Trace("[TMDB_Data] [Scraper_Movie] [Start]")
         If Not _TMDBAPI_Movie.EnsureAPI(_SpecialSettings_Movie) Then
             Return New Interfaces.ModuleResult_Data_Movie With {.RetrievalFailed = True}
@@ -658,6 +678,10 @@ Public Class TMDB_Data
                     Return New Interfaces.ModuleResult_Data_Movie With {.Result = Nothing}
                 End If
             End If
+        End If
+
+        If nMovie Is Nothing AndAlso _TMDBAPI_Movie.RequestFailed Then
+            Return New Interfaces.ModuleResult_Data_Movie With {.RetrievalFailed = True}
         End If
 
         If nMovie Is Nothing Then
@@ -752,6 +776,24 @@ Public Class TMDB_Data
     ''' <returns>Database.DBElement Object (nMovie) which contains the scraped data</returns>
     ''' <remarks></remarks>
     Function Scraper_TV(ByRef oDBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByRef ScrapeType As Enums.ScrapeType, ByRef ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_TVShow Implements Interfaces.ScraperModule_Data_TV.Scraper_TVShow
+        Return ScrapeTVShow(oDBElement, ScrapeModifiers, ScrapeType, ScrapeOptions, Nothing)
+    End Function
+
+    Private Function ScrapeTVShow(ByRef oDBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByRef ScrapeType As Enums.ScrapeType, ByRef ScrapeOptions As Structures.ScrapeOptions,
+                                     cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_TVShow Implements Interfaces.CancellableTVMetadataProvider.ScrapeTVShow
+        Using _TMDBAPI_TV.BeginRequests(cancellationPending)
+            Try
+                Dim value = ScrapeTVShowCore(oDBElement, ScrapeModifiers, ScrapeType, ScrapeOptions)
+                _TMDBAPI_TV.ThrowIfCancelled()
+                If value.Result Is Nothing AndAlso Not value.Cancelled AndAlso _TMDBAPI_TV.RequestFailed Then value.RetrievalFailed = True
+                Return value
+            Catch ex As OperationCanceledException
+                Return New Interfaces.ModuleResult_Data_TVShow With {.Cancelled = True}
+            End Try
+        End Using
+    End Function
+
+    Private Function ScrapeTVShowCore(ByRef oDBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByRef ScrapeType As Enums.ScrapeType, ByRef ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_TVShow
         logger.Trace("[TMDB_Data] [Scraper_TV] [Start]")
         If Not _TMDBAPI_TV.EnsureAPI(_SpecialSettings_TV) Then
             Return New Interfaces.ModuleResult_Data_TVShow With {.RetrievalFailed = True}
@@ -787,6 +829,10 @@ Public Class TMDB_Data
                     Return New Interfaces.ModuleResult_Data_TVShow With {.Result = Nothing}
                 End If
             End If
+        End If
+
+        If nTVShow Is Nothing AndAlso _TMDBAPI_TV.RequestFailed Then
+            Return New Interfaces.ModuleResult_Data_TVShow With {.RetrievalFailed = True}
         End If
 
         If nTVShow Is Nothing Then
@@ -829,6 +875,24 @@ Public Class TMDB_Data
     End Function
 
     Public Function Scraper_TVEpisode(ByRef oDBElement As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_TVEpisode Implements Interfaces.ScraperModule_Data_TV.Scraper_TVEpisode
+        Return ScrapeTVEpisode(oDBElement, ScrapeOptions, Nothing)
+    End Function
+
+    Private Function ScrapeTVEpisode(ByRef oDBElement As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions,
+                                     cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_TVEpisode Implements Interfaces.CancellableTVMetadataProvider.ScrapeTVEpisode
+        Using _TMDBAPI_TV.BeginRequests(cancellationPending)
+            Try
+                Dim value = ScrapeTVEpisodeCore(oDBElement, ScrapeOptions)
+                _TMDBAPI_TV.ThrowIfCancelled()
+                If value.Result Is Nothing AndAlso Not value.Cancelled AndAlso _TMDBAPI_TV.RequestFailed Then value.RetrievalFailed = True
+                Return value
+            Catch ex As OperationCanceledException
+                Return New Interfaces.ModuleResult_Data_TVEpisode With {.Cancelled = True}
+            End Try
+        End Using
+    End Function
+
+    Private Function ScrapeTVEpisodeCore(ByRef oDBElement As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_TVEpisode
         logger.Trace("[TMDB_Data] [Scraper_TVEpisode] [Start]")
         If Not _TMDBAPI_TV.EnsureAPI(_SpecialSettings_TV) Then
             Return New Interfaces.ModuleResult_Data_TVEpisode With {.RetrievalFailed = True}
@@ -866,6 +930,23 @@ Public Class TMDB_Data
     End Function
 
     Public Function Scraper_TVSeason(ByRef oDBElement As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_TVSeason Implements Interfaces.ScraperModule_Data_TV.Scraper_TVSeason
+        Return ScrapeTVSeason(oDBElement, ScrapeOptions, Nothing)
+    End Function
+
+    Private Function ScrapeTVSeason(ByRef oDBElement As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions,
+                                     cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_TVSeason Implements Interfaces.CancellableTVMetadataProvider.ScrapeTVSeason
+        Using _TMDBAPI_TV.BeginRequests(cancellationPending)
+            Try
+                Dim value = ScrapeTVSeasonCore(oDBElement, ScrapeOptions)
+                _TMDBAPI_TV.ThrowIfCancelled()
+                Return value
+            Catch ex As OperationCanceledException
+                Return New Interfaces.ModuleResult_Data_TVSeason With {.Cancelled = True}
+            End Try
+        End Using
+    End Function
+
+    Private Function ScrapeTVSeasonCore(ByRef oDBElement As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_TVSeason
         logger.Trace("[TMDB_Data] [Scraper_TVSeason] [Start]")
         If Not _TMDBAPI_TV.EnsureAPI(_SpecialSettings_TV) Then Return New Interfaces.ModuleResult_Data_TVSeason()
         Dim nTVSeason As New MediaContainers.SeasonDetails

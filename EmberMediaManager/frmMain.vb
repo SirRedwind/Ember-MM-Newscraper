@@ -15766,7 +15766,7 @@ Public Class frmMain
             If tScrapeItem.ScrapeModifiers.EpisodeNFO Then
                 bwTVEpisodeScraper.ReportProgress(-3, String.Concat(Master.eLang.GetString(253, "Scraping Data"), ":"))
                 Dim outcome = ModulesManager.Instance.ScrapeData_TVEpisodeWithOutcome(
-                    DBScrapeEpisode, Args.ScrapeOptions, Args.ScrapeList.Count = 1)
+                    DBScrapeEpisode, Args.ScrapeOptions, Args.ScrapeList.Count = 1, Function() bwTVEpisodeScraper.CancellationPending)
                 If FinishSingleMetadataScrape(Args.ScrapeType, outcome, bwTVEpisodeScraper.CancellationPending, e) Then Return
                 Cancelled = outcome <> MetadataScrapeOutcome.Success
             Else
@@ -15882,7 +15882,8 @@ Public Class frmMain
 
             If tScrapeItem.ScrapeModifiers.SeasonNFO Then
                 bwTVSeasonScraper.ReportProgress(-3, String.Concat(Master.eLang.GetString(253, "Scraping Data"), ":"))
-                If ModulesManager.Instance.ScrapeData_TVSeason(DBScrapeSeason, Args.ScrapeOptions, Args.ScrapeList.Count = 1) Then
+                If ModulesManager.Instance.ScrapeData_TVSeason(DBScrapeSeason, Args.ScrapeOptions, Args.ScrapeList.Count = 1,
+                                                               Function() bwTVSeasonScraper.CancellationPending) Then
                     Cancelled = True
                     If Args.ScrapeType = Enums.ScrapeType.SingleAuto OrElse Args.ScrapeType = Enums.ScrapeType.SingleField OrElse Args.ScrapeType = Enums.ScrapeType.SingleScrape Then
                         logger.Trace(String.Format("Canceled scraping: {0}: Season {1}", DBScrapeSeason.TVShow.Title, DBScrapeSeason.TVSeason.Season))
@@ -15988,7 +15989,8 @@ Public Class frmMain
                 (tScrapeItem.ScrapeModifiers.withSeasons AndAlso tScrapeItem.ScrapeModifiers.SeasonNFO)) Then
                 bwTVScraper.ReportProgress(-3, String.Concat(Master.eLang.GetString(253, "Scraping Data"), ":"))
                 Dim outcome = ModulesManager.Instance.ScrapeData_TVShowWithOutcome(
-                    DBScrapeShow, tScrapeItem.ScrapeModifiers, Args.ScrapeType, Args.ScrapeOptions, Args.ScrapeList.Count = 1)
+                    DBScrapeShow, tScrapeItem.ScrapeModifiers, Args.ScrapeType, Args.ScrapeOptions, Args.ScrapeList.Count = 1,
+                    Function() bwTVScraper.CancellationPending)
                 If FinishSingleMetadataScrape(Args.ScrapeType, outcome, bwTVScraper.CancellationPending, e) Then Return
                 Cancelled = outcome <> MetadataScrapeOutcome.Success
             Else

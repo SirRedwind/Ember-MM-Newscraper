@@ -1200,6 +1200,11 @@ Public Class ModulesManager
     End Function
 
     Public Function ScrapeData_TVEpisodeWithOutcome(ByRef DBElement As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal showMessage As Boolean) As MetadataScrapeOutcome
+        Return ScrapeData_TVEpisodeWithOutcome(DBElement, ScrapeOptions, showMessage, Nothing)
+    End Function
+
+    Public Function ScrapeData_TVEpisodeWithOutcome(ByRef DBElement As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal showMessage As Boolean,
+                                                   cancellationPending As Func(Of Boolean)) As MetadataScrapeOutcome
         logger.Trace(String.Format("[ModulesManager] [ScrapeData_TVEpisode] [Start] {0}", DBElement.Filename))
         If DBElement.IsOnline OrElse FileUtils.Common.CheckOnlineStatus_TVShow(DBElement, showMessage) Then
             Dim modules As IEnumerable(Of _externalScraperModuleClass_Data_TV) = externalScrapersModules_Data_TV.Where(Function(e) e.ProcessorModule.ScraperEnabled).OrderBy(Function(e) e.ModuleOrder)
@@ -1222,7 +1227,11 @@ Public Class ModulesManager
                     AddHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_TV
 
                     Try
-                        ret = _externalScraperModule.ProcessorModule.Scraper_TVEpisode(oEpisode, ScrapeOptions)
+                        Dim provider = _externalScraperModule.ProcessorModule
+                        Dim cancellable = TryCast(provider, Interfaces.CancellableTVMetadataProvider)
+                        ret = If(cancellable IsNot Nothing AndAlso cancellationPending IsNot Nothing,
+                                 cancellable.ScrapeTVEpisode(oEpisode, ScrapeOptions, cancellationPending),
+                                 provider.Scraper_TVEpisode(oEpisode, ScrapeOptions))
                     Finally
                         RemoveHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_TV
                     End Try
@@ -1271,6 +1280,11 @@ Public Class ModulesManager
     End Function
 
     Public Function ScrapeData_TVSeason(ByRef DBElement As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal showMessage As Boolean) As Boolean
+        Return ScrapeData_TVSeason(DBElement, ScrapeOptions, showMessage, Nothing)
+    End Function
+
+    Public Function ScrapeData_TVSeason(ByRef DBElement As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal showMessage As Boolean,
+                                       cancellationPending As Func(Of Boolean)) As Boolean
         logger.Trace(String.Format("[ModulesManager] [ScrapeData_TVSeason] [Start] {0}: Season {1}", DBElement.TVShow.Title, DBElement.TVSeason.Season))
         If DBElement.IsOnline OrElse FileUtils.Common.CheckOnlineStatus_TVShow(DBElement, showMessage) Then
             Dim modules As IEnumerable(Of _externalScraperModuleClass_Data_TV) = externalScrapersModules_Data_TV.Where(Function(e) e.ProcessorModule.ScraperEnabled).OrderBy(Function(e) e.ModuleOrder)
@@ -1291,7 +1305,15 @@ Public Class ModulesManager
                     logger.Trace(String.Format("[ModulesManager] [ScrapeData_TVSeason] [Using] {0}", _externalScraperModule.ProcessorModule.ModuleName))
                     AddHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_TV
 
-                    ret = _externalScraperModule.ProcessorModule.Scraper_TVSeason(oSeason, ScrapeOptions)
+                    Try
+                        Dim provider = _externalScraperModule.ProcessorModule
+                        Dim cancellable = TryCast(provider, Interfaces.CancellableTVMetadataProvider)
+                        ret = If(cancellable IsNot Nothing AndAlso cancellationPending IsNot Nothing,
+                                 cancellable.ScrapeTVSeason(oSeason, ScrapeOptions, cancellationPending),
+                                 provider.Scraper_TVSeason(oSeason, ScrapeOptions))
+                    Finally
+                        RemoveHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_TV
+                    End Try
 
                     If ret.Cancelled Then Return ret.Cancelled
 
@@ -1303,7 +1325,6 @@ Public Class ModulesManager
                             oSeason.TVSeason.UniqueIDs.AddRange(ret.Result.UniqueIDs)
                         End If
                     End If
-                    RemoveHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_TV
                     If ret.breakChain Then Exit For
                 Next
 
@@ -1336,6 +1357,11 @@ Public Class ModulesManager
     End Function
 
     Public Function ScrapeData_TVShowWithOutcome(ByRef DBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByVal ScrapeType As Enums.ScrapeType, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal showMessage As Boolean) As MetadataScrapeOutcome
+        Return ScrapeData_TVShowWithOutcome(DBElement, ScrapeModifiers, ScrapeType, ScrapeOptions, showMessage, Nothing)
+    End Function
+
+    Public Function ScrapeData_TVShowWithOutcome(ByRef DBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByVal ScrapeType As Enums.ScrapeType, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal showMessage As Boolean,
+                                                cancellationPending As Func(Of Boolean)) As MetadataScrapeOutcome
         logger.Trace(String.Format("[ModulesManager] [ScrapeData_TVShow] [Start] {0}", DBElement.TVShow.Title))
         ScrapeModifiers.TVShowIdentityEstablished = False
         Try
@@ -1382,7 +1408,11 @@ Public Class ModulesManager
                     AddHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_TV
 
                     Try
-                        ret = _externalScraperModule.ProcessorModule.Scraper_TVShow(oShow, ScrapeModifiers, ScrapeType, ScrapeOptions)
+                        Dim provider = _externalScraperModule.ProcessorModule
+                        Dim cancellable = TryCast(provider, Interfaces.CancellableTVMetadataProvider)
+                        ret = If(cancellable IsNot Nothing AndAlso cancellationPending IsNot Nothing,
+                                 cancellable.ScrapeTVShow(oShow, ScrapeModifiers, ScrapeType, ScrapeOptions, cancellationPending),
+                                 provider.Scraper_TVShow(oShow, ScrapeModifiers, ScrapeType, ScrapeOptions))
                     Finally
                         RemoveHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_TV
                     End Try

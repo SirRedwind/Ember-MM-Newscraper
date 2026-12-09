@@ -205,6 +205,16 @@ Public Class Interfaces
 
     End Interface
 
+    Public Interface CancellableTVMetadataProvider
+        Function ScrapeTVShow(ByRef show As Database.DBElement, ByRef modifiers As Structures.ScrapeModifiers,
+                              ByRef scrapeType As Enums.ScrapeType, ByRef options As Structures.ScrapeOptions,
+                              cancellationPending As Func(Of Boolean)) As ModuleResult_Data_TVShow
+        Function ScrapeTVEpisode(ByRef episode As Database.DBElement, options As Structures.ScrapeOptions,
+                                 cancellationPending As Func(Of Boolean)) As ModuleResult_Data_TVEpisode
+        Function ScrapeTVSeason(ByRef season As Database.DBElement, options As Structures.ScrapeOptions,
+                                cancellationPending As Func(Of Boolean)) As ModuleResult_Data_TVSeason
+    End Interface
+
     Public Interface ScraperModule_Image_Movie
 
 #Region "Events"
