@@ -15440,7 +15440,8 @@ Public Class frmMain
             If tScrapeItem.ScrapeModifiers.MainNFO Then
                 Dim outcome = ModulesManager.Instance.ScrapeData_MovieWithOutcome(
                     DBScrapeMovie, tScrapeItem.ScrapeModifiers, Args.ScrapeType, Args.ScrapeOptions, Args.ScrapeList.Count = 1,
-                    requireMetadataProvider:=IsSingleMetadataScrape(Args.ScrapeType))
+                    requireMetadataProvider:=IsSingleMetadataScrape(Args.ScrapeType),
+                    cancellationPending:=Function() bwMovieScraper.CancellationPending)
                 If FinishSingleMetadataScrape(Args.ScrapeType, outcome, bwMovieScraper.CancellationPending, e) Then Return
                 Cancelled = outcome <> MetadataScrapeOutcome.Success
             Else

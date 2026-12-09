@@ -4,6 +4,34 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## 1.11.2 x86 OFDb stability checkpoint
+
+- The seventh local recovery checkpoint is `fernando-1.11.2-x86-ofdb-stability`. It includes the production-validated TMDb initialization and OFDb metadata fixes and the existing opt-in metadata pilot.
+- All 1,852 files in `EmberMM - Release - x86 - 1.11.2-ofdb-stability` matched the accepted production deployment by SHA-256. The executable remains 1.11.2.0. The portable copy includes the shipped schema and patches. Live profile data, databases, logs, and caches remain outside the copy.
+
+## December 8 OFDb lookup and parsing
+
+- Production accepted four OFDb metadata retrievals from 23:50:59 through 23:52:35. All four returned metadata in 357–862 ms with zero OFDb errors. Each used two requests with the production field selection.
+- Production OFDb calls took 20.022 s, 2.086 s, and 1.993 s. The first timed out in the legacy HTTP IMDb search. Both the HTTP and HTTPS versions of that route redirected to the homepage during endpoint checks. OFDb's current HTTPS search returned a unique film link for each of three sample IMDb IDs and an empty result for an unknown ID.
+- OFDb now checks the IMDb link on the selected film page before using its title, original title, genres, and plot. It fetches the full plot only when requested and linked, preserves available fields if that fetch fails, and accepts certifications only when the film page explicitly supplies one. Shop and edition ratings can differ.
+- Search, film details, and optional plot share an eight-second request budget. The regular movie worker can cancel an active OFDb request. Empty and failed lookups have distinct results so the movie chain can continue.
+- The rebuilt x86 scraper returned a German title, original title, genres, and full plot from each of three live films. The film from the production timeout took 2.290 s, and Pulp Fiction and Fessle mich! took 0.711 s and 0.570 s. Each used three requests with full plots enabled. The pages did not supply film-level certifications.
+- Release x86 rebuilt with 0 errors and 177 baseline warnings. The OFDb fixture passed 48 loopback and 13 live assertions. A stalled body stopped in 355 ms with a 350 ms fixture budget, a stalled plot preserved film metadata in 657 ms with a 650 ms budget, and serial cancellation returned in 60 ms. The existing pilot passed all 54 assertions against the current OFDb routes. [OFDb fixture](../EmberAPI_Test/Fixtures/OFDbMetadata/OFDbMetadata.cs)
+
+## December 8 TMDb configuration readiness
+
+- Production accepted the initialization fix. At 23:10:59 three TMDb metadata clients reported ready. Three subsequent movie requests completed in 156 ms, 44 ms, and 105 ms, and all three provider calls reached completion without the configuration exception.
+- The production log recorded four completed TMDb movie-detail requests that then failed in `TMDbClient.Config`, four OMDb skips for a missing API key, and zero parallel starts. The pre-pilot x86 checkpoint reproduced the same exception with a pending configuration request and again after that request failed.
+- TMDb waits for usable configuration before using either metadata client. The English fallback reuses the configuration. Failed initialization skips the provider and can retry after one minute or on explicit re-enable. Movie provider exceptions now become retrieval failures so the ordered chain can continue. Explicit cancellation still stops the scrape.
+- OFDb completed all four logged calls. OFDb followed by TMDb is the candidate pair for this installation after live metadata validation. A future pilot would require both IDs to be confirmed and TMDb's movie lookup to use isolated request state. The current pair still requires an OMDb key.
+- Release x86 rebuilt with 0 errors and the baseline 177 warnings. The TMDb fixture passed 7 assertions against the pre-pilot checkpoint and 25 against the fix, including actor artwork URLs, English fallback, missing keys, and retry behavior. The metadata outcome, IMDb transport, and parallel movie fixtures passed 54, 100, and 54 assertions. [TMDb initialization fixture](../EmberAPI_Test/Fixtures/TMDbInitialization/TMDbInitialization.cs)
+
+## December 8 parallel movie metadata pilot
+
+- Added **Fetch OMDb and OFDb in parallel** under Movie Scraper settings. It defaults to off. The movie worker can overlap the two providers when they are adjacent in the enabled order and a confirmed IMDb ID is available outside search mode. The serial chain handles other cases.
+- Each provider receives captured inputs and returns its own result. The coordinator applies the results in configured order using the existing merge and field protection. OMDb transport and response errors allow later providers to continue. On cancellation the worker drains in-flight requests, skips remaining OFDb requests, and discards the results before merge or library save.
+- Release x86 rebuilt with 0 errors and the baseline 177 warnings. The compiled providers sent the same three requests to a loopback server. After warm-up, serial took 783 ms with one active request at a time and parallel took 421 ms with a peak of two. The fixture passed 54 assertions covering merge equivalence, reverse order, locked metadata, partial HTTP failures, malformed OMDb JSON, serial fallback, and cancellation. The IMDb transport and metadata outcome fixtures passed 100 and 42 assertions. Live OMDb and OFDb retrieval remains unverified. [Pilot fixture](../EmberAPI_Test/Fixtures/MovieMetadataPilot/MovieMetadataPilot.cs)
+
 ## 1.11.2 x86 TVDB stability checkpoint
 
 - **Checkpoint:** `fernando-1.11.2-x86-tvdb-stability`, the sixth local recovery checkpoint. The portable copy is `EmberMM - Release - x86 - 1.11.2-tvdb-stability`. All 1,849 shipped files matched the Release x86 build and the accepted production deployment by SHA-256. The executable remains 1.11.2.0. The copy includes the shipped database schema and patches and excludes live profiles, databases, logs, and caches.

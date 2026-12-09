@@ -1423,6 +1423,7 @@ Partial Class dlgSettings
         Me.chkMovieLockUserRating = New System.Windows.Forms.CheckBox()
         Me.txtMovieScraperCountryLimit = New System.Windows.Forms.TextBox()
         Me.chkMovieScraperTrailerFromTrailerScrapers = New System.Windows.Forms.CheckBox()
+        Me.chkMovieScraperParallelOMDbOFDb = New System.Windows.Forms.CheckBox()
         Me.gbMovieScraperMiscOpts = New System.Windows.Forms.GroupBox()
         Me.tblMovieScraperMiscOpts = New System.Windows.Forms.TableLayoutPanel()
         Me.chkMovieScraperCleanPlotOutline = New System.Windows.Forms.CheckBox()
@@ -19209,6 +19210,8 @@ Partial Class dlgSettings
         Me.tblMovieScraperGlobalOpts.Controls.Add(Me.chkMovieLockUserRating, 2, 8)
         Me.tblMovieScraperGlobalOpts.Controls.Add(Me.txtMovieScraperCountryLimit, 3, 19)
         Me.tblMovieScraperGlobalOpts.Controls.Add(Me.chkMovieScraperTrailerFromTrailerScrapers, 3, 14)
+        Me.tblMovieScraperGlobalOpts.Controls.Add(Me.chkMovieScraperParallelOMDbOFDb, 0, 25)
+        Me.tblMovieScraperGlobalOpts.SetColumnSpan(Me.chkMovieScraperParallelOMDbOFDb, 4)
         Me.tblMovieScraperGlobalOpts.Dock = System.Windows.Forms.DockStyle.Fill
         Me.tblMovieScraperGlobalOpts.Font = New System.Drawing.Font("Segoe UI", 8.25!)
         Me.tblMovieScraperGlobalOpts.Location = New System.Drawing.Point(3, 18)
@@ -20076,6 +20079,14 @@ Partial Class dlgSettings
         Me.chkMovieScraperTrailerFromTrailerScrapers.TabIndex = 69
         Me.chkMovieScraperTrailerFromTrailerScrapers.Text = "also use Trailer Scrapers"
         Me.chkMovieScraperTrailerFromTrailerScrapers.UseVisualStyleBackColor = True
+        '
+        'chkMovieScraperParallelOMDbOFDb
+        '
+        Me.chkMovieScraperParallelOMDbOFDb.Anchor = System.Windows.Forms.AnchorStyles.Left
+        Me.chkMovieScraperParallelOMDbOFDb.AutoSize = True
+        Me.chkMovieScraperParallelOMDbOFDb.Name = "chkMovieScraperParallelOMDbOFDb"
+        Me.chkMovieScraperParallelOMDbOFDb.Text = "Fetch OMDb and OFDb in parallel"
+        Me.chkMovieScraperParallelOMDbOFDb.UseVisualStyleBackColor = True
         '
         'gbMovieScraperMiscOpts
         '
@@ -26548,6 +26559,7 @@ End Sub
     Friend WithEvents chkGeneralNotificationScraped_TVShow As CheckBox
     Friend WithEvents chkGeneralNotificationWarning As CheckBox
     Friend WithEvents chkMovieScraperTrailerFromTrailerScrapers As CheckBox
+    Friend WithEvents chkMovieScraperParallelOMDbOFDb As CheckBox
     Friend WithEvents lblTVScraperGlobalHeaderSeasonsLimit As Label
     Friend WithEvents btnTVScraperSeasonTitleBlacklist As Button
 End Class

@@ -96,6 +96,19 @@ Public Class Interfaces
 
     End Interface
 
+    ' Optional contract for the OMDb and OFDb pilot. Prepare on the coordinator
+    ' and return a fetch that uses only captured inputs and returns a private result.
+    Public Interface MovieMetadataByIMDbId
+        Function PrepareMovieFetch(imdbId As String, language As String, options As Structures.ScrapeOptions,
+                                   cancellationPending As Func(Of Boolean)) As Func(Of ModuleResult_Data_Movie)
+    End Interface
+
+    Public Interface CancellableMovieMetadataProvider
+        Function ScrapeMovie(ByRef movie As Database.DBElement, ByRef modifiers As Structures.ScrapeModifiers,
+                             ByRef scrapeType As Enums.ScrapeType, ByRef options As Structures.ScrapeOptions,
+                             cancellationPending As Func(Of Boolean)) As ModuleResult_Data_Movie
+    End Interface
+
     Public Interface ScraperModule_Data_MovieSet
 
 #Region "Events"

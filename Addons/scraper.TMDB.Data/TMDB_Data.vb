@@ -101,7 +101,7 @@ Public Class TMDB_Data
         Set(ByVal value As Boolean)
             _ScraperEnabled_Movie = value
             If _ScraperEnabled_Movie Then
-                Task.Run(Function() _TMDBAPI_Movie.CreateAPI(_SpecialSettings_Movie))
+                _TMDBAPI_Movie.CreateAPI(_SpecialSettings_Movie)
             End If
         End Set
     End Property
@@ -113,7 +113,7 @@ Public Class TMDB_Data
         Set(ByVal value As Boolean)
             _ScraperEnabled_MovieSet = value
             If _ScraperEnabled_MovieSet Then
-                Task.Run(Function() _TMDBAPI_MovieSet.CreateAPI(_SpecialSettings_MovieSet))
+                _TMDBAPI_MovieSet.CreateAPI(_SpecialSettings_MovieSet)
             End If
         End Set
     End Property
@@ -125,7 +125,7 @@ Public Class TMDB_Data
         Set(ByVal value As Boolean)
             _ScraperEnabled_TV = value
             If _ScraperEnabled_TV Then
-                Task.Run(Function() _TMDBAPI_TV.CreateAPI(_SpecialSettings_TV))
+                _TMDBAPI_TV.CreateAPI(_SpecialSettings_TV)
             End If
         End Set
     End Property
@@ -503,7 +503,7 @@ Public Class TMDB_Data
 
         SaveSettings_Movie()
 
-        If bAPIKeyChanged Then Task.Run(Function() _TMDBAPI_Movie.CreateAPI(_SpecialSettings_Movie))
+        If bAPIKeyChanged Then _TMDBAPI_Movie.CreateAPI(_SpecialSettings_Movie)
 
         If DoDispose Then
             RemoveHandler _setup_Movie.SetupScraperChanged, AddressOf Handle_SetupScraperChanged_Movie
@@ -524,7 +524,7 @@ Public Class TMDB_Data
 
         SaveSettings_MovieSet()
 
-        If bAPIKeyChanged Then Task.Run(Function() _TMDBAPI_MovieSet.CreateAPI(_SpecialSettings_MovieSet))
+        If bAPIKeyChanged Then _TMDBAPI_MovieSet.CreateAPI(_SpecialSettings_MovieSet)
 
         If DoDispose Then
             RemoveHandler _setup_MovieSet.SetupScraperChanged, AddressOf Handle_SetupScraperChanged_Movieset
@@ -568,7 +568,7 @@ Public Class TMDB_Data
 
         SaveSettings_TV()
 
-        If bAPIKeyChanged Then Task.Run(Function() _TMDBAPI_TV.CreateAPI(_SpecialSettings_TV))
+        If bAPIKeyChanged Then _TMDBAPI_TV.CreateAPI(_SpecialSettings_TV)
 
         If DoDispose Then
             RemoveHandler _setup_TV.SetupScraperChanged, AddressOf Handle_SetupScraperChanged_TV
@@ -583,10 +583,7 @@ Public Class TMDB_Data
             logger.Trace("[TMDB_Data] [GetMovieStudio] [Abort] Attempting to get studio for undefined movie")
             Return New Interfaces.ModuleResult
         End If
-        If Not _TMDBAPI_Movie.IsClientCreated Then
-            Task.Run(Function() _TMDBAPI_Movie.CreateAPI(_SpecialSettings_Movie))
-        End If
-        If _TMDBAPI_Movie.IsClientCreated Then
+        If _TMDBAPI_Movie.EnsureAPI(_SpecialSettings_Movie) Then
             If DBMovie.Movie.UniqueIDs.IMDbIdSpecified Then
                 'IMDB-ID is available
                 sStudio.AddRange(_TMDBAPI_Movie.GetMovieStudios(DBMovie.Movie.UniqueIDs.IMDbId))
@@ -602,10 +599,7 @@ Public Class TMDB_Data
     Function GetTMDbIdByIMDbId(ByVal imdbId As String, ByRef tmdbId As Integer) As Interfaces.ModuleResult Implements Interfaces.ScraperModule_Data_Movie.GetTMDbIdByIMDbId
         logger.Trace("[TMDB_Data] [GetTMDBID] [Start]")
         If Not String.IsNullOrEmpty(imdbId) Then
-            If Not _TMDBAPI_Movie.IsClientCreated Then
-                Task.Run(Function() _TMDBAPI_Movie.CreateAPI(_SpecialSettings_Movie))
-            End If
-            If _TMDBAPI_Movie.IsClientCreated Then
+            If _TMDBAPI_Movie.EnsureAPI(_SpecialSettings_Movie) Then
                 tmdbId = _TMDBAPI_Movie.GetMovieID(imdbId)
             End If
         Else
@@ -618,10 +612,7 @@ Public Class TMDB_Data
     Function GetCollectionID(ByVal imdbIdOrTmdbId As String, ByRef tmdbCollectionId As Integer) As Interfaces.ModuleResult Implements Interfaces.ScraperModule_Data_MovieSet.GetTMDbCollectionId
         logger.Trace("[TMDB_Data] [GetCollectionID] [Start]")
         If Not String.IsNullOrEmpty(imdbIdOrTmdbId) Then
-            If Not _TMDBAPI_Movie.IsClientCreated Then
-                Task.Run(Function() _TMDBAPI_Movie.CreateAPI(_SpecialSettings_Movie))
-            End If
-            If _TMDBAPI_Movie.IsClientCreated Then
+            If _TMDBAPI_MovieSet.EnsureAPI(_SpecialSettings_MovieSet) Then
                 tmdbCollectionId = _TMDBAPI_MovieSet.GetMovieCollectionID(imdbIdOrTmdbId)
                 If tmdbCollectionId = -1 Then
                     logger.Trace("[TMDB_Data] [GetCollectionID] [Abort] nor search result")
@@ -641,6 +632,9 @@ Public Class TMDB_Data
     ''' <remarks></remarks>
     Function Scraper_Movie(ByRef oDBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByRef ScrapeType As Enums.ScrapeType, ByRef ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_Movie Implements Interfaces.ScraperModule_Data_Movie.Scraper_Movie
         logger.Trace("[TMDB_Data] [Scraper_Movie] [Start]")
+        If Not _TMDBAPI_Movie.EnsureAPI(_SpecialSettings_Movie) Then
+            Return New Interfaces.ModuleResult_Data_Movie With {.RetrievalFailed = True}
+        End If
         Dim nMovie As MediaContainers.Movie = Nothing
         Dim FilteredOptions As Structures.ScrapeOptions = Functions.ScrapeOptionsAndAlso(ScrapeOptions, ConfigScrapeOptions_Movie)
 
@@ -698,6 +692,7 @@ Public Class TMDB_Data
 
     Function Scraper_MovieSet(ByRef oDBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByRef ScrapeType As Enums.ScrapeType, ByRef ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_MovieSet Implements Interfaces.ScraperModule_Data_MovieSet.Scraper
         logger.Trace("[TMDB_Data] [Scraper_MovieSet] [Start]")
+        If Not _TMDBAPI_MovieSet.EnsureAPI(_SpecialSettings_MovieSet) Then Return New Interfaces.ModuleResult_Data_MovieSet()
         Dim nMovieSet As MediaContainers.Movieset = Nothing
         Dim FilteredOptions As Structures.ScrapeOptions = Functions.ScrapeOptionsAndAlso(ScrapeOptions, ConfigScrapeOptions_MovieSet)
 
@@ -758,6 +753,9 @@ Public Class TMDB_Data
     ''' <remarks></remarks>
     Function Scraper_TV(ByRef oDBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByRef ScrapeType As Enums.ScrapeType, ByRef ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_TVShow Implements Interfaces.ScraperModule_Data_TV.Scraper_TVShow
         logger.Trace("[TMDB_Data] [Scraper_TV] [Start]")
+        If Not _TMDBAPI_TV.EnsureAPI(_SpecialSettings_TV) Then
+            Return New Interfaces.ModuleResult_Data_TVShow With {.RetrievalFailed = True}
+        End If
         Dim nTVShow As MediaContainers.TVShow = Nothing
         Dim FilteredOptions As Structures.ScrapeOptions = Functions.ScrapeOptionsAndAlso(ScrapeOptions, ConfigScrapeOptions_TV)
 
@@ -832,6 +830,9 @@ Public Class TMDB_Data
 
     Public Function Scraper_TVEpisode(ByRef oDBElement As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_TVEpisode Implements Interfaces.ScraperModule_Data_TV.Scraper_TVEpisode
         logger.Trace("[TMDB_Data] [Scraper_TVEpisode] [Start]")
+        If Not _TMDBAPI_TV.EnsureAPI(_SpecialSettings_TV) Then
+            Return New Interfaces.ModuleResult_Data_TVEpisode With {.RetrievalFailed = True}
+        End If
         Dim nTVEpisode As New MediaContainers.EpisodeDetails
         Dim FilteredOptions As Structures.ScrapeOptions = Functions.ScrapeOptionsAndAlso(ScrapeOptions, ConfigScrapeOptions_TV)
 
@@ -866,6 +867,7 @@ Public Class TMDB_Data
 
     Public Function Scraper_TVSeason(ByRef oDBElement As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_TVSeason Implements Interfaces.ScraperModule_Data_TV.Scraper_TVSeason
         logger.Trace("[TMDB_Data] [Scraper_TVSeason] [Start]")
+        If Not _TMDBAPI_TV.EnsureAPI(_SpecialSettings_TV) Then Return New Interfaces.ModuleResult_Data_TVSeason()
         Dim nTVSeason As New MediaContainers.SeasonDetails
         Dim FilteredOptions As Structures.ScrapeOptions = Functions.ScrapeOptionsAndAlso(ScrapeOptions, ConfigScrapeOptions_TV)
 

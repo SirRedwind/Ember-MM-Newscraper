@@ -23,6 +23,7 @@ Imports NLog
 
 Public Class OMDb_Data
     Implements Interfaces.ScraperModule_Data_Movie
+    Implements Interfaces.MovieMetadataByIMDbId
     Implements Interfaces.ScraperModule_Data_TV
 
 
@@ -277,15 +278,11 @@ Public Class OMDb_Data
     ''' <remarks></remarks>
     Function Scraper_Movie(ByRef oDBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByRef ScrapeType As Enums.ScrapeType, ByRef ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_Movie Implements Interfaces.ScraperModule_Data_Movie.Scraper_Movie
         _Logger.Trace("[OMDb_Data] [Scraper_Movie] [Start]")
-        Dim nMovie As MediaContainers.Movie = Nothing
-        Dim FilteredOptions As Structures.ScrapeOptions = Functions.ScrapeOptionsAndAlso(ScrapeOptions, ConfigScrapeOptions_Movie)
 
         If ScrapeModifiers.MainNFO AndAlso Not ScrapeModifiers.DoSearch AndAlso _OMDbAPI_Movie.IsClientCreated Then
             If oDBElement.Movie.UniqueIDs.IMDbIdSpecified Then
-                Dim nRatings = _OMDbAPI_Movie.GetRatingsByImbId(oDBElement.Movie.UniqueIDs.IMDbId, oDBElement.ContentType, FilteredOptions)
-                If nRatings IsNot Nothing Then
-                    nMovie = New MediaContainers.Movie With {.Ratings = nRatings}
-                End If
+                Dim fetch = PrepareMovieFetch(oDBElement.Movie.UniqueIDs.IMDbId, oDBElement.Language, ScrapeOptions, Nothing)
+                If fetch IsNot Nothing Then Return fetch()
             Else
                 _Logger.Trace("[OMDb_Data] [Scraper_Movie] [Abort] Need IMDb ID to get data")
                 Return New Interfaces.ModuleResult_Data_Movie With {.Result = Nothing}
@@ -295,7 +292,29 @@ Public Class OMDb_Data
         End If
 
         _Logger.Trace("[OMDb_Data] [Scraper_Movie] [Done]")
-        Return New Interfaces.ModuleResult_Data_Movie With {.Result = nMovie}
+        Return New Interfaces.ModuleResult_Data_Movie()
+    End Function
+
+    Private Function PrepareMovieFetch(imdbId As String, language As String, options As Structures.ScrapeOptions,
+                                       cancellationPending As Func(Of Boolean)) As Func(Of Interfaces.ModuleResult_Data_Movie) Implements Interfaces.MovieMetadataByIMDbId.PrepareMovieFetch
+        Dim fetchRatings = _OMDbAPI_Movie.PrepareRatingsFetch(imdbId, Enums.ContentType.Movie,
+                                                             Functions.ScrapeOptionsAndAlso(options, ConfigScrapeOptions_Movie))
+        If fetchRatings Is Nothing Then Return Nothing
+        Return Function()
+                   Try
+                       Dim ratings = fetchRatings()
+                       Dim movie = If(ratings Is Nothing, Nothing, New MediaContainers.Movie With {.Ratings = ratings})
+                       _Logger.Trace("[OMDb_Data] [Scraper_Movie] [Done]")
+                       Return New Interfaces.ModuleResult_Data_Movie With {.Result = movie}
+                   Catch ex As Exception When TypeOf ex Is System.Net.Http.HttpRequestException OrElse
+                                              TypeOf ex Is OperationCanceledException OrElse
+                                              TypeOf ex Is Newtonsoft.Json.JsonException OrElse
+                                              TypeOf ex Is System.IO.IOException
+                       ' Avoid logging authenticated request URLs.
+                       _Logger.Warn("[OMDb_Data] [Scraper_Movie] Retrieval failed: {0}", ex.GetType().Name)
+                       Return New Interfaces.ModuleResult_Data_Movie With {.RetrievalFailed = True}
+                   End Try
+               End Function
     End Function
     ''' <summary>
     '''  Scrape MovieDetails from TMDB

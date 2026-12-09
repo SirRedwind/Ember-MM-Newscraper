@@ -99,6 +99,12 @@ Public Class Scraper
 
     Private _client As TMDbLib.Client.TMDbClient  'preferred language
     Private _clientE As TMDbLib.Client.TMDbClient 'english language
+    Private ReadOnly _createClient As Func(Of String, TMDbLib.Client.TMDbClient)
+    Private ReadOnly _initializationLock As New Object
+    Private _initialization As Task(Of Tuple(Of TMDbLib.Client.TMDbClient, TMDbLib.Client.TMDbClient))
+    Private _initializationKey As String
+    Private _initializationEnglishFallback As Boolean
+    Private _retryConfigurationAfterUtc As DateTime = DateTime.MaxValue
     Private _addonSettings As TMDB_Data.SpecialSettings
     Private _sPoster As String = String.Empty
 
@@ -125,7 +131,12 @@ Public Class Scraper
 
     Public ReadOnly Property IsClientCreated As Boolean
         Get
-            Return _client IsNot Nothing
+            SyncLock _initializationLock
+                Return _initialization IsNot Nothing AndAlso
+                    _initialization.Status = TaskStatus.RanToCompletion AndAlso
+                    _initialization.Result IsNot Nothing AndAlso
+                    ReferenceEquals(_client, _initialization.Result.Item1)
+            End SyncLock
         End Get
     End Property
 
@@ -159,27 +170,82 @@ Public Class Scraper
 
 #Region "Methods"
 
-    Public Async Function CreateAPI(ByVal addonSettings As TMDB_Data.SpecialSettings) As Task
-        Try
-            _addonSettings = addonSettings
+    Public Sub New()
+        Me.New(Function(key) New TMDbLib.Client.TMDbClient(key))
+    End Sub
 
-            _client = New TMDbLib.Client.TMDbClient(_addonSettings.APIKey)
-            Await _client.GetConfigAsync()
-            _client.MaxRetryCount = 2
-            _Logger.Trace("[TMDB_Data] [CreateAPI] Client created")
+    Friend Sub New(createClient As Func(Of String, TMDbLib.Client.TMDbClient))
+        _createClient = createClient
+    End Sub
 
-            If _addonSettings.FallBackEng Then
-                _clientE = New TMDbLib.Client.TMDbClient(_addonSettings.APIKey)
-                Await _clientE.GetConfigAsync()
-                _clientE.DefaultLanguage = "en-US"
-                _clientE.MaxRetryCount = 2
-                _Logger.Trace("[TMDB_Data] [CreateAPI] Client-EN created")
-            Else
-                _clientE = _client
-                _Logger.Trace("[TMDB_Data] [CreateAPI] Client-EN = Client")
+    Public Function CreateAPI(addonSettings As TMDB_Data.SpecialSettings) As Task
+        Return EnsureAPIAsync(addonSettings, retryFailed:=True)
+    End Function
+
+    Friend Function EnsureAPI(addonSettings As TMDB_Data.SpecialSettings) As Boolean
+        Return EnsureAPIAsync(addonSettings, retryFailed:=False).GetAwaiter().GetResult()
+    End Function
+
+    Private Async Function EnsureAPIAsync(addonSettings As TMDB_Data.SpecialSettings, retryFailed As Boolean) As Task(Of Boolean)
+        Dim key = addonSettings.APIKey
+        Dim englishFallback = addonSettings.FallBackEng
+        Dim pending As Task(Of Tuple(Of TMDbLib.Client.TMDbClient, TMDbLib.Client.TMDbClient))
+        SyncLock _initializationLock
+            If _initialization Is Nothing OrElse _initializationKey <> key OrElse _initializationEnglishFallback <> englishFallback OrElse
+                (_initialization.Status = TaskStatus.RanToCompletion AndAlso _initialization.Result Is Nothing AndAlso
+                 (retryFailed OrElse DateTime.UtcNow >= _retryConfigurationAfterUtc)) Then
+                _initializationKey = key
+                _initializationEnglishFallback = englishFallback
+                _retryConfigurationAfterUtc = DateTime.MaxValue
+                _initialization = Task.Run(Function() InitializeClients(key, englishFallback))
             End If
+            pending = _initialization
+        End SyncLock
+
+        Dim clients = Await pending.ConfigureAwait(False)
+        SyncLock _initializationLock
+            If pending IsNot _initialization Then Return False
+            If clients Is Nothing Then
+                ' Let transient failures recover without retrying for every movie in a batch.
+                If _retryConfigurationAfterUtc = DateTime.MaxValue AndAlso Not String.IsNullOrWhiteSpace(key) Then
+                    _retryConfigurationAfterUtc = DateTime.UtcNow.AddMinutes(1)
+                End If
+                Return False
+            End If
+            _addonSettings = addonSettings
+            _clientE = clients.Item2
+            _client = clients.Item1
+            Return True
+        End SyncLock
+    End Function
+
+    Private Async Function InitializeClients(key As String, englishFallback As Boolean) As Task(Of Tuple(Of TMDbLib.Client.TMDbClient, TMDbLib.Client.TMDbClient))
+        If String.IsNullOrWhiteSpace(key) Then
+            _Logger.Warn("[TMDB_Data] [CreateAPI] No API key available")
+            Return Nothing
+        End If
+
+        Try
+            Dim client = _createClient(key)
+            Dim config = Await client.GetConfigAsync().ConfigureAwait(False)
+            If Not client.HasConfig OrElse config?.Images Is Nothing Then
+                _Logger.Warn("[TMDB_Data] [CreateAPI] No usable TMDb configuration returned")
+                Return Nothing
+            End If
+            client.MaxRetryCount = 2
+
+            Dim englishClient = client
+            If englishFallback Then
+                englishClient = _createClient(key)
+                englishClient.SetConfig(config)
+                englishClient.DefaultLanguage = "en-US"
+                englishClient.MaxRetryCount = 2
+            End If
+            _Logger.Trace("[TMDB_Data] [CreateAPI] TMDb configuration ready")
+            Return Tuple.Create(client, englishClient)
         Catch ex As Exception
-            _Logger.Error(String.Format("[TMDB_Data] [CreateAPI] [Error] {0}", ex.Message))
+            _Logger.Warn("[TMDB_Data] [CreateAPI] Configuration retrieval failed: {0}", ex.GetType().Name)
+            Return Nothing
         End Try
     End Function
 

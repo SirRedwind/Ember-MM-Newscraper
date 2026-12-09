@@ -22,6 +22,10 @@ static class MetadataOutcomes
         Check("x86 process", Environment.Is64BitProcess, false);
         var failure = new MovieProvider(new Interfaces.ModuleResult_Data_Movie { RetrievalFailed = true });
         var noResult = new MovieProvider(new Interfaces.ModuleResult_Data_Movie());
+        var unavailable = new MovieProvider(new Interfaces.ModuleResult_Data_Movie())
+        {
+            Failure = new InvalidOperationException("Call GetConfig() or SetConfig() first")
+        };
         var success = new MovieProvider(new Interfaces.ModuleResult_Data_Movie
         {
             Result = new EmberAPI.MediaContainers.Movie { Plot = "New plot" }
@@ -34,6 +38,9 @@ static class MetadataOutcomes
         CheckChain(Outcome.NoResult, "Existing plot", noResult);
         CheckChain(Outcome.RetrievalFailed, "Existing plot", failure, noResult);
         CheckChain(Outcome.Success, "New plot", failure, success);
+        CheckChain(Outcome.RetrievalFailed, "Existing plot", unavailable);
+        CheckChain(Outcome.Success, "New plot", unavailable, success);
+        CheckChain(Outcome.Cancelled, "Existing plot", unavailable, cancel, success);
         CheckChain(Outcome.Cancelled, "Existing plot", failure, cancel, success);
         CheckChain(Outcome.Cancelled, "Existing plot", success, cancel);
 
@@ -106,12 +113,14 @@ static class MetadataOutcomes
     sealed class MovieProvider : Interfaces.ScraperModule_Data_Movie
     {
         public readonly Interfaces.ModuleResult_Data_Movie Reply;
+        public Exception Failure;
         public int Calls;
         public MovieProvider(Interfaces.ModuleResult_Data_Movie reply) { Reply = reply; }
         public Interfaces.ModuleResult_Data_Movie Scraper_Movie(ref Database.DBElement movie,
             ref Structures.ScrapeModifiers modifiers, ref ScrapeType type, ref Structures.ScrapeOptions options)
         {
             Calls++;
+            if (Failure != null) throw Failure;
             return Reply;
         }
 

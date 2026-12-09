@@ -74,31 +74,42 @@ Public Class Scraper
     ''' <param name="ImdbId">IMDb ID of movie to be scraped</param>
     ''' <returns>True: success, false: no success</returns>
     Public Function GetRatingsByImbId(ByVal ImdbId As String, ByVal contentType As Enums.ContentType, ByVal FilteredOptions As Structures.ScrapeOptions) As MediaContainers.RatingContainer
+        Dim fetch = PrepareRatingsFetch(ImdbId, contentType, FilteredOptions)
+        Return If(fetch Is Nothing, Nothing, fetch())
+    End Function
+
+    Friend Function PrepareRatingsFetch(imdbId As String, contentType As Enums.ContentType, options As Structures.ScrapeOptions) As Func(Of MediaContainers.RatingContainer)
+        Dim client = _Client
+        If client Is Nothing Then Return Nothing
+        Dim settings = _addonSettings
+        Dim imdb = settings IsNot Nothing AndAlso settings.IMDb
+        Dim metascore = settings IsNot Nothing AndAlso settings.Metascore
+        Dim tomatometer = settings IsNot Nothing AndAlso settings.Tomatometer
+        Return Function() GetRatings(client, imdbId, contentType, options, imdb, metascore, tomatometer)
+    End Function
+
+    Private Shared Function GetRatings(client As OpenMovieDatabase.OpenMovieDatabaseService, imdbId As String,
+                                       contentType As Enums.ContentType, options As Structures.ScrapeOptions,
+                                       useIMDb As Boolean, useMetascore As Boolean, useTomatometer As Boolean) As MediaContainers.RatingContainer
         If String.IsNullOrEmpty(ImdbId) Then Return Nothing
 
-        Dim APIResult As Task(Of OpenMovieDatabase.Models.Movie) = Nothing
-        Dim intTMDBID As Integer = -1
-
-        If ImdbId.ToLower.StartsWith("tt") Then
-            'search movie/tvshow/episode by IMDB ID
-            APIResult = Task.Run(Function() _Client.SearchMovieByImdbIdAsync(ImdbId))
-        Else
+        If Not imdbId.StartsWith("tt", StringComparison.OrdinalIgnoreCase) Then
             _Logger.Error(String.Format("Can't scrape or movie/tvshow/epissode not found with IMDb ID [0]", ImdbId))
             Return Nothing
         End If
 
-        If APIResult Is Nothing OrElse APIResult.Result Is Nothing OrElse String.IsNullOrEmpty(APIResult.Result.ImdbId) OrElse APIResult.Exception IsNot Nothing Then
+        Dim result = Task.Run(Function() client.SearchMovieByImdbIdAsync(imdbId)).GetAwaiter().GetResult()
+        If result Is Nothing OrElse String.IsNullOrEmpty(result.ImdbId) Then
             _Logger.Error(String.Format("Can't scrape or movie/tvshow/epissode not found with IMDb ID [0]", ImdbId))
             Return Nothing
         End If
 
-        Dim Result As OpenMovieDatabase.Models.Movie = APIResult.Result
         Dim nRatings As New MediaContainers.RatingContainer(contentType)
 
         'Rating
-        If FilteredOptions.bMainRating Then
+        If options.bMainRating Then
             'IMDb rating
-            If _addonSettings.IMDb AndAlso Result.ImdbRating IsNot Nothing AndAlso Result.ImdbVotes IsNot Nothing Then
+            If useIMDb AndAlso Result.ImdbRating IsNot Nothing AndAlso Result.ImdbVotes IsNot Nothing Then
                 Dim dblRating As Double
                 Dim iVotes As Integer
                 If Double.TryParse(Result.ImdbRating, Globalization.NumberStyles.AllowDecimalPoint, Globalization.CultureInfo.InvariantCulture, dblRating) AndAlso Integer.TryParse(NumUtils.CleanVotes(Result.ImdbVotes), iVotes) Then
@@ -111,7 +122,7 @@ Public Class Scraper
                 End If
             End If
             'Metascore
-            If _addonSettings.Metascore AndAlso Result.Metascore IsNot Nothing Then
+            If useMetascore AndAlso Result.Metascore IsNot Nothing Then
                 Dim dblRating As Double
                 If Double.TryParse(Result.Metascore, Globalization.NumberStyles.AllowDecimalPoint, Globalization.CultureInfo.InvariantCulture, dblRating) Then
                     nRatings.Add(New MediaContainers.RatingDetails With {
@@ -122,22 +133,20 @@ Public Class Scraper
                 End If
             End If
             'Rotten Tomatoes
-            For Each tRating In Result.Ratings
-                Select Case tRating.Source.ToLower
-                    Case "rotten tomatoes"
-                        If _addonSettings.Tomatometer Then
-                            Dim dblRating As Double
-                            Dim strRating = Regex.Match(tRating.Value, "\d*").Value
-                            If Double.TryParse(strRating, Globalization.NumberStyles.AllowDecimalPoint, Globalization.CultureInfo.InvariantCulture, dblRating) Then
-                                nRatings.Add(New MediaContainers.RatingDetails With {
-                                             .Max = 100,
-                                             .Type = "tomatometerallcritics",
-                                             .Value = dblRating
-                                             })
-                            End If
-                        End If
-                End Select
-            Next
+            If useTomatometer AndAlso result.Ratings IsNot Nothing Then
+                For Each rating In result.Ratings
+                    If Not String.Equals(rating?.Source, "Rotten Tomatoes", StringComparison.OrdinalIgnoreCase) OrElse String.IsNullOrEmpty(rating.Value) Then Continue For
+                    Dim value As Double
+                    Dim numericRating = Regex.Match(rating.Value, "\d*").Value
+                    If Double.TryParse(numericRating, Globalization.NumberStyles.AllowDecimalPoint, Globalization.CultureInfo.InvariantCulture, value) Then
+                        nRatings.Add(New MediaContainers.RatingDetails With {
+                                     .Max = 100,
+                                     .Type = "tomatometerallcritics",
+                                     .Value = value
+                                     })
+                    End If
+                Next
+            End If
         End If
         Return nRatings
     End Function

@@ -22,6 +22,7 @@ Imports System.IO
 Imports System.Xml.Serialization
 Imports System.Windows.Forms
 Imports System.Drawing
+Imports System.Threading.Tasks
 Imports NLog
 
 Public Class ModulesManager
@@ -61,6 +62,7 @@ Public Class ModulesManager
 
     'Singleton Instace for module manager .. allways use this one
     Private Shared Singleton As ModulesManager = Nothing
+    Private Shared ReadOnly MovieMetadataPilotLock As New Object
 
     Private moduleLocation As String = Path.Combine(Functions.AppPath, "Modules")
 
@@ -932,9 +934,12 @@ Public Class ModulesManager
     End Function
 
     Public Function ScrapeData_MovieWithOutcome(ByRef DBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByVal ScrapeType As Enums.ScrapeType, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal showMessage As Boolean, Optional requireMetadataProvider As Boolean = False) As MetadataScrapeOutcome
+        Return ScrapeData_MovieWithOutcome(DBElement, ScrapeModifiers, ScrapeType, ScrapeOptions, showMessage, requireMetadataProvider, Nothing)
+    End Function
+
+    Public Function ScrapeData_MovieWithOutcome(ByRef DBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByVal ScrapeType As Enums.ScrapeType, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal showMessage As Boolean, requireMetadataProvider As Boolean, cancellationPending As Func(Of Boolean)) As MetadataScrapeOutcome
         logger.Trace(String.Format("[ModulesManager] [ScrapeData_Movie] [Start] {0}", DBElement.Filename))
         If DBElement.IsOnline OrElse FileUtils.Common.CheckOnlineStatus_Movie(DBElement, showMessage) Then
-            Dim modules As IEnumerable(Of _externalScraperModuleClass_Data_Movie) = externalScrapersModules_Data_Movie.Where(Function(e) e.ProcessorModule.ScraperEnabled).OrderBy(Function(e) e.ModuleOrder)
             Dim ret As Interfaces.ModuleResult_Data_Movie
             Dim ScrapedList As New List(Of MediaContainers.Movie)
             Dim retrievalFailed As Boolean = False
@@ -942,6 +947,10 @@ Public Class ModulesManager
             While Not ModulesLoaded
                 Application.DoEvents()
             End While
+
+            Dim modules = externalScrapersModules_Data_Movie.Where(Function(e) e.ProcessorModule.ScraperEnabled).OrderBy(Function(e) e.ModuleOrder).ToArray()
+            Dim usePilot = Master.eSettings.MovieScraperParallelOMDbOFDb AndAlso cancellationPending IsNot Nothing
+            If usePilot AndAlso cancellationPending() Then Return MetadataScrapeOutcome.Cancelled
 
             'clean DBMovie if the movie is to be changed. For this, all existing (incorrect) information must be deleted and the images triggers set to remove.
             If (ScrapeType = Enums.ScrapeType.SingleScrape OrElse ScrapeType = Enums.ScrapeType.SingleAuto) AndAlso ScrapeModifiers.DoSearch Then
@@ -957,21 +966,49 @@ Public Class ModulesManager
             'create a clone of DBMovie
             Dim oDBMovie As Database.DBElement = CType(DBElement.CloneDeep, Database.DBElement)
 
-            If (modules.Count() <= 0) Then
+            If modules.Length = 0 Then
                 logger.Warn("[ModulesManager] [ScrapeData_Movie] [Abort] No scrapers enabled")
             Else
-                For Each _externalScraperModule As _externalScraperModuleClass_Data_Movie In modules
-                    logger.Trace(String.Format("[ModulesManager] [ScrapeData_Movie] [Using] {0}", _externalScraperModule.ProcessorModule.ModuleName))
-                    AddHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_Movie
+                Dim secondResult As Interfaces.ModuleResult_Data_Movie? = Nothing
+                For index As Integer = 0 To modules.Length - 1
+                    If usePilot AndAlso cancellationPending() Then Return MetadataScrapeOutcome.Cancelled
+                    Dim provider = modules(index).ProcessorModule
+                    logger.Trace(String.Format("[ModulesManager] [ScrapeData_Movie] [Using] {0}", provider.ModuleName))
 
-                    Try
-                        ret = _externalScraperModule.ProcessorModule.Scraper_Movie(oDBMovie, ScrapeModifiers, ScrapeType, ScrapeOptions)
-                    Finally
-                        RemoveHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_Movie
-                    End Try
+                    If secondResult.HasValue Then
+                        ret = secondResult.Value
+                        secondResult = Nothing
+                    Else
+                        Dim pair As Interfaces.ModuleResult_Data_Movie() = Nothing
+                        If usePilot AndAlso ScrapeModifiers.MainNFO AndAlso Not ScrapeModifiers.DoSearch AndAlso index + 1 < modules.Length Then
+                            pair = FetchMovieMetadataPair(provider, modules(index + 1).ProcessorModule,
+                                                          oDBMovie.Movie.UniqueIDs.IMDbId, oDBMovie.Language, ScrapeOptions, cancellationPending)
+                            If cancellationPending() Then Return MetadataScrapeOutcome.Cancelled
+                        End If
+
+                        If pair IsNot Nothing Then
+                            ret = pair(0)
+                            secondResult = pair(1)
+                        Else
+                            AddHandler provider.ScraperEvent, AddressOf Handler_ScraperEvent_Movie
+                            Try
+                                Dim cancellable = TryCast(provider, Interfaces.CancellableMovieMetadataProvider)
+                                If cancellationPending IsNot Nothing AndAlso cancellable IsNot Nothing Then
+                                    ret = cancellable.ScrapeMovie(oDBMovie, ScrapeModifiers, ScrapeType, ScrapeOptions, cancellationPending)
+                                Else
+                                    ret = provider.Scraper_Movie(oDBMovie, ScrapeModifiers, ScrapeType, ScrapeOptions)
+                                End If
+                            Catch ex As Exception
+                                If cancellationPending IsNot Nothing AndAlso cancellationPending() Then Return MetadataScrapeOutcome.Cancelled
+                                ret = MovieProviderFailed(provider.ModuleName, ex)
+                            Finally
+                                RemoveHandler provider.ScraperEvent, AddressOf Handler_ScraperEvent_Movie
+                            End Try
+                        End If
+                    End If
 
                     If ret.Cancelled Then
-                logger.Trace("[ModulesManager] [ScrapeData_Movie] Cancelled by provider")
+                        logger.Trace("[ModulesManager] [ScrapeData_Movie] Cancelled by provider")
                         Return MetadataScrapeOutcome.Cancelled
                     End If
                     retrievalFailed = retrievalFailed OrElse ret.RetrievalFailed
@@ -996,6 +1033,8 @@ Public Class ModulesManager
                     If ret.breakChain Then Exit For
                 Next
 
+                If usePilot AndAlso cancellationPending() Then Return MetadataScrapeOutcome.Cancelled
+
                 'workaround to get trailer links from trailer scrapers
                 If (Not requireMetadataProvider OrElse ScrapedList.Count > 0) AndAlso
                     ScrapeOptions.bMainTrailer AndAlso Master.eSettings.MovieScraperTrailerFromTrailerScrapers Then
@@ -1014,6 +1053,8 @@ Public Class ModulesManager
                     End If
                 End If
 
+                If usePilot AndAlso cancellationPending() Then Return MetadataScrapeOutcome.Cancelled
+
                 'Merge scraperresults considering global datascraper settings
                 DBElement = NFO.MergeDataScraperResults_Movie(DBElement, ScrapedList, ScrapeType, ScrapeOptions)
 
@@ -1026,6 +1067,56 @@ Public Class ModulesManager
             logger.Trace(String.Format("[ModulesManager] [ScrapeData_Movie] [Abort] [Offline] {0}", DBElement.Filename))
             Return MetadataScrapeOutcome.Offline
         End If
+    End Function
+
+    Private Shared Function FetchMovieMetadataPair(first As Interfaces.ScraperModule_Data_Movie, second As Interfaces.ScraperModule_Data_Movie,
+                                                    imdbId As String, language As String, options As Structures.ScrapeOptions,
+                                                    cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_Movie()
+        If Not ((first.ModuleName = "OMDb_Data" AndAlso second.ModuleName = "OFDB_Data") OrElse
+                (first.ModuleName = "OFDB_Data" AndAlso second.ModuleName = "OMDb_Data")) Then Return Nothing
+        If String.IsNullOrEmpty(imdbId) OrElse Not System.Text.RegularExpressions.Regex.IsMatch(imdbId, "\Att[0-9]{7,}\z") Then Return Nothing
+
+        Dim firstProvider = TryCast(first, Interfaces.MovieMetadataByIMDbId)
+        Dim secondProvider = TryCast(second, Interfaces.MovieMetadataByIMDbId)
+        If firstProvider Is Nothing OrElse secondProvider Is Nothing Then Return Nothing
+
+        SyncLock MovieMetadataPilotLock
+            If cancellationPending() Then Return Nothing
+            Dim firstFetch As Func(Of Interfaces.ModuleResult_Data_Movie)
+            Dim secondFetch As Func(Of Interfaces.ModuleResult_Data_Movie)
+            Try
+                firstFetch = firstProvider.PrepareMovieFetch(imdbId, language, options, cancellationPending)
+                secondFetch = secondProvider.PrepareMovieFetch(imdbId, language, options, cancellationPending)
+            Catch ex As Exception
+                logger.Warn("[ModulesManager] [ScrapeData_Movie] Parallel preparation failed: {0}", ex.GetType().Name)
+                Return Nothing
+            End Try
+            If firstFetch Is Nothing OrElse secondFetch Is Nothing OrElse cancellationPending() Then Return Nothing
+
+            logger.Trace("[ModulesManager] [ScrapeData_Movie] Fetching OMDb and OFDb concurrently")
+            Dim firstName = first.ModuleName
+            Dim secondName = second.ModuleName
+            Dim firstTask = Task.Run(Function() FetchMovieProvider(firstName, firstFetch, cancellationPending))
+            Dim secondTask = Task.Run(Function() FetchMovieProvider(secondName, secondFetch, cancellationPending))
+            ' WhenAll drains both requests and returns their results in provider order.
+            Return Task.WhenAll(firstTask, secondTask).GetAwaiter().GetResult()
+        End SyncLock
+    End Function
+
+    Private Shared Function FetchMovieProvider(name As String, fetch As Func(Of Interfaces.ModuleResult_Data_Movie),
+                                                cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_Movie
+        If cancellationPending() Then Return New Interfaces.ModuleResult_Data_Movie With {.Cancelled = True}
+        Try
+            Return fetch()
+        Catch ex As Exception
+            Return MovieProviderFailed(name, ex)
+        End Try
+    End Function
+
+    Private Shared Function MovieProviderFailed(name As String, exception As Exception) As Interfaces.ModuleResult_Data_Movie
+        ' Exception messages can contain authenticated request URLs.
+        logger.Warn("[ModulesManager] [ScrapeData_Movie] {0} failed: {1}", name, exception.GetBaseException().GetType().Name)
+        Return New Interfaces.ModuleResult_Data_Movie With {.RetrievalFailed = True}
     End Function
     ''' <summary>
     ''' Request that enabled movie scrapers perform their functions on the supplied movie

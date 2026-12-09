@@ -10,6 +10,7 @@ The current local release line is **1.11.2 x86 / .NET Framework 4.8**. The [deve
 - Guarded both IMDb legacy plot lookups. Removed the movie editor’s full-library collection load. Production opening time was 285 ms median and 444 ms maximum across 15 openings. The collection dropdown passed visual review.
 - Checkpointed IMDb Stages B, B.1 and B.2 in `fernando-1.11.2-x86-imdb-stability`. Production movie acceptance covered the visible terminal failure notification, provider continuation and explicit cancellation. IMDb TV show and episode paths were validated with fixtures.
 - Checkpointed TVDB archive recovery in `fernando-1.11.2-x86-tvdb-stability`. Production accepted the show, episode, and artwork runs with zero deserialization failures. Isolated fixtures and a production-cache replay verified recovery from XML without declarations.
+- Production validated TMDb metadata initialization. Three scraper clients reported ready and three movie metadata requests completed without the configuration exception.
 
 ## Open issues
 
@@ -19,9 +20,10 @@ The current local release line is **1.11.2 x86 / .NET Framework 4.8**. The [deve
 
 ## Planned enhancements
 
-1. **Prototype parallel metadata retrieval.** Measure baseline timings and separate interactive identification from requests that can run once the item has a confirmed identity. Limit concurrency by provider, respect request budgets and cancellation, and collect results without sharing writable media objects or issuing background database/UI writes.
-2. **Merge provider results deterministically.** Keep provenance and provider priority per field. Define rules for empty values, existing and locked fields, IDs, ratings, localized text, and list deduplication. Ensure completion order cannot change the result. Apply the merge through the existing save path after testing mixed provider order, conflicts, partial failures, cancellation, and DB/NFO preservation.
+1. **Improve each metadata provider independently.** Start with OFDb. Verify live endpoints and field coverage, measure request counts and elapsed time, and exercise timeouts, cancellation, and fallback before accepting performance changes.
+2. **Verify metadata protection and provider priority.** Compare each provider's isolated results and merged results for confirmed IDs, missing fields, localized text, and existing or locked values. Use the existing save path for production acceptance.
 
 ## Deferred
 
 - Further IMDb modernization, including additional JSON fields, search and episode mapping, and alternate retrieval. Revisit licensed access if IMDb plot or outline becomes a requirement. [IMDb transport investigation](IMDB-SCRAPER-EVOLUTION.md#december-8-transport-follow-up)
+- Resume parallel metadata scraping after the participating providers pass individual reliability and performance validation. Keep the existing OMDb/OFDb pilot opt-in. Use confirmed identities, bounded concurrency, private request state, and configured merge order when evaluating any new pair.

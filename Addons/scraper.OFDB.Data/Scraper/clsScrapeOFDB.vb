@@ -1,4 +1,4 @@
-﻿' ################################################################################
+' ################################################################################
 ' #                             EMBER MEDIA MANAGER                              #
 ' ################################################################################
 ' ################################################################################
@@ -18,195 +18,220 @@
 ' # along with Ember Media Manager.  If not, see <http://www.gnu.org/licenses/>. #
 ' ################################################################################
 
+Imports System.IO
+Imports System.Net
+Imports System.Net.Http
 Imports System.Text.RegularExpressions
+Imports System.Threading
+Imports System.Threading.Tasks
 Imports EmberAPI
+Imports HtmlAgilityPack
+Imports Newtonsoft.Json
+Imports Newtonsoft.Json.Linq
 Imports NLog
 
 Namespace OFDB
-
     Public Class Scraper
+        Private Shared ReadOnly logger As Logger = LogManager.GetCurrentClassLogger()
+        Private Shared ReadOnly defaultClient As HttpClient = CreateClient(Nothing)
 
-#Region "Fields"
+        Private ReadOnly _baseUri As Uri
+        Private ReadOnly _budget As TimeSpan
 
-        Shared logger As Logger = LogManager.GetCurrentClassLogger()
+        Public Sub New()
+            Me.New(New Uri("https://www.ofdb.de/"), TimeSpan.FromSeconds(8))
+        End Sub
 
-#End Region 'Fields
+        Friend Sub New(baseUri As Uri, budget As TimeSpan)
+            _baseUri = baseUri
+            _budget = budget
+        End Sub
 
-#Region "Methods"
+        Public Function FetchMovie(imdbId As String, options As Structures.ScrapeOptions, language As String,
+                                   cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_Movie
+            If IsCancelled(cancellationPending) Then Return New Interfaces.ModuleResult_Data_Movie With {.Cancelled = True}
+            Dim localized = If(language, String.Empty).StartsWith("de", StringComparison.OrdinalIgnoreCase)
+            If String.IsNullOrEmpty(imdbId) OrElse Not Regex.IsMatch(imdbId, "\Att[0-9]{7,}\z") OrElse
+                Not (options.bMainOriginalTitle OrElse options.bMainGenres OrElse options.bMainCertifications OrElse
+                    (localized AndAlso (options.bMainTitle OrElse options.bMainPlot))) Then Return New Interfaces.ModuleResult_Data_Movie()
 
-        Private Function CleanTitle(ByVal sString As String) As String
-            Dim CleanString As String = sString
+            Dim movie As MediaContainers.Movie = Nothing
+            Dim phase = "IMDb lookup"
+            Dim failed As Boolean = False
+            Using deadline As New CancellationTokenSource(_budget)
+                Try
+                    CheckCancellation(deadline, cancellationPending)
+                    Dim proxy = GetConfiguredProxy()
+                    Using proxyClient = If(proxy Is Nothing, Nothing, CreateClient(proxy))
+                        Dim client = If(proxyClient, defaultClient)
+                        Dim search = Download(client, New Uri(_baseUri, "quicksearch.php?term=" & imdbId), phase, deadline, cancellationPending)
+                        Dim matches = JArray.Parse(search).OfType(Of JObject)().
+                            Where(Function(item) String.Equals(CStr(item("category")), "Titel", StringComparison.Ordinal)).ToList()
+                        If matches.Count = 0 Then Return New Interfaces.ModuleResult_Data_Movie()
+                        Dim links = matches.
+                            Select(Function(item) SiteLink(CStr(item("url")), "\A/film/[0-9]+,[^/]+/\z")).
+                            Where(Function(link) link IsNot Nothing).Distinct().ToList()
+                        If links.Count <> 1 Then Throw New InvalidDataException("IMDb lookup did not return one unambiguous film link")
 
-            Try
-                If sString.StartsWith("""") Then CleanString = sString.Remove(0, 1)
+                        phase = "film details"
+                        Dim film = ParseHtml(Download(client, links(0), phase, deadline, cancellationPending))
+                        movie = ParseMovie(film, imdbId, options, localized)
 
-                If sString.EndsWith("""") Then CleanString = CleanString.Remove(CleanString.Length - 1, 1)
+                        If localized AndAlso options.bMainPlot Then
+                            Dim description = film.DocumentNode.SelectSingleNode("//*[@itemprop='description']")
+                            If description IsNot Nothing Then
+                                Dim filmId = Regex.Match(links(0).AbsolutePath, "\A/film/([0-9]+),").Groups(1).Value
+                                Dim plotLink = description.ParentNode.SelectNodes("./a[@href]")?.Select(
+                                    Function(link) SiteLink(link.GetAttributeValue("href", ""), "\A/film/" & filmId & ",[0-9]+,[^/]+/plot/\z")).
+                                    FirstOrDefault(Function(link) link IsNot Nothing)
+                                If plotLink IsNot Nothing Then
+                                    phase = "full plot"
+                                    movie.Plot = ParsePlot(ParseHtml(Download(client, plotLink, phase, deadline, cancellationPending)))
+                                    If Not movie.PlotSpecified Then Throw New InvalidDataException("Full plot markup was missing")
+                                ElseIf Not Regex.IsMatch(NodeText(description), "(?:…|\.{3})\s*\z") Then
+                                    movie.Plot = NodeText(description)
+                                End If
+                            End If
+                        End If
+                    End Using
+                Catch ex As Exception When TypeOf ex Is HttpRequestException OrElse TypeOf ex Is OperationCanceledException OrElse
+                                           TypeOf ex Is IOException OrElse TypeOf ex Is InvalidDataException OrElse TypeOf ex Is JsonException
+                    If IsCancelled(cancellationPending) Then Return New Interfaces.ModuleResult_Data_Movie With {.Cancelled = True}
+                    failed = True
+                    Dim cause = ex.GetBaseException()
+                    Dim reason = If(deadline.IsCancellationRequested, "time budget exceeded", cause.GetType().Name & ": " & cause.Message)
+                    logger.Warn("[OFDB_Data] {0} failed: {1}", phase, reason)
+                End Try
+            End Using
 
-                If sString.EndsWith(", Der") Then
-                    CleanString = String.Concat("Der ", sString.Replace(", Der", " ")).Trim
-                ElseIf sString.EndsWith(", Die") Then
-                    CleanString = String.Concat("Die ", sString.Replace(", Die", " ")).Trim
-                ElseIf sString.EndsWith(", Das") Then
-                    CleanString = String.Concat("Das ", sString.Replace(", Das", " ")).Trim
-                ElseIf sString.EndsWith(", The") Then
-                    CleanString = String.Concat("The ", sString.Replace(", The", " ")).Trim
-                ElseIf sString.EndsWith(", Ein") Then
-                    CleanString = String.Concat("Ein ", sString.Replace(", Ein", " ")).Trim
-                ElseIf sString.EndsWith(", Eine") Then
-                    CleanString = String.Concat("Eine ", sString.Replace(", Eine", " ")).Trim
-                Else
-                    CleanString = sString
-                End If
-            Catch ex As Exception
-                logger.Error(ex, New StackFrame().GetMethod().Name)
-            End Try
-            Return CleanString
-        End Function
-        ''' <summary>
-        ''' Scrapes FSK rating for one given movie from ODFB
-        ''' </summary>
-        ''' <param name="HTML"><c>String</c> which contains downloaded HTMLcode of moviesite</param>  
-        ''' <returns><c>String</c> that contains FSK number (or empty string if nothing was found)</returns>
-        ''' <remarks>This one is used for scraping the FSK rating from ODFB
-        ''' 
-        ''' 2014/06/23 Cocotus - First implementation
-        ''' </remarks>
-        Private Function GetCertification(ByVal HTML As String) As String
-            Dim FSK As String = String.Empty
-            Try
-                If Not String.IsNullOrEmpty(HTML) Then
-                    Dim strFSKPattern As String = "Freigabe: FSK (?<FSK>.*?)"""
-                    FSK = HttpUtility.HtmlDecode(Regex.Match(HTML, strFSKPattern, RegexOptions.Singleline).Groups(1).Value).Trim
-
-                    If FSK.Contains("18") Then
-                        FSK = "18"
-                    ElseIf FSK.Contains("o.A") Then
-                        FSK = "0"
-                    End If
-                    If Not Integer.TryParse(FSK, 0) Then
-                        FSK = String.Empty
-                    End If
-
-                    If Not String.IsNullOrEmpty(FSK) Then
-                        FSK = String.Concat("Germany:", FSK)
-                    End If
-                End If
-            Catch ex As Exception
-                logger.Error(ex, New StackFrame().GetMethod().Name)
-            End Try
-
-            Return FSK
-        End Function
-
-        Private Function GetFullPlot(ByVal sURL As String) As String
-            Dim FullPlot As String = String.Empty
-
-            Try
-                If Not String.IsNullOrEmpty(sURL) Then
-                    Dim sHTTP As New HTTP
-                    Dim HTML As String = sHTTP.DownloadData(sURL, Text.Encoding.UTF8)
-                    sHTTP = Nothing
-
-                    If Not String.IsNullOrEmpty(HTML) Then
-                        Dim strPlot As String = String.Empty
-                        Dim strPlotPattern = "Eine Inhaltsangabe.*?<br><br>(?<PLOT>.*?)<\/font>"
-                        strPlot = HttpUtility.HtmlDecode(Regex.Match(HTML, strPlotPattern, RegexOptions.Singleline).Groups(1).Value).Trim
-                        FullPlot = StringUtils.CleanPlotOutline(strPlot)
-                    End If
-                End If
-            Catch ex As Exception
-                logger.Error(ex, New StackFrame().GetMethod().Name)
-            End Try
-
-            Return FullPlot
+            If IsCancelled(cancellationPending) Then Return New Interfaces.ModuleResult_Data_Movie With {.Cancelled = True}
+            If movie IsNot Nothing AndAlso (movie.TitleSpecified OrElse movie.OriginalTitleSpecified OrElse movie.PlotSpecified OrElse
+                movie.GenresSpecified OrElse movie.CertificationsSpecified) Then
+                Return New Interfaces.ModuleResult_Data_Movie With {.Result = movie}
+            End If
+            Return New Interfaces.ModuleResult_Data_Movie With {.RetrievalFailed = failed}
         End Function
 
-        Public Function GetMovieInfo(ByVal strIMDBID As String, ByVal FilteredOptions As Structures.ScrapeOptions, ByVal strLanguage As String) As MediaContainers.Movie
+        Private Shared Function CreateClient(proxy As IWebProxy) As HttpClient
+            Dim handler As New HttpClientHandler With {
+                .AutomaticDecompression = DecompressionMethods.GZip Or DecompressionMethods.Deflate,
+                .MaxAutomaticRedirections = 3
+            }
+            If proxy IsNot Nothing Then handler.Proxy = proxy
+            Return New HttpClient(handler) With {.Timeout = Timeout.InfiniteTimeSpan}
+        End Function
+
+        Private Shared Function GetConfiguredProxy() As IWebProxy
+            Dim settings = Master.eSettings
+            If String.IsNullOrEmpty(settings.ProxyURI) OrElse settings.ProxyPort < 0 Then Return Nothing
+            Dim proxy As New WebProxy(settings.ProxyURI, settings.ProxyPort) With {.BypassProxyOnLocal = True}
+            Dim credentials = settings.ProxyCredentials
+            proxy.Credentials = If(Not String.IsNullOrEmpty(credentials.UserName) AndAlso Not String.IsNullOrEmpty(credentials.Password),
+                                   credentials, CredentialCache.DefaultCredentials)
+            Return proxy
+        End Function
+
+        Private Shared Function IsCancelled(cancellationPending As Func(Of Boolean)) As Boolean
+            Return cancellationPending IsNot Nothing AndAlso cancellationPending()
+        End Function
+
+        Private Shared Sub CheckCancellation(deadline As CancellationTokenSource, cancellationPending As Func(Of Boolean))
+            If IsCancelled(cancellationPending) Then deadline.Cancel()
+            deadline.Token.ThrowIfCancellationRequested()
+        End Sub
+
+        Private Function Download(client As HttpClient, url As Uri, phase As String, deadline As CancellationTokenSource,
+                                  cancellationPending As Func(Of Boolean)) As String
+            CheckCancellation(deadline, cancellationPending)
+            Dim elapsed = Stopwatch.StartNew()
             Try
-                Dim bIsScraperLanguage As Boolean = strLanguage.ToLower.StartsWith("de")
-
-                Dim nMovie As New MediaContainers.Movie
-                nMovie.Scrapersource = "OFDB"
-
-                Dim sURL As String = SearchMovie(strIMDBID)
-
-                If Not String.IsNullOrEmpty(sURL) Then
-                    Dim sHTTP As New HTTP
-                    Dim HTML As String = sHTTP.DownloadData(sURL, Text.Encoding.UTF8)
-                    sHTTP = Nothing
-
-                    If Not String.IsNullOrEmpty(HTML) Then
-
-                        'Certification
-                        If FilteredOptions.bMainCertifications Then
-                            nMovie.Certifications.Add(GetCertification(HTML))
-                        End If
-
-                        'Genres
-                        If FilteredOptions.bMainGenres Then
-                            Dim strGenrePattern As String = "itemprop=""genre"">(?<GENRE>.*?)<\/span>"
-                            Dim gResult As MatchCollection = Regex.Matches(HTML, strGenrePattern, RegexOptions.Singleline)
-                            For ctr As Integer = 0 To gResult.Count - 1
-                                nMovie.Genres.Add(HttpUtility.HtmlDecode(gResult.Item(ctr).Groups(1).Value.Trim))
-                            Next
-                        End If
-
-                        'Original Title
-                        If FilteredOptions.bMainOriginalTitle Then
-                            Dim strOriginalTitlePattern As String = "Originaltitel:.*?<b>(?<OTITLE>.*?)<\/b>"
-                            nMovie.OriginalTitle = CleanTitle(HttpUtility.HtmlDecode(Regex.Match(HTML, strOriginalTitlePattern, RegexOptions.Singleline).Groups(1).Value.ToString.Trim))
-                        End If
-
-                        'Plot
-                        If FilteredOptions.bMainPlot AndAlso bIsScraperLanguage Then
-                            Dim strPlotPattern As String = "<a href=""(?<URL>plot.*?)"""
-                            nMovie.Plot = GetFullPlot(String.Concat("http://www.ofdb.de/", Regex.Match(HTML, strPlotPattern, RegexOptions.Singleline).Groups(1).Value))
-                        End If
-
-                        'Title
-                        If FilteredOptions.bMainTitle AndAlso bIsScraperLanguage Then
-                            Dim strTitlePattern As String = "<td width=""99\%""><h1 itemprop=""name""><font face=""Arial,Helvetica,sans-serif"" size=""3""><b>([^<]+)</b></font></h1></td>"
-                            nMovie.Title = CleanTitle(HttpUtility.HtmlDecode(Regex.Match(HTML, strTitlePattern, RegexOptions.Singleline).Groups(1).Value.ToString.Trim))
-                        End If
-                    End If
-                End If
-
-                Return nMovie
-            Catch ex As Exception
-                logger.Error(ex, New StackFrame().GetMethod().Name)
-                Return Nothing
+                Dim pending = client.GetAsync(url, HttpCompletionOption.ResponseContentRead, deadline.Token)
+                While cancellationPending IsNot Nothing AndAlso Task.WaitAny({pending}, 50) = -1
+                    If IsCancelled(cancellationPending) Then deadline.Cancel()
+                End While
+                Using response = pending.GetAwaiter().GetResult()
+                    CheckCancellation(deadline, cancellationPending)
+                    response.EnsureSuccessStatusCode()
+                    If Not SameOrigin(response.RequestMessage.RequestUri) Then Throw New InvalidDataException("Unexpected redirect origin")
+                    Dim body = response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+                    If String.IsNullOrWhiteSpace(body) Then Throw New InvalidDataException("Empty response")
+                    Return body
+                End Using
+            Finally
+                logger.Trace("[OFDB_Data] {0} request elapsed={1} ms", phase, elapsed.ElapsedMilliseconds)
             End Try
         End Function
 
-        Private Function SearchMovie(ByVal strIMDBID As String) As String
-            Dim strURL As String = String.Empty
-            Try
-                If Not String.IsNullOrEmpty(strIMDBID) Then
-                    Dim sHTTP As New HTTP
-                    Dim HTML As String = sHTTP.DownloadData(String.Concat("http://www.ofdb.de/view.php?SText=", strIMDBID, "&Kat=IMDb&page=suchergebnis&sourceid=mozilla-search"), Text.Encoding.UTF8)
-                    sHTTP = Nothing
-
-                    If Not String.IsNullOrEmpty(HTML) Then
-                        Dim resPattern As String = "<a href=""(?<URL>film.*?)"""
-                        Dim resResult As MatchCollection = Regex.Matches(HTML, resPattern, RegexOptions.Singleline)
-
-                        'use first search result
-                        If resResult.Count > 0 Then
-                            strURL = String.Concat("http://www.ofdb.de/", resResult.Item(0).Groups(1).Value).Trim
-                        End If
-                    Else
-                        logger.Warn("OFDB Query returned no results for ID of <{0}>", strIMDBID)
-                    End If
-                End If
-            Catch ex As Exception
-                logger.Error(ex, New StackFrame().GetMethod().Name & Convert.ToChar(Keys.Tab) & "Error scraping ODFB (too many connections?):" & strIMDBID)
-            End Try
-
-            Return strURL
+        Private Function SameOrigin(link As Uri) As Boolean
+            Return link.Scheme = _baseUri.Scheme AndAlso link.Host = _baseUri.Host AndAlso link.Port = _baseUri.Port AndAlso
+                String.IsNullOrEmpty(link.UserInfo)
         End Function
 
-#End Region 'Methods
+        Private Function SiteLink(value As String, pathPattern As String) As Uri
+            Dim link As Uri = Nothing
+            If String.IsNullOrEmpty(value) OrElse Not Uri.TryCreate(_baseUri, HttpUtility.HtmlDecode(value), link) OrElse
+                Not SameOrigin(link) OrElse Not Regex.IsMatch(link.AbsolutePath, pathPattern) Then Return Nothing
+            Return link
+        End Function
 
+        Private Shared Function ParseHtml(body As String) As HtmlDocument
+            Dim document As New HtmlDocument
+            document.LoadHtml(body)
+            Return document
+        End Function
+
+        Private Shared Function ParseMovie(film As HtmlDocument, imdbId As String, options As Structures.ScrapeOptions, localized As Boolean) As MediaContainers.Movie
+            Dim details = film.DocumentNode.SelectSingleNode("//*[@id='div_Details']")
+            Dim imdbLink = details?.SelectSingleNode(".//h5//a[@href]")
+            Dim identity = If(imdbLink?.GetAttributeValue("href", ""), "")
+            If Not Regex.IsMatch(identity, "\Ahttps?://(?:www\.)?imdb\.com/title/" & imdbId & "(?:[/?#]|\z)", RegexOptions.IgnoreCase) Then
+                Throw New InvalidDataException("Film page did not confirm the IMDb ID")
+            End If
+
+            Dim movie As New MediaContainers.Movie With {.Scrapersource = "OFDB"}
+            If localized AndAlso options.bMainTitle Then
+                movie.Title = Regex.Replace(NodeText(film.DocumentNode.SelectSingleNode("//h1[@itemprop='name']")), "\s+\([0-9]{4}\)\z", "")
+            End If
+            If options.bMainOriginalTitle Then movie.OriginalTitle = DetailValue(details, "Originaltitel:")
+            If options.bMainGenres Then
+                Dim genres = details.SelectNodes(".//*[@itemprop='genre']")
+                If genres IsNot Nothing Then
+                    movie.Genres.AddRange(genres.Select(AddressOf NodeText).Where(Function(genre) genre.Length > 0).
+                                          Distinct(StringComparer.OrdinalIgnoreCase))
+                End If
+            End If
+            If options.bMainCertifications Then
+                ' Shop and release ratings apply to individual editions.
+                Dim rating = Regex.Match(DetailValue(details, "Freigabe:"), "\A(?:FSK\s*)?(0|6|12|16|18|o\.\s*A\.)\z", RegexOptions.IgnoreCase)
+                If rating.Success Then
+                    Dim value = rating.Groups(1).Value
+                    movie.Certifications.Add("Germany:" & If(Char.IsDigit(value(0)), value, "0"))
+                End If
+            End If
+            Return movie
+        End Function
+
+        Private Shared Function DetailValue(details As HtmlNode, label As String) As String
+            Dim key = details.SelectNodes(".//dt")?.FirstOrDefault(Function(node) String.Equals(NodeText(node), label, StringComparison.OrdinalIgnoreCase))
+            Return NodeText(key?.SelectSingleNode("following-sibling::*[1][self::dd]"))
+        End Function
+
+        Private Shared Function NodeText(node As HtmlNode) As String
+            Return Regex.Replace(HttpUtility.HtmlDecode(If(node?.InnerText, "")), "\s+", " ").Trim()
+        End Function
+
+        Private Shared Function ParsePlot(document As HtmlDocument) As String
+            Dim body = document.DocumentNode.SelectSingleNode("//*[contains(concat(' ', normalize-space(@class), ' '), ' bodytext ')][h5[normalize-space()='Inhaltsangabe']]")
+            Dim paragraphs = body?.SelectNodes("./p[not(contains(@class,'flagline_author'))]")
+            If paragraphs Is Nothing Then Return String.Empty
+            Dim text = String.Join(Environment.NewLine & Environment.NewLine, paragraphs.Select(
+                Function(p) HttpUtility.HtmlDecode(Regex.Replace(Regex.Replace(p.InnerHtml, "<br\s*/?>", Environment.NewLine, RegexOptions.IgnoreCase),
+                                                                  "<[^>]+>", "")).Trim()))
+            Dim heading = NodeText(body.SelectSingleNode("./h4"))
+            If heading.EndsWith("...", StringComparison.Ordinal) AndAlso text.StartsWith("...", StringComparison.Ordinal) Then
+                text = heading.Substring(0, heading.Length - 3).TrimEnd() & " " & text.Substring(3).TrimStart()
+            End If
+            Return StringUtils.CleanPlotOutline(text)
+        End Function
     End Class
-
 End Namespace
