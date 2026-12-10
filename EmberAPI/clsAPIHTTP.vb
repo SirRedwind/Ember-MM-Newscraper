@@ -346,6 +346,38 @@ Public Class HTTP
         End Try
     End Sub
 
+    ' The picker already runs on a worker. Fetch bytes without creating another thread or bitmap.
+    Friend Function DownloadImageBuffer(url As String, cancellationToken As Threading.CancellationToken,
+                                        ByRef keepFormat As Boolean) As MemoryStream
+        cancellationToken.ThrowIfCancellationRequested()
+        If Not StringUtils.isValidURL(url) Then Return Nothing
+        Dim request = DirectCast(WebRequest.Create(url), HttpWebRequest)
+        wrRequest = request
+        request.Timeout = _defaultRequestTimeout
+        request.ReadWriteTimeout = _defaultRequestTimeout
+        PrepareProxy()
+        Using registration = cancellationToken.Register(Sub() request.Abort())
+            Using response = request.GetResponse()
+                Dim contentType = response.ContentType
+                If contentType.IndexOf("image", StringComparison.OrdinalIgnoreCase) < 0 Then Return Nothing
+                keepFormat = contentType.IndexOf("jpeg", StringComparison.OrdinalIgnoreCase) >= 0 OrElse
+                             contentType.IndexOf("png", StringComparison.OrdinalIgnoreCase) >= 0
+                Dim buffer As New MemoryStream
+                Try
+                    Using source = response.GetResponseStream()
+                        source.CopyTo(buffer)
+                    End Using
+                    cancellationToken.ThrowIfCancellationRequested()
+                    buffer.Position = 0
+                    Return buffer
+                Catch
+                    buffer.Dispose()
+                    Throw
+                End Try
+            End Using
+        End Using
+    End Function
+
     Public Shared Function GetLatestVersionInfo() As String
         Try
             Dim address As String = "https://raw.github.com/DanCooper/Ember-MM-Newscraper/master/EmberMediaManager/My%20Project/AssemblyInfo.vb"

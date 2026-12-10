@@ -20,6 +20,8 @@
 
 Imports EmberAPI
 Imports NLog
+Imports System.Threading
+Imports System.Threading.Tasks
 
 Public Class dlgImgSelect
 
@@ -30,6 +32,34 @@ Public Class dlgImgSelect
     Friend WithEvents bwImgDefaults As New System.ComponentModel.BackgroundWorker
     Friend WithEvents bwImgDownload As New System.ComponentModel.BackgroundWorker
 
+    Private ReadOnly _pickerCancellation As New Threading.CancellationTokenSource
+    Private Class ThumbnailRequest
+        Public Cancellation As CancellationTokenSource
+        Public Completion As Task
+    End Class
+
+    Private ReadOnly _thumbnailLoads As New Dictionary(Of MediaContainers.Image, ThumbnailRequest)
+    Private ReadOnly _thumbnailAttempts As New HashSet(Of MediaContainers.Image)
+    Private ReadOnly _visibleCards As New HashSet(Of Integer)
+    Private _categoryCandidates As List(Of iTag)
+    Private _categoryDefault As MediaContainers.Image
+    Private _categoryStarted As Stopwatch
+    Private _firstThumbnailReported As Boolean
+    Private _viewportScheduled As Boolean
+    Private _previewing As MediaContainers.Image
+
+    Private ReadOnly Property IsTvPicker As Boolean
+        Get
+            Return tContentType = Enums.ContentType.TV OrElse tContentType = Enums.ContentType.TVShow OrElse
+                   tContentType = Enums.ContentType.TVSeason OrElse tContentType = Enums.ContentType.TVEpisode
+        End Get
+    End Property
+
+    Private ReadOnly Property ImageWorkersBusy As Boolean
+        Get
+            Return bwImgDefaults.IsBusy OrElse bwImgDownload.IsBusy OrElse _thumbnailLoads.Count > 0
+        End Get
+    End Property
     Private _allowClose As Boolean = False
     Private _closeRequested As Boolean = False
     Private _pendingDialogResult As DialogResult = DialogResult.Cancel
@@ -275,7 +305,7 @@ Public Class dlgImgSelect
     Private Sub dlgImgSelect_FormClosing(ByVal sender As Object, ByVal e As FormClosingEventArgs) Handles Me.FormClosing
         If _allowClose Then Return
 
-        If bwImgDefaults.IsBusy OrElse bwImgDownload.IsBusy Then
+        If ImageWorkersBusy Then
             e.Cancel = True
             RequestDialogClose(DialogResult.Cancel)
         End If
@@ -300,15 +330,17 @@ Public Class dlgImgSelect
     End Sub
 
     Private Sub AddListImage(ByRef tImage As MediaContainers.Image, ByVal iIndex As Integer, ByVal ModifierType As Enums.ModifierType, Optional ByVal iSeason As Integer = -2)
-        Dim tTag As iTag = CreateImageTag(tImage, ModifierType, iSeason, iIndex)
+        Dim tTag As iTag = CreateImageTag(tImage, ModifierType, iSeason, iIndex, loadThumbnail:=False)
 
-        ReDim Preserve pnlListImage_Panel(iIndex)
-        ReDim Preserve pbListImage_Image(iIndex)
-        ReDim Preserve pbListImage_Select(iIndex)
-        ReDim Preserve lblListImage_DiscType(iIndex)
-        ReDim Preserve lblListImage_Language(iIndex)
-        ReDim Preserve lblListImageList_Resolution(iIndex)
-        ReDim Preserve lblListImage_Scraper(iIndex)
+        If Not IsTvPicker Then
+            ReDim Preserve pnlListImage_Panel(iIndex)
+            ReDim Preserve pbListImage_Image(iIndex)
+            ReDim Preserve pbListImage_Select(iIndex)
+            ReDim Preserve lblListImage_DiscType(iIndex)
+            ReDim Preserve lblListImage_Language(iIndex)
+            ReDim Preserve lblListImageList_Resolution(iIndex)
+            ReDim Preserve lblListImage_Scraper(iIndex)
+        End If
 
         pnlListImage_Panel(iIndex) = New Panel()
         pbListImage_Image(iIndex) = New PictureBox()
@@ -361,18 +393,7 @@ Public Class dlgImgSelect
         lblListImage_Scraper(iIndex).Text = tTag.Image.Scraper
         lblListImage_Scraper(iIndex).TextAlign = ContentAlignment.MiddleCenter
         pbListImage_Image(iIndex).ContextMenuStrip = cmnuListImage
-        If tImage.IsDuplicate Then
-            If tImage.ImageThumb.Image IsNot Nothing Then
-                pbListImage_Image(iIndex).Image = ImageUtils.AddDuplicateStamp(CType(tImage.ImageThumb.Image.Clone, Image))
-            ElseIf tImage.ImageOriginal.Image IsNot Nothing Then
-                pbListImage_Image(iIndex).Image = ImageUtils.AddDuplicateStamp(CType(tImage.ImageOriginal.Image.Clone, Image))
-            Else
-                pbListImage_Image(iIndex).Image = Nothing
-            End If
-        Else
-            pbListImage_Image(iIndex).Image = If(tImage.ImageThumb.Image IsNot Nothing, tImage.ImageThumb.Image,
-                If(tImage.ImageOriginal.Image IsNot Nothing, tImage.ImageOriginal.Image, Nothing))
-        End If
+        SetCardThumbnail(iIndex, tImage)
         pbListImage_Image(iIndex).Location = iListImage_Location_Image
         pbListImage_Image(iIndex).Name = iIndex.ToString
         pbListImage_Image(iIndex).Size = iListImage_Size_Image
@@ -387,13 +408,13 @@ Public Class dlgImgSelect
         pnlListImage_Panel(iIndex).Tag = tTag
         pnlListImage_Panel(iIndex).Top = iListImage_NextTop
 
-        pnlImgSelectMain.Controls.Add(pnlListImage_Panel(iIndex))
         pnlListImage_Panel(iIndex).Controls.Add(pbListImage_Select(iIndex))
         pnlListImage_Panel(iIndex).Controls.Add(pbListImage_Image(iIndex))
         pnlListImage_Panel(iIndex).Controls.Add(lblListImage_DiscType(iIndex))
         pnlListImage_Panel(iIndex).Controls.Add(lblListImage_Language(iIndex))
         pnlListImage_Panel(iIndex).Controls.Add(lblListImageList_Resolution(iIndex))
         pnlListImage_Panel(iIndex).Controls.Add(lblListImage_Scraper(iIndex))
+        pnlImgSelectMain.Controls.Add(pnlListImage_Panel(iIndex))
         pnlListImage_Panel(iIndex).BringToFront()
 
         AddHandler pbListImage_Image(iIndex).DoubleClick, AddressOf pbAnyImage_DoubleClick
@@ -417,6 +438,7 @@ Public Class dlgImgSelect
         AddHandler lblListImage_Scraper(iIndex).MouseDown, AddressOf lblListImage_MouseDown
         AddHandler lblListImage_Scraper(iIndex).MouseEnter, AddressOf lblListImage_MouseEnter
 
+        If IsTvPicker Then Return
         If iListImage_NextLeft + iListImage_Size_Panel.Width + iListImage_DistanceLeft + iListImage_Size_Panel.Width > pnlImgSelectMain.Width - 20 Then
             iListImage_NextLeft = iListImage_DistanceLeft
             iListImage_NextTop = iListImage_NextTop + iListImage_Size_Panel.Height + iListImage_DistanceTop
@@ -562,6 +584,7 @@ Public Class dlgImgSelect
     End Sub
 
     Private Sub CancelImageWorkers()
+        _pickerCancellation.Cancel()
         If bwImgDefaults.IsBusy AndAlso bwImgDefaults.WorkerSupportsCancellation Then bwImgDefaults.CancelAsync()
         If bwImgDownload.IsBusy AndAlso bwImgDownload.WorkerSupportsCancellation Then bwImgDownload.CancelAsync()
     End Sub
@@ -584,7 +607,7 @@ Public Class dlgImgSelect
     End Sub
 
     Private Sub TryCompleteRequestedClose()
-        If Not _closeRequested OrElse bwImgDefaults.IsBusy OrElse bwImgDownload.IsBusy Then Return
+        If Not _closeRequested OrElse ImageWorkersBusy Then Return
 
         _allowClose = True
         DialogResult = _pendingDialogResult
@@ -647,9 +670,15 @@ Public Class dlgImgSelect
     End Sub
 
     Private Sub bwImgDefaults_DoWork(ByVal sender As Object, ByVal e As System.ComponentModel.DoWorkEventArgs) Handles bwImgDefaults.DoWork
-        GetPreferredImages()
-        DownloadDefaultImages()
-        e.Cancel = bwImgDefaults.CancellationPending
+        Try
+            Dim elapsed = Stopwatch.StartNew()
+            GetPreferredImages()
+            logger.Trace("[ImagePicker] Default selection elapsedMs={0}", elapsed.ElapsedMilliseconds)
+            If Not IsTvPicker Then DownloadDefaultImages()
+            e.Cancel = bwImgDefaults.CancellationPending
+        Catch ex As OperationCanceledException When _pickerCancellation.IsCancellationRequested
+            e.Cancel = True
+        End Try
     End Sub
 
     Private Sub bwImgDefaults_RunWorkerCompleted(ByVal sender As Object, ByVal e As System.ComponentModel.RunWorkerCompletedEventArgs) Handles bwImgDefaults.RunWorkerCompleted
@@ -657,14 +686,19 @@ Public Class dlgImgSelect
             logger.Error(e.Error, "[dlgImgSelect] [Default Images]")
             If Not _closeRequested Then ShowImageWorkerError()
         ElseIf Not e.Cancelled AndAlso Not _closeRequested Then
+            Dim elapsed = Stopwatch.StartNew()
             CreateTopImages()
+            logger.Trace("[ImagePicker] Default UI population elapsedMs={0}", elapsed.ElapsedMilliseconds)
 
-            lblStatus.Text = Master.eLang.GetString(954, "(Down)Loading New Images...")
-            pbStatus.Style = ProgressBarStyle.Continuous
-            bwImgDownload.WorkerReportsProgress = True
-            bwImgDownload.WorkerSupportsCancellation = True
-            If Not bwImgDownload.IsBusy Then
-                bwImgDownload.RunWorkerAsync()
+            If IsTvPicker Then
+                lblStatus.Visible = False
+                pbStatus.Visible = False
+            Else
+                lblStatus.Text = Master.eLang.GetString(954, "(Down)Loading New Images...")
+                pbStatus.Style = ProgressBarStyle.Continuous
+                bwImgDownload.WorkerReportsProgress = True
+                bwImgDownload.WorkerSupportsCancellation = True
+                If Not bwImgDownload.IsBusy Then bwImgDownload.RunWorkerAsync()
             End If
         End If
 
@@ -672,7 +706,11 @@ Public Class dlgImgSelect
     End Sub
 
     Private Sub bwImgDownload_DoWork(ByVal sender As Object, ByVal e As System.ComponentModel.DoWorkEventArgs) Handles bwImgDownload.DoWork
-        e.Cancel = DownloadAllImages()
+        Try
+            e.Cancel = DownloadAllImages()
+        Catch ex As OperationCanceledException When _pickerCancellation.IsCancellationRequested
+            e.Cancel = True
+        End Try
     End Sub
 
     Private Sub bwImgDownload_ProgressChanged(ByVal sender As Object, ByVal e As System.ComponentModel.ProgressChangedEventArgs) Handles bwImgDownload.ProgressChanged
@@ -702,40 +740,253 @@ Public Class dlgImgSelect
         TryCompleteRequestedClose()
     End Sub
 
+    Private Sub dlgImgSelect_FormClosed(sender As Object, e As FormClosedEventArgs) Handles Me.FormClosed
+        _pickerCancellation.Dispose()
+    End Sub
+
     Private Sub ClearListImages()
         iListImage_NextLeft = iListImage_DistanceLeft
         iListImage_NextTop = iListImage_DistanceTop
 
-        If pnlImgSelectMain.Controls.Count > 0 Then
-            For iIndex As Integer = 0 To pnlListImage_Panel.Count - 1
-                If pnlListImage_Panel(iIndex) IsNot Nothing Then
-                    If lblListImage_DiscType(iIndex) IsNot Nothing AndAlso pnlListImage_Panel(iIndex).Contains(lblListImage_DiscType(iIndex)) Then
-                        lblListImage_DiscType(iIndex).Dispose()
-                        pnlListImage_Panel(iIndex).Controls.Remove(lblListImage_DiscType(iIndex))
-                    End If
-                    If lblListImage_Language(iIndex) IsNot Nothing AndAlso pnlListImage_Panel(iIndex).Contains(lblListImage_Language(iIndex)) Then
-                        lblListImage_Language(iIndex).Dispose()
-                        pnlListImage_Panel(iIndex).Controls.Remove(lblListImage_Language(iIndex))
-                    End If
-                    If lblListImageList_Resolution(iIndex) IsNot Nothing AndAlso pnlListImage_Panel(iIndex).Contains(lblListImageList_Resolution(iIndex)) Then
-                        lblListImageList_Resolution(iIndex).Dispose()
-                        pnlListImage_Panel(iIndex).Controls.Remove(lblListImageList_Resolution(iIndex))
-                    End If
-                    If lblListImage_Scraper(iIndex) IsNot Nothing AndAlso pnlListImage_Panel(iIndex).Contains(lblListImage_Scraper(iIndex)) Then
-                        lblListImage_Scraper(iIndex).Dispose()
-                        pnlListImage_Panel(iIndex).Controls.Remove(lblListImage_Scraper(iIndex))
-                    End If
-                    If pbListImage_Image(iIndex) IsNot Nothing AndAlso pnlListImage_Panel(iIndex).Contains(pbListImage_Image(iIndex)) Then
-                        pbListImage_Image(iIndex).Dispose()
-                        pnlListImage_Panel(iIndex).Controls.Remove(pbListImage_Image(iIndex))
-                    End If
-                    If pnlImgSelectMain.Contains(pnlListImage_Panel(iIndex)) Then
-                        pnlListImage_Panel(iIndex).Dispose()
-                        pnlImgSelectMain.Controls.Remove(pnlListImage_Panel(iIndex))
-                    End If
-                End If
+        If IsTvPicker Then
+            For Each index In _visibleCards
+                DisposeCard(index)
+            Next
+            _visibleCards.Clear()
+            _categoryCandidates = Nothing
+            _categoryDefault = Nothing
+            pnlImgSelectMain.AutoScrollMinSize = Size.Empty
+            currListImage = New iTag
+        ElseIf pnlListImage_Panel IsNot Nothing Then
+            For i As Integer = 0 To pnlListImage_Panel.Length - 1
+                DisposeCard(i)
             Next
         End If
+        pnlListImage_Panel = Nothing
+        pbListImage_Image = Nothing
+        pbListImage_Select = Nothing
+        lblListImage_DiscType = Nothing
+        lblListImage_Language = Nothing
+        lblListImageList_Resolution = Nothing
+        lblListImage_Scraper = Nothing
+    End Sub
+
+    Private Sub SetCardThumbnail(index As Integer, art As MediaContainers.Image)
+        Dim picture = pbListImage_Image(index)
+        Dim previous = picture.Image
+        Dim bitmap = If(art.ImageThumb.Image, art.ImageOriginal.Image)
+        picture.Image = If(art.IsDuplicate AndAlso bitmap IsNot Nothing,
+                           ImageUtils.AddDuplicateStamp(bitmap), bitmap)
+        If art.IsDuplicate AndAlso previous IsNot Nothing Then previous.Dispose()
+    End Sub
+
+    Private Sub DisposeCard(index As Integer)
+        Dim card = pnlListImage_Panel(index)
+        If card Is Nothing Then Return
+        If DirectCast(card.Tag, iTag).Image.IsDuplicate AndAlso pbListImage_Image(index).Image IsNot Nothing Then
+            pbListImage_Image(index).Image.Dispose()
+        End If
+        card.Dispose()
+        pnlListImage_Panel(index) = Nothing
+        pbListImage_Image(index) = Nothing
+        pbListImage_Select(index) = Nothing
+        lblListImage_DiscType(index) = Nothing
+        lblListImage_Language(index) = Nothing
+        lblListImageList_Resolution(index) = Nothing
+        lblListImage_Scraper(index) = Nothing
+    End Sub
+
+    Private Sub OpenThumbnailCategory(tag As iTag)
+        If _closeRequested OrElse _pickerCancellation.IsCancellationRequested Then Return
+        ClearListImages()
+        currListImageSelectedSeason = tag.iSeason
+        currListImageSelectedImageType = tag.ImageType
+        _categoryDefault = tag.Image
+        _categoryCandidates = GetListCandidates(tag).ToList()
+        _categoryStarted = Stopwatch.StartNew()
+        _firstThumbnailReported = False
+        pnlLoading.Visible = False
+        pnlImgSelectMain.AutoScrollPosition = Point.Empty
+
+        Dim last = _categoryCandidates.Count - 1
+        ReDim pnlListImage_Panel(last)
+        ReDim pbListImage_Image(last)
+        ReDim pbListImage_Select(last)
+        ReDim lblListImage_DiscType(last)
+        ReDim lblListImage_Language(last)
+        ReDim lblListImageList_Resolution(last)
+        ReDim lblListImage_Scraper(last)
+        UpdateThumbnailViewport()
+    End Sub
+
+    Private Sub ThumbnailViewportChanged(sender As Object, e As EventArgs) Handles pnlImgSelectMain.Scroll, pnlImgSelectMain.MouseWheel
+        If Not IsTvPicker OrElse _categoryCandidates Is Nothing OrElse _viewportScheduled OrElse
+            _closeRequested OrElse Not IsHandleCreated Then Return
+        _viewportScheduled = True
+        BeginInvoke(New MethodInvoker(
+            Sub()
+                _viewportScheduled = False
+                UpdateThumbnailViewport()
+            End Sub))
+    End Sub
+
+    Private Sub UpdateThumbnailViewport()
+        If _categoryCandidates Is Nothing OrElse _closeRequested OrElse _pickerCancellation.IsCancellationRequested OrElse IsDisposed Then Return
+
+        Dim count = _categoryCandidates.Count
+        Dim strideX = iListImage_Size_Panel.Width + iListImage_DistanceLeft
+        Dim strideY = iListImage_Size_Panel.Height + iListImage_DistanceTop
+        Dim columns = Math.Max(1, (pnlImgSelectMain.ClientSize.Width - 20) \ strideX)
+        Dim rows = (count + columns - 1) \ columns
+        pnlImgSelectMain.AutoScrollMinSize = New Size(0, rows * strideY + iListImage_DistanceTop)
+        Dim offset = pnlImgSelectMain.AutoScrollPosition.Y
+        Dim first = Math.Min(count, Math.Max(0, -offset \ strideY) * columns)
+        Dim visibleEnd = Math.Min(count, ((-offset + Math.Max(1, pnlImgSelectMain.ClientSize.Height) - 1) \ strideY + 1) * columns)
+        Dim prefetchEnd = Math.Min(count, visibleEnd + columns)
+
+        pnlImgSelectMain.SuspendLayout()
+        Try
+            For Each index In _visibleCards.Where(Function(i) i < first OrElse i >= visibleEnd).ToList()
+                DisposeCard(index)
+                _visibleCards.Remove(index)
+            Next
+            For index As Integer = first To visibleEnd - 1
+                Dim item = _categoryCandidates(index)
+                Dim location As New Point(iListImage_DistanceLeft + (index Mod columns) * strideX,
+                                          iListImage_DistanceTop + (index \ columns) * strideY + offset)
+                If _visibleCards.Add(index) Then
+                    iListImage_NextLeft = location.X
+                    iListImage_NextTop = location.Y
+                    AddListImage(item.Image, index, item.ImageType, item.iSeason)
+                    If currListImage.Image Is item.Image AndAlso currListImage.iIndex = index Then SetCardSelected(index, True)
+                Else
+                    pnlListImage_Panel(index).Location = location
+                End If
+            Next
+        Finally
+            pnlImgSelectMain.ResumeLayout()
+        End Try
+
+        ReportFirstThumbnail()
+        Dim wanted = _categoryCandidates.Skip(first).Take(prefetchEnd - first).Select(Function(item) item.Image).ToList()
+        If _categoryDefault IsNot Nothing Then wanted.Insert(visibleEnd - first, _categoryDefault)
+        Dim topPreviews = GetAutomaticTopPreviews().Where(Function(art) Not wanted.Contains(art)).Distinct().ToList()
+        For Each active In _thumbnailLoads
+            If Not wanted.Contains(active.Key) AndAlso Not topPreviews.Contains(active.Key) Then active.Value.Cancellation.Cancel()
+        Next
+        ' Keep one slot free of automatic previews so a newly visible candidate can start promptly.
+        Dim automaticPreviewActive = _thumbnailLoads.Keys.Any(Function(art) topPreviews.Contains(art))
+        For Each art In wanted.Concat(topPreviews)
+            If _thumbnailLoads.Count >= 2 Then Exit For
+            Dim automaticPreview = topPreviews.Contains(art)
+            If automaticPreview AndAlso automaticPreviewActive Then Exit For
+            If Not HasThumbnail(art) AndAlso Not _thumbnailAttempts.Contains(art) AndAlso
+                Not _thumbnailLoads.Keys.Any(Function(active) SharesArtworkSource(art, active)) AndAlso
+                Not SharesArtworkSource(art, _previewing) Then
+                Dim request As New ThumbnailRequest With {
+                    .Cancellation = CancellationTokenSource.CreateLinkedTokenSource(_pickerCancellation.Token)
+                }
+                _thumbnailLoads.Add(art, request)
+                request.Completion = LoadThumbnail(art, request.Cancellation)
+                automaticPreviewActive = automaticPreviewActive OrElse automaticPreview
+            End If
+        Next
+    End Sub
+
+    Private Iterator Function GetAutomaticTopPreviews() As IEnumerable(Of MediaContainers.Image)
+        If pnlTopImage_Panel Is Nothing Then Return
+        For Each panel In pnlTopImage_Panel
+            Dim tag = DirectCast(panel.Tag, iTag)
+            Select Case tag.ImageType
+                Case Enums.ModifierType.MainPoster, Enums.ModifierType.AllSeasonsPoster,
+                     Enums.ModifierType.SeasonPoster, Enums.ModifierType.EpisodePoster,
+                     Enums.ModifierType.MainFanart, Enums.ModifierType.AllSeasonsFanart,
+                     Enums.ModifierType.SeasonFanart, Enums.ModifierType.EpisodeFanart,
+                     Enums.ModifierType.MainBanner, Enums.ModifierType.AllSeasonsBanner, Enums.ModifierType.SeasonBanner
+                    Yield tag.Image
+            End Select
+        Next
+    End Function
+
+    Private Shared Function SharesArtworkSource(first As MediaContainers.Image, second As MediaContainers.Image) As Boolean
+        If second Is Nothing Then Return False
+        If first Is second Then Return True
+        Dim paths = {second.CacheThumbPath, second.CacheOriginalPath, second.LocalFilePath}
+        Return {first.CacheThumbPath, first.CacheOriginalPath, first.LocalFilePath}.
+            Any(Function(path) Not String.IsNullOrEmpty(path) AndAlso paths.Contains(path, StringComparer.OrdinalIgnoreCase))
+    End Function
+
+    Private Shared Function HasThumbnail(art As MediaContainers.Image) As Boolean
+        Return art.ImageThumb.Image IsNot Nothing OrElse art.ImageOriginal.Image IsNot Nothing
+    End Function
+
+    Private Async Function LoadThumbnail(art As MediaContainers.Image, request As CancellationTokenSource) As Task
+        Dim input = art.CreatePickerInput()
+        Dim timing As New MediaContainers.Image.PickerLoadTiming()
+        Dim content = tContentType
+        Dim loaded As Boolean
+        Try
+            loaded = Await Task.Run(Function() input.LoadForPicker(content, False, True, request.Token, timing))
+        Catch ex As OperationCanceledException When request.IsCancellationRequested
+        Catch ex As Exception
+            logger.Warn("[ImagePicker] Candidate thumbnail failed: {0}", ex.GetBaseException().GetType().Name)
+        End Try
+
+        Dim cancelled = request.IsCancellationRequested
+        art.CompletePickerInput(input, loaded AndAlso Not _closeRequested AndAlso Not _pickerCancellation.IsCancellationRequested)
+        _thumbnailLoads.Remove(art)
+        request.Dispose()
+        If Not cancelled OrElse loaded Then _thumbnailAttempts.Add(art)
+        If Not _closeRequested AndAlso Not _pickerCancellation.IsCancellationRequested Then
+            If loaded Then RefreshLoadedThumbnail(art)
+            UpdateThumbnailViewport()
+        End If
+        TryCompleteRequestedClose()
+    End Function
+
+    Private Sub RefreshLoadedThumbnail(art As MediaContainers.Image)
+        If _categoryCandidates IsNot Nothing Then
+            For Each index In _visibleCards
+                Dim item = _categoryCandidates(index)
+                If item.Image IsNot art Then Continue For
+                SetCardThumbnail(index, art)
+                Dim tag = CreateImageTag(art, item.ImageType, item.iSeason, index, loadThumbnail:=False)
+                lblListImageList_Resolution(index).Text = tag.strResolution
+                pnlListImage_Panel(index).Tag = tag
+                For Each control As Control In pnlListImage_Panel(index).Controls
+                    control.Tag = tag
+                Next
+                If currListImage.Image Is art AndAlso currListImage.iIndex = index Then currListImage = tag
+            Next
+        End If
+        For Each panel In pnlTopImages.Controls.Cast(Of Control)().Concat(pnlSubImages.Controls.Cast(Of Control)())
+            If Not TypeOf panel.Tag Is iTag Then Continue For
+            Dim tag = DirectCast(panel.Tag, iTag)
+            If tag.Image IsNot art Then Continue For
+            tag = CreateImageTag(art, tag.ImageType, tag.iSeason, tag.iIndex, loadThumbnail:=False)
+            Dim index = Integer.Parse(panel.Name)
+            panel.Tag = tag
+            If panel.Parent Is pnlTopImages Then
+                lblTopImage_Resolution(index).Text = tag.strResolution
+                lblTopImage_Resolution(index).Tag = tag
+                lblTopImage_Title(index).Tag = tag
+                pbTopImage_Image(index).Tag = tag
+                pbTopImage_Image(index).Image = If(art.ImageThumb.Image, art.ImageOriginal.Image)
+            Else
+                lblSubImage_Resolution(index).Text = tag.strResolution
+                lblSubImage_Resolution(index).Tag = tag
+                lblSubImage_Title(index).Tag = tag
+                pbSubImage_Image(index).Tag = tag
+                pbSubImage_Image(index).Image = If(art.ImageThumb.Image, art.ImageOriginal.Image)
+            End If
+        Next
+    End Sub
+
+    Private Sub ReportFirstThumbnail()
+        If _firstThumbnailReported OrElse Not _visibleCards.Any(Function(index) HasThumbnail(_categoryCandidates(index).Image)) Then Return
+        _firstThumbnailReported = True
+        logger.Trace("[ImagePicker] First visible candidate thumbnail type={0}; candidates={1}; elapsedMs={2}",
+                     currListImageSelectedImageType, _categoryCandidates.Count, _categoryStarted.ElapsedMilliseconds)
     End Sub
 
     Private Sub ClearSubImages()
@@ -779,6 +1030,15 @@ Public Class dlgImgSelect
     End Sub
 
     Private Sub cmnuListImageSelectAll_Click(sender As Object, e As EventArgs) Handles cmnuListImageSelectAll.Click
+        If IsTvPicker Then
+            If _categoryCandidates Is Nothing Then Return
+            ' Cards were inserted at the front, so Select All visited them in reverse order.
+            For i As Integer = _categoryCandidates.Count - 1 To 0 Step -1
+                Dim item = _categoryCandidates(i)
+                SetImage(CreateImageTag(item.Image, item.ImageType, item.iSeason, i, loadThumbnail:=False))
+            Next
+            Return
+        End If
         For Each tPanel As Panel In pnlImgSelectMain.Controls
             Dim tImage As iTag = DirectCast(tPanel.Tag, iTag)
             SetImage(tImage)
@@ -1052,13 +1312,13 @@ Public Class dlgImgSelect
         End Select
     End Sub
 
-    Private Function CreateImageTag(ByRef tImage As MediaContainers.Image, ByVal ModifierType As Enums.ModifierType, Optional ByVal iSeason As Integer = -2, Optional ByVal iIndex As Integer = -1) As iTag
+    Private Function CreateImageTag(ByRef tImage As MediaContainers.Image, ByVal ModifierType As Enums.ModifierType, Optional ByVal iSeason As Integer = -2, Optional ByVal iIndex As Integer = -1, Optional loadThumbnail As Boolean = True) As iTag
         Dim nTag As New iTag
 
         nTag.Image = tImage
         nTag.ImageType = ModifierType
 
-        tImage.LoadAndCache(tContentType, False, True)
+        If loadThumbnail AndAlso Not IsTvPicker Then tImage.LoadAndCache(tContentType, False, True)
 
         'Description
         If tImage IsNot Nothing AndAlso tImage.ImageOriginal IsNot Nothing AndAlso tImage.ImageOriginal.Image IsNot Nothing Then
@@ -1069,8 +1329,10 @@ Public Class dlgImgSelect
                 nTag.strResolution = String.Format("{0}x{1}", tImage.Width, tImage.Height)
             End If
         ElseIf tImage IsNot Nothing AndAlso tImage.ImageThumb IsNot Nothing AndAlso tImage.ImageThumb.Image IsNot Nothing Then
-            Dim imgText As String = String.Empty
-            If CDbl(tImage.Width) = 0 OrElse CDbl(tImage.Height) = 0 Then
+            Dim width As Double
+            Dim height As Double
+            If Not Double.TryParse(tImage.Width, width) OrElse Not Double.TryParse(tImage.Height, height) OrElse
+                width = 0 OrElse height = 0 Then
                 nTag.strResolution = String.Concat("unknown", Environment.NewLine, tImage.LongLang)
             Else
                 nTag.strResolution = String.Format("{0}x{1}", tImage.Width, tImage.Height)
@@ -1123,57 +1385,69 @@ Public Class dlgImgSelect
     End Function
 
     Private Sub CreateListImages(ByVal tTag As iTag)
-        ClearListImages()
+        If IsTvPicker Then
+            OpenThumbnailCategory(tTag)
+            Return
+        End If
+        Dim elapsed = Stopwatch.StartNew()
+        pnlImgSelectMain.SuspendLayout()
+        Try
+            ClearListImages()
 
-        currListImageSelectedSeason = tTag.iSeason
-        currListImageSelectedImageType = tTag.ImageType
+            currListImageSelectedSeason = tTag.iSeason
+            currListImageSelectedImageType = tTag.ImageType
 
-        pnlLoading.Visible = True
+            pnlLoading.Visible = True
 
-        Select Case tTag.ImageType
-            Case Enums.ModifierType.AllSeasonsBanner
-                If LoadedMainBanner AndAlso LoadedSeasonBanner Then FillListImages(tTag)
-            Case Enums.ModifierType.AllSeasonsFanart
-                If LoadedMainFanart AndAlso LoadedSeasonFanart Then FillListImages(tTag)
-            Case Enums.ModifierType.AllSeasonsLandscape
-                If LoadedMainLandscape AndAlso LoadedSeasonLandscape Then FillListImages(tTag)
-            Case Enums.ModifierType.AllSeasonsPoster
-                If LoadedMainPoster AndAlso LoadedSeasonPoster Then FillListImages(tTag)
-            Case Enums.ModifierType.EpisodeFanart
-                If LoadedMainFanart AndAlso LoadedEpisodeFanart Then FillListImages(tTag)
-            Case Enums.ModifierType.EpisodePoster
-                If LoadedEpisodePoster Then FillListImages(tTag)
-            Case Enums.ModifierType.MainBanner
-                If LoadedMainBanner Then FillListImages(tTag)
-            Case Enums.ModifierType.MainCharacterArt
-                If LoadedMainCharacterArt Then FillListImages(tTag)
-            Case Enums.ModifierType.MainClearArt
-                If LoadedMainClearArt Then FillListImages(tTag)
-            Case Enums.ModifierType.MainClearLogo
-                If LoadedMainClearLogo Then FillListImages(tTag)
-            Case Enums.ModifierType.MainDiscArt
-                If LoadedMainDiscArt Then FillListImages(tTag)
-            Case Enums.ModifierType.MainExtrafanarts
-                If LoadedMainFanart Then FillListImages(tTag)
-            Case Enums.ModifierType.MainExtrathumbs
-                If LoadedMainFanart Then FillListImages(tTag)
-            Case Enums.ModifierType.MainFanart
-                If LoadedMainFanart Then FillListImages(tTag)
-            Case Enums.ModifierType.MainKeyart
-                If LoadedMainKeyart Then FillListImages(tTag)
-            Case Enums.ModifierType.MainLandscape
-                If LoadedMainLandscape Then FillListImages(tTag)
-            Case Enums.ModifierType.MainPoster
-                If LoadedMainPoster Then FillListImages(tTag)
-            Case Enums.ModifierType.SeasonBanner
-                If LoadedSeasonBanner Then FillListImages(tTag)
-            Case Enums.ModifierType.SeasonFanart
-                If LoadedMainFanart AndAlso LoadedSeasonFanart Then FillListImages(tTag)
-            Case Enums.ModifierType.SeasonLandscape
-                If LoadedSeasonLandscape Then FillListImages(tTag)
-            Case Enums.ModifierType.SeasonPoster
-                If LoadedSeasonPoster Then FillListImages(tTag)
-        End Select
+            Select Case tTag.ImageType
+                Case Enums.ModifierType.AllSeasonsBanner
+                    If LoadedMainBanner AndAlso LoadedSeasonBanner Then FillListImages(tTag)
+                Case Enums.ModifierType.AllSeasonsFanart
+                    If LoadedMainFanart AndAlso LoadedSeasonFanart Then FillListImages(tTag)
+                Case Enums.ModifierType.AllSeasonsLandscape
+                    If LoadedMainLandscape AndAlso LoadedSeasonLandscape Then FillListImages(tTag)
+                Case Enums.ModifierType.AllSeasonsPoster
+                    If LoadedMainPoster AndAlso LoadedSeasonPoster Then FillListImages(tTag)
+                Case Enums.ModifierType.EpisodeFanart
+                    If LoadedMainFanart AndAlso LoadedEpisodeFanart Then FillListImages(tTag)
+                Case Enums.ModifierType.EpisodePoster
+                    If LoadedEpisodePoster Then FillListImages(tTag)
+                Case Enums.ModifierType.MainBanner
+                    If LoadedMainBanner Then FillListImages(tTag)
+                Case Enums.ModifierType.MainCharacterArt
+                    If LoadedMainCharacterArt Then FillListImages(tTag)
+                Case Enums.ModifierType.MainClearArt
+                    If LoadedMainClearArt Then FillListImages(tTag)
+                Case Enums.ModifierType.MainClearLogo
+                    If LoadedMainClearLogo Then FillListImages(tTag)
+                Case Enums.ModifierType.MainDiscArt
+                    If LoadedMainDiscArt Then FillListImages(tTag)
+                Case Enums.ModifierType.MainExtrafanarts
+                    If LoadedMainFanart Then FillListImages(tTag)
+                Case Enums.ModifierType.MainExtrathumbs
+                    If LoadedMainFanart Then FillListImages(tTag)
+                Case Enums.ModifierType.MainFanart
+                    If LoadedMainFanart Then FillListImages(tTag)
+                Case Enums.ModifierType.MainKeyart
+                    If LoadedMainKeyart Then FillListImages(tTag)
+                Case Enums.ModifierType.MainLandscape
+                    If LoadedMainLandscape Then FillListImages(tTag)
+                Case Enums.ModifierType.MainPoster
+                    If LoadedMainPoster Then FillListImages(tTag)
+                Case Enums.ModifierType.SeasonBanner
+                    If LoadedSeasonBanner Then FillListImages(tTag)
+                Case Enums.ModifierType.SeasonFanart
+                    If LoadedMainFanart AndAlso LoadedSeasonFanart Then FillListImages(tTag)
+                Case Enums.ModifierType.SeasonLandscape
+                    If LoadedSeasonLandscape Then FillListImages(tTag)
+                Case Enums.ModifierType.SeasonPoster
+                    If LoadedSeasonPoster Then FillListImages(tTag)
+            End Select
+        Finally
+            pnlImgSelectMain.ResumeLayout()
+            logger.Trace("[ImagePicker] Candidate UI population content={0}; type={1}; items={2}; elapsedMs={3}",
+                         tContentType, tTag.ImageType, pnlImgSelectMain.Controls.Count, elapsed.ElapsedMilliseconds)
+        End Try
     End Sub
 
     Private Sub CreateSubImages()
@@ -1353,19 +1627,24 @@ Public Class dlgImgSelect
     End Sub
 
     Private Sub DeselectAllListImages()
-        If pnlListImage_Panel IsNot Nothing Then
-            For i As Integer = 0 To pnlListImage_Panel.Count - 1
-                pnlListImage_Panel(i).BackColor = Color.White
-                lblListImage_DiscType(i).BackColor = Color.White
-                lblListImage_DiscType(i).ForeColor = Color.Black
-                lblListImage_Language(i).BackColor = Color.White
-                lblListImage_Language(i).ForeColor = Color.Black
-                lblListImageList_Resolution(i).BackColor = Color.White
-                lblListImageList_Resolution(i).ForeColor = Color.Black
-                lblListImage_Scraper(i).BackColor = Color.White
-                lblListImage_Scraper(i).ForeColor = Color.Black
-            Next
-        End If
+        currListImage = New iTag
+        If pnlListImage_Panel Is Nothing Then Return
+        Dim indices As IEnumerable(Of Integer) = If(IsTvPicker, _visibleCards.AsEnumerable(),
+                                                    Enumerable.Range(0, pnlListImage_Panel.Length))
+        For Each index In indices
+            SetCardSelected(index, False)
+        Next
+    End Sub
+
+    Private Sub SetCardSelected(index As Integer, selected As Boolean)
+        Dim background = If(selected, Color.Gray, Color.White)
+        Dim foreground = If(selected, Color.White, Color.Black)
+        pnlListImage_Panel(index).BackColor = background
+        For Each label In {lblListImage_DiscType(index), lblListImage_Language(index),
+                           lblListImageList_Resolution(index), lblListImage_Scraper(index)}
+            label.BackColor = background
+            label.ForeColor = foreground
+        Next
     End Sub
 
     Private Sub DeselectAllSubImages()
@@ -1412,7 +1691,7 @@ Public Class dlgImgSelect
 
         CancelImageWorkers()
 
-        While bwImgDefaults.IsBusy OrElse bwImgDownload.IsBusy
+        While ImageWorkersBusy
             Application.DoEvents()
             Threading.Thread.Sleep(50)
         End While
@@ -1465,29 +1744,9 @@ Public Class dlgImgSelect
     End Sub
 
     Private Sub DoSelectListImage(ByVal iIndex As Integer, ByVal tTag As iTag)
-        For i As Integer = 0 To pnlListImage_Panel.Count - 1
-            pnlListImage_Panel(i).BackColor = Color.White
-            lblListImage_DiscType(i).BackColor = Color.White
-            lblListImage_DiscType(i).ForeColor = Color.Black
-            lblListImage_Language(i).BackColor = Color.White
-            lblListImage_Language(i).ForeColor = Color.Black
-            lblListImageList_Resolution(i).BackColor = Color.White
-            lblListImageList_Resolution(i).ForeColor = Color.Black
-            lblListImage_Scraper(i).BackColor = Color.White
-            lblListImage_Scraper(i).ForeColor = Color.Black
-        Next
-
-        pnlListImage_Panel(iIndex).BackColor = Color.Gray
-        lblListImage_DiscType(iIndex).BackColor = Color.Gray
-        lblListImage_DiscType(iIndex).ForeColor = Color.White
-        lblListImage_Language(iIndex).BackColor = Color.Gray
-        lblListImage_Language(iIndex).ForeColor = Color.White
-        lblListImageList_Resolution(iIndex).BackColor = Color.Gray
-        lblListImageList_Resolution(iIndex).ForeColor = Color.White
-        lblListImage_Scraper(iIndex).BackColor = Color.Gray
-        lblListImage_Scraper(iIndex).ForeColor = Color.White
+        DeselectAllListImages()
+        SetCardSelected(iIndex, True)
         currListImage = tTag
-        'SetImage(tTag)
     End Sub
 
     Private Sub DoSelectSubImage(ByVal iIndex As Integer, ByVal tTag As iTag)
@@ -1572,14 +1831,7 @@ Public Class dlgImgSelect
 
         'Main Posters
         If DoMainPoster OrElse DoAllSeasonsPoster Then
-            For Each tImg As MediaContainers.Image In tSearchResultsContainer.MainPosters
-                tImg.LoadAndCache(tContentType, False, True)
-                If bwImgDownload.CancellationPending Then
-                    Return True
-                End If
-                bwImgDownload.ReportProgress(iProgress, "progress")
-                iProgress += 1
-            Next
+            DownloadCandidates(tSearchResultsContainer.MainPosters, "main posters", iProgress)
         End If
         LoadedMainPoster = True
         bwImgDownload.ReportProgress(iProgress, Enums.ModifierType.AllSeasonsPoster)
@@ -1587,28 +1839,14 @@ Public Class dlgImgSelect
 
         'Main Keyarts
         If DoMainKeyart Then
-            For Each tImg As MediaContainers.Image In tSearchResultsContainer.MainKeyarts
-                tImg.LoadAndCache(tContentType, False, True)
-                If bwImgDownload.CancellationPending Then
-                    Return True
-                End If
-                bwImgDownload.ReportProgress(iProgress, "progress")
-                iProgress += 1
-            Next
+            DownloadCandidates(tSearchResultsContainer.MainKeyarts, "keyart", iProgress)
         End If
         LoadedMainKeyart = True
         bwImgDownload.ReportProgress(iProgress, Enums.ModifierType.MainKeyart)
 
         'Main Banners
         If DoMainBanner OrElse DoAllSeasonsBanner Then
-            For Each tImg As MediaContainers.Image In tSearchResultsContainer.MainBanners
-                tImg.LoadAndCache(tContentType, False, True)
-                If bwImgDownload.CancellationPending Then
-                    Return True
-                End If
-                bwImgDownload.ReportProgress(iProgress, "progress")
-                iProgress += 1
-            Next
+            DownloadCandidates(tSearchResultsContainer.MainBanners, "main banners", iProgress)
         End If
         LoadedMainBanner = True
         bwImgDownload.ReportProgress(iProgress, Enums.ModifierType.AllSeasonsBanner)
@@ -1616,70 +1854,35 @@ Public Class dlgImgSelect
 
         'Main CharacterArts
         If DoMainCharacterArt Then
-            For Each tImg As MediaContainers.Image In tSearchResultsContainer.MainCharacterArts
-                tImg.LoadAndCache(tContentType, False, True)
-                If bwImgDownload.CancellationPending Then
-                    Return True
-                End If
-                bwImgDownload.ReportProgress(iProgress, "progress")
-                iProgress += 1
-            Next
+            DownloadCandidates(tSearchResultsContainer.MainCharacterArts, "character art", iProgress)
         End If
         LoadedMainCharacterArt = True
         bwImgDownload.ReportProgress(iProgress, Enums.ModifierType.MainCharacterArt)
 
         'Main ClearArts
         If DoMainClearArt Then
-            For Each tImg As MediaContainers.Image In tSearchResultsContainer.MainClearArts
-                tImg.LoadAndCache(tContentType, False, True)
-                If bwImgDownload.CancellationPending Then
-                    Return True
-                End If
-                bwImgDownload.ReportProgress(iProgress, "progress")
-                iProgress += 1
-            Next
+            DownloadCandidates(tSearchResultsContainer.MainClearArts, "clear art", iProgress)
         End If
         LoadedMainClearArt = True
         bwImgDownload.ReportProgress(iProgress, Enums.ModifierType.MainClearArt)
 
         'Main ClearLogos
         If DoMainClearLogo Then
-            For Each tImg As MediaContainers.Image In tSearchResultsContainer.MainClearLogos
-                tImg.LoadAndCache(tContentType, False, True)
-                If bwImgDownload.CancellationPending Then
-                    Return True
-                End If
-                bwImgDownload.ReportProgress(iProgress, "progress")
-                iProgress += 1
-            Next
+            DownloadCandidates(tSearchResultsContainer.MainClearLogos, "clear logos", iProgress)
         End If
         LoadedMainClearLogo = True
         bwImgDownload.ReportProgress(iProgress, Enums.ModifierType.MainClearLogo)
 
         'Main Discarts
         If DoMainDiscArt Then
-            For Each tImg As MediaContainers.Image In tSearchResultsContainer.MainDiscArts
-                tImg.LoadAndCache(tContentType, False, True)
-                If bwImgDownload.CancellationPending Then
-                    Return True
-                End If
-                bwImgDownload.ReportProgress(iProgress, "progress")
-                iProgress += 1
-            Next
+            DownloadCandidates(tSearchResultsContainer.MainDiscArts, "disc art", iProgress)
         End If
         LoadedMainDiscArt = True
         bwImgDownload.ReportProgress(iProgress, Enums.ModifierType.MainDiscArt)
 
         'Main Landscapes
         If DoMainLandscape OrElse DoAllSeasonsLandscape Then
-            For Each tImg As MediaContainers.Image In tSearchResultsContainer.MainLandscapes
-                tImg.LoadAndCache(tContentType, False, True)
-                If bwImgDownload.CancellationPending Then
-                    Return True
-                End If
-                bwImgDownload.ReportProgress(iProgress, "progress")
-                iProgress += 1
-            Next
+            DownloadCandidates(tSearchResultsContainer.MainLandscapes, "main landscapes", iProgress)
         End If
         LoadedMainLandscape = True
         bwImgDownload.ReportProgress(iProgress, Enums.ModifierType.AllSeasonsLandscape)
@@ -1687,14 +1890,7 @@ Public Class dlgImgSelect
 
         'Main Fanarts
         If DoMainFanart OrElse DoMainExtrafanarts OrElse DoMainExtrathumbs OrElse DoAllSeasonsFanart OrElse DoEpisodeFanart OrElse DoSeasonFanart Then
-            For Each tImg As MediaContainers.Image In tSearchResultsContainer.MainFanarts
-                tImg.LoadAndCache(tContentType, False, True)
-                If bwImgDownload.CancellationPending Then
-                    Return True
-                End If
-                bwImgDownload.ReportProgress(iProgress, "progress")
-                iProgress += 1
-            Next
+            DownloadCandidates(tSearchResultsContainer.MainFanarts, "main fanarts", iProgress)
         End If
         LoadedMainFanart = True
         bwImgDownload.ReportProgress(iProgress, Enums.ModifierType.AllSeasonsFanart)
@@ -1706,14 +1902,7 @@ Public Class dlgImgSelect
 
         'Season Banners
         If DoSeasonBanner OrElse DoAllSeasonsBanner Then
-            For Each tImg As MediaContainers.Image In tSearchResultsContainer.SeasonBanners.Where(Function(f) If(Not DoOnlySeason = -2, f.Season = DoOnlySeason, Not f.Season = DoOnlySeason))
-                tImg.LoadAndCache(tContentType, False, True)
-                If bwImgDownload.CancellationPending Then
-                    Return True
-                End If
-                bwImgDownload.ReportProgress(iProgress, "progress")
-                iProgress += 1
-            Next
+            DownloadCandidates(tSearchResultsContainer.SeasonBanners.Where(Function(f) If(Not DoOnlySeason = -2, f.Season = DoOnlySeason, Not f.Season = DoOnlySeason)), "season banners", iProgress)
         End If
         LoadedSeasonBanner = True
         bwImgDownload.ReportProgress(iProgress, Enums.ModifierType.AllSeasonsBanner)
@@ -1721,14 +1910,7 @@ Public Class dlgImgSelect
 
         'Season Fanarts
         If DoSeasonFanart OrElse DoAllSeasonsFanart Then
-            For Each tImg As MediaContainers.Image In tSearchResultsContainer.SeasonFanarts.Where(Function(f) If(Not DoOnlySeason = -2, f.Season = DoOnlySeason, Not f.Season = DoOnlySeason))
-                tImg.LoadAndCache(tContentType, False, True)
-                If bwImgDownload.CancellationPending Then
-                    Return True
-                End If
-                bwImgDownload.ReportProgress(iProgress, "progress")
-                iProgress += 1
-            Next
+            DownloadCandidates(tSearchResultsContainer.SeasonFanarts.Where(Function(f) If(Not DoOnlySeason = -2, f.Season = DoOnlySeason, Not f.Season = DoOnlySeason)), "season fanarts", iProgress)
         End If
         LoadedSeasonFanart = True
         bwImgDownload.ReportProgress(iProgress, Enums.ModifierType.AllSeasonsFanart)
@@ -1736,14 +1918,7 @@ Public Class dlgImgSelect
 
         'Season Landscapes
         If DoSeasonLandscape OrElse DoAllSeasonsLandscape Then
-            For Each tImg As MediaContainers.Image In tSearchResultsContainer.SeasonLandscapes.Where(Function(f) If(Not DoOnlySeason = -2, f.Season = DoOnlySeason, Not f.Season = DoOnlySeason))
-                tImg.LoadAndCache(tContentType, False, True)
-                If bwImgDownload.CancellationPending Then
-                    Return True
-                End If
-                bwImgDownload.ReportProgress(iProgress, "progress")
-                iProgress += 1
-            Next
+            DownloadCandidates(tSearchResultsContainer.SeasonLandscapes.Where(Function(f) If(Not DoOnlySeason = -2, f.Season = DoOnlySeason, Not f.Season = DoOnlySeason)), "season landscapes", iProgress)
         End If
         LoadedSeasonLandscape = True
         bwImgDownload.ReportProgress(iProgress, Enums.ModifierType.AllSeasonsLandscape)
@@ -1751,14 +1926,7 @@ Public Class dlgImgSelect
 
         'Season Posters
         If DoSeasonPoster OrElse DoAllSeasonsPoster Then
-            For Each tImg As MediaContainers.Image In tSearchResultsContainer.SeasonPosters.Where(Function(f) If(Not DoOnlySeason = -2, f.Season = DoOnlySeason, Not f.Season = DoOnlySeason))
-                tImg.LoadAndCache(tContentType, False, True)
-                If bwImgDownload.CancellationPending Then
-                    Return True
-                End If
-                bwImgDownload.ReportProgress(iProgress, "progress")
-                iProgress += 1
-            Next
+            DownloadCandidates(tSearchResultsContainer.SeasonPosters.Where(Function(f) If(Not DoOnlySeason = -2, f.Season = DoOnlySeason, Not f.Season = DoOnlySeason)), "season posters", iProgress)
         End If
         LoadedSeasonPoster = True
         bwImgDownload.ReportProgress(iProgress, Enums.ModifierType.AllSeasonsPoster)
@@ -1766,28 +1934,14 @@ Public Class dlgImgSelect
 
         'Episode Fanarts
         If DoEpisodeFanart Then
-            For Each tImg As MediaContainers.Image In tSearchResultsContainer.EpisodeFanarts
-                tImg.LoadAndCache(tContentType, False, True)
-                If bwImgDownload.CancellationPending Then
-                    Return True
-                End If
-                bwImgDownload.ReportProgress(iProgress, "progress")
-                iProgress += 1
-            Next
+            DownloadCandidates(tSearchResultsContainer.EpisodeFanarts, "episode fanarts", iProgress)
         End If
         LoadedEpisodeFanart = True
         bwImgDownload.ReportProgress(iProgress, Enums.ModifierType.EpisodeFanart)
 
         'Episode Posters
         If DoEpisodePoster Then
-            For Each tImg As MediaContainers.Image In tSearchResultsContainer.EpisodePosters
-                tImg.LoadAndCache(tContentType, False, True)
-                If bwImgDownload.CancellationPending Then
-                    Return True
-                End If
-                bwImgDownload.ReportProgress(iProgress, "progress")
-                iProgress += 1
-            Next
+            DownloadCandidates(tSearchResultsContainer.EpisodePosters, "episode posters", iProgress)
         End If
         LoadedEpisodePoster = True
         bwImgDownload.ReportProgress(iProgress, Enums.ModifierType.EpisodePoster)
@@ -1795,276 +1949,268 @@ Public Class dlgImgSelect
         Return False
     End Function
 
+    Private Sub DownloadCandidates(images As IEnumerable(Of MediaContainers.Image), group As String, ByRef progress As Integer)
+        Dim candidates = images.ToList()
+        If candidates.Count = 0 Then Return
+        Dim elapsed = Stopwatch.StartNew()
+        Dim totals As New MediaContainers.Image.PickerLoadTiming
+        Dim nextProgress = progress
+        Dim progressLock As New Object
+        Dim token = _pickerCancellation.Token
+
+        ' TV categories can overlap two independent transfers. Shared cache destinations and
+        ' duplicate objects retain their original sequential load and write order.
+        Dim tv = tContentType = Enums.ContentType.TV OrElse tContentType = Enums.ContentType.TVShow OrElse
+                 tContentType = Enums.ContentType.TVSeason OrElse tContentType = Enums.ContentType.TVEpisode
+        Dim cachePaths As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        Dim independent = tv AndAlso candidates.Count > 1 AndAlso candidates.Distinct().Count() = candidates.Count AndAlso
+            candidates.SelectMany(Function(image) {image.CacheThumbPath, image.CacheOriginalPath}).
+                Where(Function(path) Not String.IsNullOrEmpty(path)).All(Function(path) cachePaths.Add(path))
+        Dim load As Action(Of MediaContainers.Image) =
+            Sub(image)
+                Dim timing As New MediaContainers.Image.PickerLoadTiming
+                image.LoadForPicker(tContentType, False, True, token, timing)
+                SyncLock progressLock
+                    totals.NetworkTicks += timing.NetworkTicks
+                    totals.ReadTicks += timing.ReadTicks
+                    totals.WriteTicks += timing.WriteTicks
+                    totals.DecodeTicks += timing.DecodeTicks
+                    totals.NetworkRequests += timing.NetworkRequests
+                    totals.FileReads += timing.FileReads
+                    bwImgDownload.ReportProgress(nextProgress, "progress")
+                    nextProgress += 1
+                End SyncLock
+            End Sub
+
+        If independent Then
+            Threading.Tasks.Parallel.ForEach(candidates, New Threading.Tasks.ParallelOptions With {
+                .MaxDegreeOfParallelism = 2, .CancellationToken = token
+            }, load)
+        Else
+            For Each image In candidates
+                load(image)
+            Next
+        End If
+        progress = nextProgress
+        LogArtworkTiming(group, candidates.Count, totals, elapsed.ElapsedMilliseconds)
+    End Sub
+
+    Private Sub LogArtworkTiming(group As String, count As Integer, timing As MediaContainers.Image.PickerLoadTiming, elapsedMs As Long)
+        Dim msPerTick = 1000.0 / Stopwatch.Frequency
+        logger.Trace("[ImagePicker] Load content={0}; group={1}; items={2}; requests={3}; fileReads={4}; networkMs={5:F1}; cacheReadMs={6:F1}; cacheWriteMs={7:F1}; decodeMs={8:F1}; elapsedMs={9}",
+                     tContentType, group, count, timing.NetworkRequests, timing.FileReads, timing.NetworkTicks * msPerTick,
+                     timing.ReadTicks * msPerTick, timing.WriteTicks * msPerTick, timing.DecodeTicks * msPerTick, elapsedMs)
+    End Sub
+
     Private Sub DownloadDefaultImages()
+        Dim elapsed = Stopwatch.StartNew()
+        Dim timing As New MediaContainers.Image.PickerLoadTiming
+        Dim count As Integer
+        Dim token = _pickerCancellation.Token
 
         'Episode Fanart
         If DoEpisodeFanart Then
             For Each tImg As MediaContainers.EpisodeOrSeasonImagesContainer In Result.Episodes.OrderBy(Function(s) s.Season).OrderBy(Function(e) e.Episode)
-                tImg.Fanart.LoadAndCache(tContentType, False, True)
+                tImg.Fanart.LoadForPicker(tContentType, False, True, token, timing)
+                count += 1
             Next
         End If
 
         'Episode Poster
         If DoEpisodePoster Then
             For Each tImg As MediaContainers.EpisodeOrSeasonImagesContainer In Result.Episodes.OrderBy(Function(s) s.Season).OrderBy(Function(f) f.Episode)
-                tImg.Poster.LoadAndCache(tContentType, False, True)
+                tImg.Poster.LoadForPicker(tContentType, False, True, token, timing)
+                count += 1
             Next
         End If
 
         'Main Banner
         If DoMainBanner OrElse DoAllSeasonsBanner OrElse DoSeasonBanner Then
-            Result.ImagesContainer.Banner.LoadAndCache(tContentType, False, True)
+            Result.ImagesContainer.Banner.LoadForPicker(tContentType, False, True, token, timing)
+            count += 1
         End If
 
         'Main CharacterArt
         If DoMainCharacterArt Then
-            Result.ImagesContainer.CharacterArt.LoadAndCache(tContentType, False, True)
+            Result.ImagesContainer.CharacterArt.LoadForPicker(tContentType, False, True, token, timing)
+            count += 1
         End If
 
         'Main ClearArt
         If DoMainClearArt Then
-            Result.ImagesContainer.ClearArt.LoadAndCache(tContentType, False, True)
+            Result.ImagesContainer.ClearArt.LoadForPicker(tContentType, False, True, token, timing)
+            count += 1
         End If
 
         'Main ClearLogo
         If DoMainClearLogo Then
-            Result.ImagesContainer.ClearLogo.LoadAndCache(tContentType, False, True)
+            Result.ImagesContainer.ClearLogo.LoadForPicker(tContentType, False, True, token, timing)
+            count += 1
         End If
 
         'Main DiscArt
         If DoMainDiscArt Then
-            Result.ImagesContainer.DiscArt.LoadAndCache(tContentType, False, True)
+            Result.ImagesContainer.DiscArt.LoadForPicker(tContentType, False, True, token, timing)
+            count += 1
         End If
 
         'Main Extrafanarts
         If DoMainExtrafanarts Then
             For Each tImg In Result.ImagesContainer.Extrafanarts
-                tImg.LoadAndCache(tContentType, False, True)
+                tImg.LoadForPicker(tContentType, False, True, token, timing)
+                count += 1
             Next
         End If
 
         'Main Extrathumbs
         If DoMainExtrathumbs Then
             For Each tImg In Result.ImagesContainer.Extrathumbs.OrderBy(Function(f) f.Index)
-                tImg.LoadAndCache(tContentType, False, True)
+                tImg.LoadForPicker(tContentType, False, True, token, timing)
+                count += 1
             Next
         End If
 
         'Main Fanart
         If DoMainFanart OrElse DoAllSeasonsFanart OrElse DoEpisodeFanart OrElse DoSeasonFanart Then
-            Result.ImagesContainer.Fanart.LoadAndCache(tContentType, False, True)
+            Result.ImagesContainer.Fanart.LoadForPicker(tContentType, False, True, token, timing)
+            count += 1
         End If
 
         'Main Keyart
         If DoMainKeyart Then
-            Result.ImagesContainer.Keyart.LoadAndCache(tContentType, False, True)
+            Result.ImagesContainer.Keyart.LoadForPicker(tContentType, False, True, token, timing)
+            count += 1
         End If
 
         'Main Landscape
         If DoMainLandscape OrElse DoAllSeasonsLandscape OrElse DoSeasonLandscape Then
-            Result.ImagesContainer.Landscape.LoadAndCache(tContentType, False, True)
+            Result.ImagesContainer.Landscape.LoadForPicker(tContentType, False, True, token, timing)
+            count += 1
         End If
 
         'Main Poster
         If DoMainPoster OrElse DoAllSeasonsPoster OrElse DoEpisodePoster OrElse DoSeasonPoster Then
-            Result.ImagesContainer.Poster.LoadAndCache(tContentType, False, True)
+            Result.ImagesContainer.Poster.LoadForPicker(tContentType, False, True, token, timing)
+            count += 1
         End If
 
         'Season Banner
         If DoSeasonBanner Then
             For Each tImg As MediaContainers.EpisodeOrSeasonImagesContainer In Result.Seasons.OrderBy(Function(s) s.Season)
-                tImg.Banner.LoadAndCache(tContentType, False, True)
+                tImg.Banner.LoadForPicker(tContentType, False, True, token, timing)
+                count += 1
             Next
         End If
 
         'Season Fanart
         If DoSeasonFanart Then
             For Each tImg As MediaContainers.EpisodeOrSeasonImagesContainer In Result.Seasons.OrderBy(Function(s) s.Season)
-                tImg.Fanart.LoadAndCache(tContentType, False, True)
+                tImg.Fanart.LoadForPicker(tContentType, False, True, token, timing)
+                count += 1
             Next
         End If
 
         'Season Landscape
         If DoSeasonLandscape Then
             For Each tImg As MediaContainers.EpisodeOrSeasonImagesContainer In Result.Seasons.OrderBy(Function(s) s.Season)
-                tImg.Landscape.LoadAndCache(tContentType, False, True)
+                tImg.Landscape.LoadForPicker(tContentType, False, True, token, timing)
+                count += 1
             Next
         End If
 
         'Season Poster
         If DoSeasonPoster Then
             For Each tImg As MediaContainers.EpisodeOrSeasonImagesContainer In Result.Seasons.OrderBy(Function(s) s.Season)
-                tImg.Poster.LoadAndCache(tContentType, False, True)
+                tImg.Poster.LoadForPicker(tContentType, False, True, token, timing)
+                count += 1
             Next
         End If
+        LogArtworkTiming("defaults", count, timing, elapsed.ElapsedMilliseconds)
     End Sub
 
     Private Sub FillListImages(ByRef tTag As iTag)
-        Dim iCount As Integer = 0
-        Dim timing = If(tContentType = Enums.ContentType.Movie AndAlso logger.IsTraceEnabled, Diagnostics.Stopwatch.StartNew(), Nothing)
-
+        Dim timing = If(tContentType = Enums.ContentType.Movie AndAlso logger.IsTraceEnabled, Stopwatch.StartNew(), Nothing)
         pnlLoading.Visible = False
-
-        Select Case tTag.ImageType
-            Case Enums.ModifierType.AllSeasonsBanner
-                iCount = 0
-                For Each tImage As MediaContainers.Image In tSearchResultsContainer.SeasonBanners.Where(Function(f) f.Season = -1)
-                    AddListImage(tImage, iCount, Enums.ModifierType.AllSeasonsBanner)
-                    iCount += 1
-                Next
-                For Each tImage As MediaContainers.Image In tSearchResultsContainer.MainBanners
-                    AddListImage(tImage, iCount, Enums.ModifierType.AllSeasonsBanner, -1)
-                    iCount += 1
-                Next
-            Case Enums.ModifierType.AllSeasonsFanart
-                iCount = 0
-                For Each tImage As MediaContainers.Image In tSearchResultsContainer.SeasonFanarts.Where(Function(f) f.Season = -1)
-                    AddListImage(tImage, iCount, Enums.ModifierType.AllSeasonsFanart)
-                    iCount += 1
-                Next
-                For Each tImage As MediaContainers.Image In tSearchResultsContainer.MainFanarts
-                    AddListImage(tImage, iCount, Enums.ModifierType.AllSeasonsFanart, -1)
-                    iCount += 1
-                Next
-            Case Enums.ModifierType.AllSeasonsLandscape
-                iCount = 0
-                For Each tImage As MediaContainers.Image In tSearchResultsContainer.SeasonLandscapes.Where(Function(f) f.Season = -1)
-                    AddListImage(tImage, iCount, Enums.ModifierType.AllSeasonsLandscape)
-                    iCount += 1
-                Next
-                For Each tImage As MediaContainers.Image In tSearchResultsContainer.MainLandscapes
-                    AddListImage(tImage, iCount, Enums.ModifierType.AllSeasonsLandscape, -1)
-                    iCount += 1
-                Next
-            Case Enums.ModifierType.AllSeasonsPoster
-                iCount = 0
-                For Each tImage As MediaContainers.Image In tSearchResultsContainer.SeasonPosters.Where(Function(f) f.Season = -1)
-                    AddListImage(tImage, iCount, Enums.ModifierType.AllSeasonsPoster)
-                    iCount += 1
-                Next
-                For Each tImage As MediaContainers.Image In tSearchResultsContainer.MainPosters
-                    AddListImage(tImage, iCount, Enums.ModifierType.AllSeasonsPoster, -1)
-                    iCount += 1
-                Next
-            Case Enums.ModifierType.EpisodeFanart
-                iCount = 0
-                For Each tImage As MediaContainers.Image In tSearchResultsContainer.EpisodeFanarts
-                    AddListImage(tImage, iCount, Enums.ModifierType.EpisodeFanart)
-                    iCount += 1
-                Next
-                For Each tImage As MediaContainers.Image In tSearchResultsContainer.MainFanarts
-                    AddListImage(tImage, iCount, Enums.ModifierType.EpisodeFanart)
-                    iCount += 1
-                Next
-            Case Enums.ModifierType.EpisodePoster
-                iCount = 0
-                For Each tImage As MediaContainers.Image In tSearchResultsContainer.EpisodePosters
-                    AddListImage(tImage, iCount, Enums.ModifierType.EpisodePoster)
-                    iCount += 1
-                Next
-            Case Enums.ModifierType.MainBanner
-                iCount = 0
-                For Each tImage As MediaContainers.Image In tSearchResultsContainer.MainBanners
-                    AddListImage(tImage, iCount, Enums.ModifierType.MainBanner)
-                    iCount += 1
-                Next
-            Case Enums.ModifierType.MainCharacterArt
-                iCount = 0
-                For Each tImage As MediaContainers.Image In tSearchResultsContainer.MainCharacterArts
-                    AddListImage(tImage, iCount, Enums.ModifierType.MainCharacterArt)
-                    iCount += 1
-                Next
-            Case Enums.ModifierType.MainClearArt
-                iCount = 0
-                For Each tImage As MediaContainers.Image In tSearchResultsContainer.MainClearArts
-                    AddListImage(tImage, iCount, Enums.ModifierType.MainClearArt)
-                    iCount += 1
-                Next
-            Case Enums.ModifierType.MainClearLogo
-                iCount = 0
-                For Each tImage As MediaContainers.Image In tSearchResultsContainer.MainClearLogos
-                    AddListImage(tImage, iCount, Enums.ModifierType.MainClearLogo)
-                    iCount += 1
-                Next
-            Case Enums.ModifierType.MainDiscArt
-                iCount = 0
-                For Each tImage As MediaContainers.Image In tSearchResultsContainer.MainDiscArts
-                    AddListImage(tImage, iCount, Enums.ModifierType.MainDiscArt)
-                    iCount += 1
-                Next
-            Case Enums.ModifierType.MainExtrafanarts
-                iCount = 0
-                For Each tImage As MediaContainers.Image In tSearchResultsContainer.MainFanarts
-                    AddListImage(tImage, iCount, Enums.ModifierType.MainExtrafanarts)
-                    iCount += 1
-                Next
-            Case Enums.ModifierType.MainExtrathumbs
-                iCount = 0
-                For Each tImage As MediaContainers.Image In tSearchResultsContainer.MainFanarts
-                    AddListImage(tImage, iCount, Enums.ModifierType.MainExtrathumbs)
-                    iCount += 1
-                Next
-            Case Enums.ModifierType.MainFanart
-                iCount = 0
-                For Each tImage As MediaContainers.Image In tSearchResultsContainer.MainFanarts
-                    AddListImage(tImage, iCount, Enums.ModifierType.MainFanart)
-                    iCount += 1
-                Next
-            Case Enums.ModifierType.MainKeyart
-                iCount = 0
-                For Each tImage As MediaContainers.Image In tSearchResultsContainer.MainKeyarts
-                    AddListImage(tImage, iCount, Enums.ModifierType.MainKeyart)
-                    iCount += 1
-                Next
-            Case Enums.ModifierType.MainLandscape
-                iCount = 0
-                For Each tImage As MediaContainers.Image In tSearchResultsContainer.MainLandscapes
-                    AddListImage(tImage, iCount, Enums.ModifierType.MainLandscape)
-                    iCount += 1
-                Next
-            Case Enums.ModifierType.MainPoster
-                iCount = 0
-                For Each tImage As MediaContainers.Image In tSearchResultsContainer.MainPosters
-                    AddListImage(tImage, iCount, Enums.ModifierType.MainPoster)
-                    iCount += 1
-                Next
-            Case Enums.ModifierType.SeasonBanner
-                Dim iSeason As Integer = tTag.iSeason
-                iCount = 0
-                For Each tImage As MediaContainers.Image In tSearchResultsContainer.SeasonBanners.Where(Function(f) f.Season = iSeason)
-                    AddListImage(tImage, iCount, Enums.ModifierType.SeasonBanner)
-                    iCount += 1
-                Next
-            Case Enums.ModifierType.SeasonFanart
-                Dim iSeason As Integer = tTag.iSeason
-                iCount = 0
-                For Each tImage As MediaContainers.Image In tSearchResultsContainer.SeasonFanarts.Where(Function(f) f.Season = iSeason)
-                    AddListImage(tImage, iCount, Enums.ModifierType.SeasonFanart)
-                    iCount += 1
-                Next
-                For Each tImage As MediaContainers.Image In tSearchResultsContainer.MainFanarts
-                    AddListImage(tImage, iCount, Enums.ModifierType.SeasonFanart, iSeason)
-                    iCount += 1
-                Next
-            Case Enums.ModifierType.SeasonLandscape
-                Dim iSeason As Integer = tTag.iSeason
-                iCount = 0
-                For Each tImage As MediaContainers.Image In tSearchResultsContainer.SeasonLandscapes.Where(Function(f) f.Season = iSeason)
-                    AddListImage(tImage, iCount, Enums.ModifierType.SeasonLandscape)
-                    iCount += 1
-                Next
-            Case Enums.ModifierType.SeasonPoster
-                Dim iSeason As Integer = tTag.iSeason
-                iCount = 0
-                For Each tImage As MediaContainers.Image In tSearchResultsContainer.SeasonPosters.Where(Function(f) f.Season = iSeason)
-                    AddListImage(tImage, iCount, Enums.ModifierType.SeasonPoster)
-                    iCount += 1
-                Next
-        End Select
+        Dim index As Integer
+        For Each candidate In GetListCandidates(tTag)
+            AddListImage(candidate.Image, index, candidate.ImageType, candidate.iSeason)
+            index += 1
+        Next
         If timing IsNot Nothing Then
-            logger.Trace("[ImageCache] Movie list population type={0}; items={1}; elapsedMs={2}", tTag.ImageType, iCount, timing.ElapsedMilliseconds)
+            logger.Trace("[ImageCache] Movie list population type={0}; items={1}; elapsedMs={2}", tTag.ImageType, index, timing.ElapsedMilliseconds)
         End If
     End Sub
+
+    Private Iterator Function GetListCandidates(tag As iTag) As IEnumerable(Of iTag)
+        Dim iSeason = tag.iSeason
+        Dim images As IEnumerable(Of MediaContainers.Image)
+        Dim fallback As IEnumerable(Of MediaContainers.Image) = Nothing
+        Select Case tag.ImageType
+            Case Enums.ModifierType.AllSeasonsBanner
+                images = tSearchResultsContainer.SeasonBanners.Where(Function(f) f.Season = -1)
+                fallback = tSearchResultsContainer.MainBanners
+                iSeason = -1
+            Case Enums.ModifierType.AllSeasonsFanart
+                images = tSearchResultsContainer.SeasonFanarts.Where(Function(f) f.Season = -1)
+                fallback = tSearchResultsContainer.MainFanarts
+                iSeason = -1
+            Case Enums.ModifierType.AllSeasonsLandscape
+                images = tSearchResultsContainer.SeasonLandscapes.Where(Function(f) f.Season = -1)
+                fallback = tSearchResultsContainer.MainLandscapes
+                iSeason = -1
+            Case Enums.ModifierType.AllSeasonsPoster
+                images = tSearchResultsContainer.SeasonPosters.Where(Function(f) f.Season = -1)
+                fallback = tSearchResultsContainer.MainPosters
+                iSeason = -1
+            Case Enums.ModifierType.EpisodeFanart
+                images = tSearchResultsContainer.EpisodeFanarts
+                fallback = tSearchResultsContainer.MainFanarts
+                iSeason = -2
+            Case Enums.ModifierType.EpisodePoster
+                images = tSearchResultsContainer.EpisodePosters
+            Case Enums.ModifierType.MainBanner
+                images = tSearchResultsContainer.MainBanners
+            Case Enums.ModifierType.MainCharacterArt
+                images = tSearchResultsContainer.MainCharacterArts
+            Case Enums.ModifierType.MainClearArt
+                images = tSearchResultsContainer.MainClearArts
+            Case Enums.ModifierType.MainClearLogo
+                images = tSearchResultsContainer.MainClearLogos
+            Case Enums.ModifierType.MainDiscArt
+                images = tSearchResultsContainer.MainDiscArts
+            Case Enums.ModifierType.MainExtrafanarts
+                images = tSearchResultsContainer.MainFanarts
+            Case Enums.ModifierType.MainExtrathumbs
+                images = tSearchResultsContainer.MainFanarts
+            Case Enums.ModifierType.MainFanart
+                images = tSearchResultsContainer.MainFanarts
+            Case Enums.ModifierType.MainKeyart
+                images = tSearchResultsContainer.MainKeyarts
+            Case Enums.ModifierType.MainLandscape
+                images = tSearchResultsContainer.MainLandscapes
+            Case Enums.ModifierType.MainPoster
+                images = tSearchResultsContainer.MainPosters
+            Case Enums.ModifierType.SeasonBanner
+                images = tSearchResultsContainer.SeasonBanners.Where(Function(f) f.Season = iSeason)
+            Case Enums.ModifierType.SeasonFanart
+                images = tSearchResultsContainer.SeasonFanarts.Where(Function(f) f.Season = iSeason)
+                fallback = tSearchResultsContainer.MainFanarts
+            Case Enums.ModifierType.SeasonLandscape
+                images = tSearchResultsContainer.SeasonLandscapes.Where(Function(f) f.Season = iSeason)
+            Case Enums.ModifierType.SeasonPoster
+                images = tSearchResultsContainer.SeasonPosters.Where(Function(f) f.Season = iSeason)
+            Case Else
+                Return
+        End Select
+        For Each art In images
+            Yield New iTag With {.Image = art, .ImageType = tag.ImageType, .iSeason = -2}
+        Next
+        If fallback IsNot Nothing Then
+            For Each art In fallback
+                Yield New iTag With {.Image = art, .ImageType = tag.ImageType, .iSeason = iSeason}
+            Next
+        End If
+    End Function
 
     Public Sub GetPreferredImages()
         If _preserveMovieArtwork Then
@@ -2115,14 +2261,7 @@ Public Class dlgImgSelect
     End Sub
 
     Private Sub lblAnyImage_DoubleClick(sender As Object, e As EventArgs)
-        Cursor.Current = Cursors.WaitCursor
-        Dim tImage As MediaContainers.Image = DirectCast(DirectCast(sender, Label).Tag, iTag).Image
-        tImage.LoadAndCache(tContentType, True, True)
-
-        If tImage.ImageOriginal.Image IsNot Nothing Then
-            dlgImageViewer.ShowDialog(tImage.ImageOriginal.Image)
-        End If
-        Cursor.Current = Cursors.Default
+        PreviewArtwork(DirectCast(DirectCast(sender, Label).Tag, iTag).Image)
     End Sub
 
     Private Sub lblListImage_MouseDown(sender As Object, e As MouseEventArgs)
@@ -2154,17 +2293,11 @@ Public Class dlgImgSelect
         vScrollPosition = Math.Min(vScrollPosition, pnlImgSelectMain.VerticalScroll.Maximum)
         pnlImgSelectMain.AutoScrollPosition = New Point(pnlImgSelectMain.AutoScrollPosition.X, vScrollPosition)
         pnlImgSelectMain.Invalidate()
+        ThumbnailViewportChanged(sender, e)
     End Sub
 
     Private Sub pbAnyImage_DoubleClick(sender As Object, e As EventArgs)
-        Cursor.Current = Cursors.WaitCursor
-        Dim tImage As MediaContainers.Image = DirectCast(DirectCast(sender, PictureBox).Tag, iTag).Image
-        tImage.LoadAndCache(tContentType, True, True)
-
-        If tImage.ImageOriginal.Image IsNot Nothing Then
-            dlgImageViewer.ShowDialog(tImage.ImageOriginal.Image)
-        End If
-        Cursor.Current = Cursors.Default
+        PreviewArtwork(DirectCast(DirectCast(sender, PictureBox).Tag, iTag).Image)
     End Sub
 
     Private Sub pbSelect_Click(sender As Object, e As EventArgs)
@@ -2197,14 +2330,30 @@ Public Class dlgImgSelect
     End Sub
 
     Private Sub pnlAnyImage_DoubleClick(sender As Object, e As EventArgs)
-        Cursor.Current = Cursors.WaitCursor
-        Dim tImage As MediaContainers.Image = DirectCast(DirectCast(sender, Panel).Tag, iTag).Image
-        tImage.LoadAndCache(tContentType, True, True)
+        PreviewArtwork(DirectCast(DirectCast(sender, Panel).Tag, iTag).Image)
+    End Sub
 
-        If tImage.ImageOriginal.Image IsNot Nothing Then
-            dlgImageViewer.ShowDialog(tImage.ImageOriginal.Image)
-        End If
-        Cursor.Current = Cursors.Default
+    Private Async Sub PreviewArtwork(art As MediaContainers.Image)
+        If _previewing IsNot Nothing OrElse _closeRequested Then Return
+        _previewing = art
+        Cursor.Current = Cursors.WaitCursor
+        Try
+            Dim conflicting = _thumbnailLoads.Where(Function(entry) SharesArtworkSource(art, entry.Key)).
+                Select(Function(entry) entry.Value).ToList()
+            For Each request In conflicting
+                request.Cancellation.Cancel()
+            Next
+            Await Task.WhenAll(conflicting.Select(Function(request) request.Completion))
+            If _closeRequested OrElse _pickerCancellation.IsCancellationRequested OrElse IsDisposed Then Return
+            art.LoadAndCache(tContentType, True, True)
+            If art.ImageOriginal.Image IsNot Nothing Then dlgImageViewer.ShowDialog(art.ImageOriginal.Image)
+        Catch ex As Exception
+            logger.Warn(ex, "[ImagePicker] Unable to preview artwork")
+        Finally
+            _previewing = Nothing
+            Cursor.Current = Cursors.Default
+            If IsTvPicker Then UpdateThumbnailViewport()
+        End Try
     End Sub
 
     Private Sub pnlListImage_MouseDown(sender As Object, e As MouseEventArgs)
@@ -2285,6 +2434,10 @@ Public Class dlgImgSelect
                 End If
             Next
         End If
+        If IsTvPicker AndAlso tTag.ImageType = currListImageSelectedImageType AndAlso tTag.iSeason = currListImageSelectedSeason Then
+            _categoryDefault = tTag.Image
+            UpdateThumbnailViewport()
+        End If
     End Sub
 
     Private Sub RefreshTopImage(ByVal tTag As iTag)
@@ -2303,6 +2456,10 @@ Public Class dlgImgSelect
                     End If
                 End If
             Next
+        End If
+        If IsTvPicker AndAlso tTag.ImageType = currListImageSelectedImageType Then
+            _categoryDefault = tTag.Image
+            UpdateThumbnailViewport()
         End If
     End Sub
 
@@ -2528,7 +2685,11 @@ Public Class dlgImgSelect
 
     Private Sub tmrReorderMainList_Tick(sender As Object, e As EventArgs) Handles tmrReorderMainList.Tick
         tmrReorderMainList.Stop()
-        ReorderListImages()
+        If IsTvPicker Then
+            UpdateThumbnailViewport()
+        Else
+            ReorderListImages()
+        End If
     End Sub
 
 #End Region 'Methods

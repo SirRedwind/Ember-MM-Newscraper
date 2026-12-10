@@ -3485,6 +3485,50 @@ Namespace MediaContainers
         End Sub
 
         Public Function LoadAndCache(ByVal tContentType As Enums.ContentType, ByVal needFullsize As Boolean, Optional ByVal LoadBitmap As Boolean = False) As Boolean
+            Return LoadArtwork(tContentType, needFullsize, LoadBitmap, Threading.CancellationToken.None, Nothing)
+        End Function
+
+        Public Class PickerLoadTiming
+            Public NetworkTicks As Long
+            Public ReadTicks As Long
+            Public WriteTicks As Long
+            Public DecodeTicks As Long
+            Public NetworkRequests As Integer
+            Public FileReads As Integer
+        End Class
+
+        Public Function LoadForPicker(contentType As Enums.ContentType, needFullsize As Boolean, loadBitmap As Boolean,
+                                      cancellationToken As Threading.CancellationToken, timing As PickerLoadTiming) As Boolean
+            If timing Is Nothing Then Throw New ArgumentNullException(NameOf(timing))
+            Return LoadArtwork(contentType, needFullsize, loadBitmap, cancellationToken, timing)
+        End Function
+
+        Public Function CreatePickerInput() As [Image]
+            Dim input As New [Image] With {
+                .LocalFilePath = LocalFilePath, .CacheThumbPath = CacheThumbPath, .CacheOriginalPath = CacheOriginalPath,
+                .URLThumb = URLThumb, .URLOriginal = URLOriginal
+            }
+            ImageThumb.CopyEncodedArtworkTo(input.ImageThumb)
+            ImageOriginal.CopyEncodedArtworkTo(input.ImageOriginal)
+            Return input
+        End Function
+
+        Public Sub CompletePickerInput(input As [Image], apply As Boolean)
+            ApplyPickerBitmap(ImageThumb, input.ImageThumb, apply)
+            ApplyPickerBitmap(ImageOriginal, input.ImageOriginal, apply)
+        End Sub
+
+        Private Shared Sub ApplyPickerBitmap(destination As Images, loaded As Images, apply As Boolean)
+            If apply AndAlso destination.Image Is Nothing AndAlso loaded.Image IsNot Nothing Then
+                destination.TakePreparedArtwork(loaded)
+            Else
+                loaded.ReleaseArtwork()
+            End If
+        End Sub
+
+        Private Function LoadArtwork(tContentType As Enums.ContentType, needFullsize As Boolean, LoadBitmap As Boolean,
+                                     cancellationToken As Threading.CancellationToken, pickerTiming As PickerLoadTiming) As Boolean
+            cancellationToken.ThrowIfCancellationRequested()
             Dim doCache As Boolean = False
             Dim timing = If(tContentType = Enums.ContentType.Movie AndAlso CacheLogger.IsTraceEnabled, Diagnostics.Stopwatch.StartNew(), Nothing)
             Dim source As String = "memory"
@@ -3502,32 +3546,30 @@ Namespace MediaContainers
                 If (ImageOriginal.Image Is Nothing AndAlso needFullsize) OrElse (ImageThumb.Image Is Nothing AndAlso Not needFullsize) Then
                     If File.Exists(LocalFilePath) AndAlso Not ImageOriginal.HasMemoryStream Then
                         source = "local artwork"
-                        ImageOriginal.LoadFromFile(LocalFilePath, LoadBitmap)
+                        ReadArtworkFile(ImageOriginal, LocalFilePath, LoadBitmap, pickerTiming)
                     ElseIf ImageThumb.HasMemoryStream AndAlso Not needFullsize AndAlso LoadBitmap Then
-                        ImageThumb.LoadFromMemoryStream()
+                        DecodeArtwork(ImageThumb, pickerTiming)
                     ElseIf ImageOriginal.HasMemoryStream AndAlso LoadBitmap Then
-                        ImageOriginal.LoadFromMemoryStream()
+                        DecodeArtwork(ImageOriginal, pickerTiming)
                     ElseIf File.Exists(CacheThumbPath) AndAlso Not needFullsize Then
                         source = "disk thumbnail"
-                        ImageThumb.LoadFromFile(CacheThumbPath, LoadBitmap)
+                        ReadArtworkFile(ImageThumb, CacheThumbPath, LoadBitmap, pickerTiming)
                     ElseIf File.Exists(CacheOriginalPath) Then
                         source = "disk original"
-                        ImageOriginal.LoadFromFile(CacheOriginalPath, LoadBitmap)
+                        ReadArtworkFile(ImageOriginal, CacheOriginalPath, LoadBitmap, pickerTiming)
                     Else
                         source = "no source"
                         If Not String.IsNullOrEmpty(URLThumb) AndAlso Not needFullsize Then
                             source = "network thumbnail"
-                            ImageThumb.LoadFromWeb(URLThumb, LoadBitmap)
+                            ReadArtworkWeb(ImageThumb, URLThumb, LoadBitmap, cancellationToken, pickerTiming)
                             If doCache AndAlso Not String.IsNullOrEmpty(CacheThumbPath) AndAlso ImageThumb.HasMemoryStream Then
-                                Directory.CreateDirectory(Directory.GetParent(CacheThumbPath).FullName)
-                                ImageThumb.SaveToFile(CacheThumbPath)
+                                WriteArtworkCache(ImageThumb, CacheThumbPath, cancellationToken, pickerTiming)
                             End If
                         ElseIf Not String.IsNullOrEmpty(URLOriginal) Then
                             source = "network original"
-                            ImageOriginal.LoadFromWeb(URLOriginal, LoadBitmap)
+                            ReadArtworkWeb(ImageOriginal, URLOriginal, LoadBitmap, cancellationToken, pickerTiming)
                             If doCache AndAlso Not String.IsNullOrEmpty(CacheOriginalPath) AndAlso ImageOriginal.HasMemoryStream Then
-                                Directory.CreateDirectory(Directory.GetParent(CacheOriginalPath).FullName)
-                                ImageOriginal.SaveToFile(CacheOriginalPath)
+                                WriteArtworkCache(ImageOriginal, CacheOriginalPath, cancellationToken, pickerTiming)
                             End If
                         End If
                     End If
@@ -3542,6 +3584,56 @@ Namespace MediaContainers
             End If
             Return loaded
         End Function
+
+
+        Private Shared Sub ReadArtworkFile(image As Images, path As String, loadBitmap As Boolean, timing As PickerLoadTiming)
+            If timing Is Nothing Then
+                image.LoadFromFile(path, loadBitmap)
+                Return
+            End If
+            Dim started = Diagnostics.Stopwatch.GetTimestamp()
+            timing.FileReads += 1
+            Try
+                image.LoadFromFile(path)
+            Finally
+                timing.ReadTicks += Diagnostics.Stopwatch.GetTimestamp() - started
+            End Try
+            If loadBitmap Then DecodeArtwork(image, timing)
+        End Sub
+
+        Private Shared Sub DecodeArtwork(image As Images, timing As PickerLoadTiming)
+            If timing Is Nothing Then
+                image.LoadFromMemoryStream()
+                Return
+            End If
+            Dim started = Diagnostics.Stopwatch.GetTimestamp()
+            Try
+                image.LoadFromMemoryStream()
+            Finally
+                timing.DecodeTicks += Diagnostics.Stopwatch.GetTimestamp() - started
+            End Try
+        End Sub
+
+        Private Shared Sub ReadArtworkWeb(image As Images, url As String, loadBitmap As Boolean,
+                                          cancellationToken As Threading.CancellationToken, timing As PickerLoadTiming)
+            If timing Is Nothing Then
+                image.LoadFromWeb(url, loadBitmap)
+            Else
+                timing.NetworkRequests += 1
+                image.LoadFromWebForPicker(url, loadBitmap, cancellationToken, timing)
+            End If
+        End Sub
+
+        Private Shared Sub WriteArtworkCache(image As Images, path As String, cancellationToken As Threading.CancellationToken, timing As PickerLoadTiming)
+            cancellationToken.ThrowIfCancellationRequested()
+            Dim started = Diagnostics.Stopwatch.GetTimestamp()
+            Try
+                Directory.CreateDirectory(Directory.GetParent(path).FullName)
+                image.SaveToFile(path)
+            Finally
+                If timing IsNot Nothing Then timing.WriteTicks += Diagnostics.Stopwatch.GetTimestamp() - started
+            End Try
+        End Sub
 
         Public Function CompareTo(ByVal other As [Image]) As Integer Implements IComparable(Of [Image]).CompareTo
             Try

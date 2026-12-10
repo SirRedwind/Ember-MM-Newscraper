@@ -4,6 +4,32 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## 1.11.2 x86 artwork performance checkpoint
+
+- The tenth local recovery checkpoint is `fernando-1.11.2-x86-artwork-performance`. The user confirmed production acceptance of progressive TV artwork browsing and automatic top Poster, Fanart, and Banner previews on December 9.
+- The production acceptance log records first-visible poster thumbnails in 294 ms for 2 candidates, 210 ms for 10 candidates, and 152 ms for 23 candidates. The picker logged zero warnings or errors. Automatic preview acceptance was confirmed by the user.
+- All 1,855 files in `EmberMM - Release - x86 - 1.11.2-artwork-performance` matched the Release x86 output and accepted production deployment by SHA-256. The portable copy contains the shipped database schema and patches. Live profiles, databases, logs, and caches remain outside the copy.
+- The accepted Release x86 build completed with 0 errors and 177 existing warnings. The isolated fixture passed 24 progressive artwork and 12 top preview assertions. The same production session logged an unresolved TMDb TVDb-ID lookup failure and four IMDb HTTP 202 challenge warnings.
+
+## December 9 TV top previews
+
+- Progressive TV artwork loading passed production acceptance. The reported follow-up was that top Poster, Fanart, and Banner previews could stay blank until their categories were opened. The prior x86 build reproduced the missing previews in isolation.
+- The three top previews now load automatically through the existing thumbnail queue, behind visible candidates and viewport prefetch. One automatic preview can run at a time within the two-request limit. The other categories' candidate lists still load on demand.
+- Twelve focused assertions verified automatic preview loading, cache reuse, and successful scrolling while the fanart preview was held. The first candidate was usable in 274 ms in that fixture. All 24 progressive artwork assertions also passed. Release x86 rebuilt with 0 errors and 177 existing warnings. [TV artwork fixture](../EmberAPI_Test/Fixtures/TVArtwork/TVArtwork.cs)
+
+## December 9 progressive TV artwork browsing
+
+- The production log shows 555 cached posters spending 286 ms in thumbnail loading and 3,180 ms in card creation. Eight groups making at least 20 requests spent 96–99% of their wall time in summed network work. One 301-item fanart group waited 47.1 seconds for loading and another 1.7 seconds for cards. The previous code ran an entire category serially if it found a repeated candidate or cache path. A loopback test reproduced that effect with one shared path. The production log did not record which condition determined concurrency.
+- The TV picker now exposes the full ordered list through a scrollable viewport. It creates cards for visible rows, prefetches one row, and requests the active category's default preview on demand. Scrolling or switching categories drops obsolete requests. Two independent thumbnail loads can overlap, and loads sharing a cache path wait for each other. A completed thumbnail updates its card in place and leaves the selection intact.
+- In the isolated x86 comparison, the first usable thumbnail among 400 cold candidates appeared in 266 ms versus 15.9 seconds. The 555-candidate warm run took 374 ms versus 5.62 seconds. The picker initially created 21 cards in both updated runs. Jumping to the last cold thumbnail took 471 ms, and active requests cancelled in 30 ms. Four baseline and 24 updated assertions covered cache collisions, on-demand categories, selection, season fallback, a partial transfer failure, and cancellation. Release x86 rebuilt with 0 errors and 177 existing warnings. [TV artwork fixture](../EmberAPI_Test/Fixtures/TVArtwork/TVArtwork.cs)
+
+## December 9 TV artwork picker
+
+- The production log showed one TV show's artwork candidate enumeration taking 532 ms and two standalone episode enumerations taking 81 ms and 64 ms. It did not break down TV thumbnail loading. The older movie trace recorded 229 combined network-path timings averaging 249 ms, with a maximum of 2,503 ms.
+- The picker worker now reads image bytes directly and creates one bitmap for JPEG and PNG. This removes the per-thumbnail thread and 50 ms polling interval. Two independent TV candidate loads can overlap within a category, while candidates that share a cache destination retain serial ordering. Cancellation aborts active HTTP requests. Candidate cards use the worker's results, including placeholders for failed downloads, and are added under suspended layout.
+- In the isolated x86 comparison, twelve cold thumbnails took 1,566 ms at the ninth checkpoint and 526 ms after the change. The loopback server recorded 929 and 915 ms of summed network work, with peak overlap increasing from one request to two. On the updated worker, client network time summed to 952.0 ms, cache writes to 13.0 ms, and bitmap preparation to 8.0 ms. A warm run took 34 ms before and 24 ms after, with zero HTTP requests. The updated worker spent 3.1 ms reading cached bytes and 5.3 ms preparing bitmaps. Creating 120 UI cards took 55 ms before and 23 ms after.
+- The fixture passed 17 baseline and 33 updated assertions, covering season and fallback ordering, cache reuse and bytes, a partial HTTP failure, UI population without a retry, and cancellation in 31 ms while the server was holding the request. Release x86 rebuilt with 0 errors and 177 baseline warnings. The artwork measurements are from the isolated fixture. [TV artwork fixture](../EmberAPI_Test/Fixtures/TVArtwork/TVArtwork.cs)
+
 ## 1.11.2 x86 TMDb metadata checkpoint
 
 - The ninth local recovery checkpoint is `fernando-1.11.2-x86-tmdb-metadata`. Production accepted the TMDb metadata changes on December 9. The acceptance session showed three configured data clients and four movie, two TV show, and two standalone episode provider completions. All 195 timed TMDb metadata requests completed and TMDb logged zero warnings or errors.

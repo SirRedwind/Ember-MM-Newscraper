@@ -99,6 +99,24 @@ Public Class Images
         _image = Nothing
         _ms = New MemoryStream()
     End Sub
+
+    Friend Sub CopyEncodedArtworkTo(target As Images)
+        If HasMemoryStream Then
+            _ms.WriteTo(target._ms)
+            target._ms.Position = 0
+        End If
+    End Sub
+
+    Friend Sub ReleaseArtwork()
+        If _image IsNot Nothing Then _image.Dispose()
+        _ms.Dispose()
+    End Sub
+
+    Friend Sub TakePreparedArtwork(input As Images)
+        _ms.Dispose()
+        _ms = input._ms
+        _image = input._image
+    End Sub
     ''' <summary>
     ''' Delete the given arbitrary file
     ''' </summary>
@@ -359,6 +377,58 @@ Public Class Images
 
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name & Convert.ToChar(Keys.Tab) & "<" & sURL & ">")
+        End Try
+    End Sub
+
+    Friend Sub LoadFromWebForPicker(url As String, loadBitmap As Boolean, cancellationToken As Threading.CancellationToken,
+                                     timing As MediaContainers.Image.PickerLoadTiming)
+        Dim buffer As MemoryStream = Nothing
+        Dim bitmap As Bitmap = Nothing
+        Try
+            Dim keepFormat As Boolean
+            Dim started = Stopwatch.GetTimestamp()
+            Try
+                Using http As New HTTP
+                    buffer = http.DownloadImageBuffer(url, cancellationToken, keepFormat)
+                End Using
+            Finally
+                timing.NetworkTicks += Stopwatch.GetTimestamp() - started
+            End Try
+            If buffer Is Nothing Then Return
+
+            started = Stopwatch.GetTimestamp()
+            Try
+                ' Validate the response and prepare one bitmap. JPG/PNG cache bytes stay unchanged.
+                bitmap = New Bitmap(buffer)
+                cancellationToken.ThrowIfCancellationRequested()
+                If Not keepFormat Then
+                    Using converted As New MemoryStream, encoding As New EncoderParameters(2)
+                        encoding.Param(0) = New EncoderParameter(Encoder.RenderMethod, EncoderValue.RenderNonProgressive)
+                        encoding.Param(1) = New EncoderParameter(Encoder.Quality, 100L)
+                        bitmap.Save(converted, GetEncoderInfo(ImageFormat.Jpeg), encoding)
+                        bitmap.Dispose()
+                        bitmap = Nothing
+                        buffer.Dispose()
+                        buffer = New MemoryStream(converted.ToArray())
+                    End Using
+                    If loadBitmap Then bitmap = New Bitmap(buffer)
+                End If
+                If Not loadBitmap AndAlso bitmap IsNot Nothing Then bitmap.Dispose()
+                If _image IsNot Nothing Then _image.Dispose()
+                If _ms IsNot Nothing Then _ms.Dispose()
+                _ms = buffer
+                _image = If(loadBitmap, bitmap, Nothing)
+                bitmap = Nothing
+                buffer = Nothing
+            Finally
+                timing.DecodeTicks += Stopwatch.GetTimestamp() - started
+            End Try
+        Catch ex As Exception
+            cancellationToken.ThrowIfCancellationRequested()
+            logger.Warn("[ImagePicker] Artwork transfer or decode failed: {0}", ex.GetBaseException().GetType().Name)
+        Finally
+            If bitmap IsNot Nothing Then bitmap.Dispose()
+            If buffer IsNot Nothing Then buffer.Dispose()
         End Try
     End Sub
 
