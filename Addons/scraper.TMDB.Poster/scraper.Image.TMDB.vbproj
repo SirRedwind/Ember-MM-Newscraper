@@ -224,6 +224,9 @@
       <DesignTimeSharedInput>True</DesignTimeSharedInput>
     </Compile>
     <Compile Include="Scraper\clsScrapeTMDB.vb" />
+    <Compile Include="..\scraper.TMDB.Data\Scraper\TvFindSerializer.vb">
+      <Link>Scraper\TvFindSerializer.vb</Link>
+    </Compile>
     <Compile Include="TMDB_Image.vb" />
   </ItemGroup>
   <ItemGroup>

@@ -167,7 +167,7 @@ Public Class Scraper
 #Region "Methods"
 
     Public Sub New()
-        Me.New(Function(key) New TMDbLib.Client.TMDbClient(key))
+        Me.New(Function(key) New TMDbLib.Client.TMDbClient(key, serializer:=New TvFindSerializer()))
     End Sub
 
     Friend Sub New(createClient As Func(Of String, TMDbLib.Client.TMDbClient))

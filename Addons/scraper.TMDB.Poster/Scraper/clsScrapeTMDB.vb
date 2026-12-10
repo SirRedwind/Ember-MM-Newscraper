@@ -36,7 +36,7 @@ Public Class clsAPITMDB
 
     Public Async Function CreateAPI(ByVal specialSettings As TMDB_Image.AddonSettings) As Task
         Try
-            _client = New TMDbLib.Client.TMDbClient(specialSettings.APIKey)
+            _client = New TMDbLib.Client.TMDbClient(specialSettings.APIKey, serializer:=New TvFindSerializer())
             Await _client.GetConfigAsync()
             _client.MaxRetryCount = 2
             logger.Trace("[TMDB_Image] [CreateAPI] Client created")

@@ -11,8 +11,11 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using EmberAPI;
+using Newtonsoft.Json;
 using ScraperModule;
 using TMDbLib.Client;
+using TMDbLib.Objects.Find;
+using TMDbLib.Utilities.Serializer;
 
 // Use --baseline with the eighth checkpoint and no arguments with the rebuilt x86 assemblies.
 static class TMDbMetadata
@@ -29,6 +32,12 @@ static class TMDbMetadata
         WebRequest.DefaultWebProxy = null;
         ThreadPool.SetMinThreads(12, 12);
         Check("x86", Environment.Is64BitProcess, false);
+        if (args.Contains("--tvdb-lookup") || args.Contains("--tvdb-lookup-baseline"))
+        {
+            VerifyTvDbLookup(args.Contains("--tvdb-lookup-baseline"));
+            Console.WriteLine("Passed {0} TMDb TVDb-ID lookup assertions.", assertions);
+            return;
+        }
         bool baseline = args.Contains("--baseline");
         Benchmarks(baseline);
 #if !BASELINE
@@ -40,6 +49,102 @@ static class TMDbMetadata
         }
 #endif
         Console.WriteLine("Passed {0} {1} TMDb assertions.", assertions, baseline ? "baseline" : "focused");
+    }
+
+    static void VerifyTvDbLookup(bool baseline)
+    {
+        using (var server = new Server())
+        {
+            server.FindBody = "{\"tv_results\":[{\"id\":42},{\"id\":44}],\"tv_episode_results\":[{\"id\":914,\"media_type\":\"tv_episode\"}]}";
+            var raw = new TMDbClient("fixture", false, server.Host);
+            raw.GetConfigAsync().GetAwaiter().GetResult();
+            try
+            {
+                raw.FindAsync(FindExternalSource.TvDb, "912").GetAwaiter().GetResult();
+                throw new Exception("Stock TMDbLib unexpectedly accepted the episode media type");
+            }
+            catch (JsonSerializationException ex)
+            {
+                Check("stock response fails while setting episode MediaType",
+                    ex.Message.Contains("MediaType") && ex.Message.Contains("SearchTvEpisode"), true);
+                Check("stock exception reproduces production inner exception", ex.GetBaseException() is NullReferenceException, true);
+            }
+
+            var scraper = Configured(server);
+            var artwork = new clsAPITMDB();
+            var artworkClient = LookupClient(typeof(clsAPITMDB), "fixture", server);
+            artworkClient.GetConfigAsync().GetAwaiter().GetResult();
+            typeof(clsAPITMDB).GetField("_client", Private).SetValue(artwork, artworkClient);
+            Check("metadata lookup ID with mixed response", scraper.GetTMDBbyTVDB(912), baseline ? -1 : 42);
+            Check("artwork lookup ID with mixed response", artwork.GetTMDBbyTVDB(912), baseline ? -1 : 42);
+            if (baseline) return;
+
+            var metadata = new TMDB_Data();
+            SetSettings(metadata, "_SpecialSettings_TV");
+            typeof(TMDB_Data).GetField("_TMDBAPI_TV", Private).SetValue(metadata, scraper);
+            var options = new Structures.ScrapeOptions { bMainTitle = true };
+            TMDB_Data.ConfigScrapeOptions_TV = options;
+            var modifiers = new Structures.ScrapeModifiers { MainNFO = true };
+            var kind = Enums.ScrapeType.AllAuto;
+            var item = LookupShow();
+            server.Clear();
+            var result = metadata.Scraper_TV(ref item, ref modifiers, ref kind, ref options);
+            Check("metadata module follows lookup with TV details", result.Result.UniqueIDs.TMDbId, 42);
+            Check("TVDb keeps precedence over IMDb", server.Targets.First().Contains("external_source=tvdb_id"), true);
+            Check("detail retrieval keeps the normal serializer", result.Result.UniqueIDs.TVDbId, 912);
+
+            var imageModule = new TMDB_Image();
+            typeof(TMDB_Image).GetField("_TMDBAPI_TV", Private).SetValue(imageModule, artwork);
+            TMDB_Image.ConfigModifier_TV = new Structures.ScrapeModifiers { MainPoster = true };
+            item = LookupShow();
+            var images = new EmberAPI.MediaContainers.SearchResultsContainer();
+            server.Clear();
+            imageModule.Scraper_TV(ref item, ref images, TMDB_Image.ConfigModifier_TV);
+            Check("artwork module uses the recovered show ID", item.TVShow.UniqueIDs.TMDbId, 42);
+            Check("artwork module follows lookup with poster retrieval", images.MainPosters.Single().URLThumb,
+                "https://images.example/w185/fixture.jpg");
+
+            server.FindBody = "{\"tv_results\":[],\"tv_episode_results\":[{\"id\":42,\"media_type\":\"tv_episode\"}]}";
+            item = LookupShow();
+            server.Clear();
+            result = metadata.Scraper_TV(ref item, ref modifiers, ref kind, ref options);
+            Check("episode-only match produces an ordinary metadata miss", result.Result == null && !result.RetrievalFailed && !result.Cancelled, true);
+            Check("miss preserves the existing provider fallback sequence", server.Targets.Count, 1);
+            Check("artwork module does not mistake episode ID for show ID", artwork.GetTMDBbyTVDB(912), -1);
+
+            item = LookupShow();
+            images = new EmberAPI.MediaContainers.SearchResultsContainer();
+            var imageMiss = imageModule.Scraper_TV(ref item, ref images, modifiers);
+            Check("artwork miss leaves the provider chain running", !imageMiss.breakChain && !item.TVShow.UniqueIDs.TMDbIdSpecified, true);
+
+            server.FindBody = "{\"tv_results\":[{\"id\":42}]}";
+            item = LookupShow();
+            item.TVShow.UniqueIDs.TVDbId = -1;
+            server.Clear();
+            result = metadata.Scraper_TV(ref item, ref modifiers, ref kind, ref options);
+            Check("IMDb-only lookup still resolves the TV show", result.Result.UniqueIDs.TMDbId, 42);
+            Check("IMDb path retains its external source", server.Targets.First().Contains("external_source=imdb_id"), true);
+            server.FindBody = null;
+            Check("HTTP absence still returns the lookup sentinel", scraper.GetTMDBbyTVDB(912), -1);
+        }
+    }
+
+    static Database.DBElement LookupShow()
+    {
+        var item = new Database.DBElement(Enums.ContentType.TVShow)
+        {
+            Language = "en-US", TVShow = new EmberAPI.MediaContainers.TVShow { Title = "Fixture" }
+        };
+        item.TVShow.UniqueIDs.TVDbId = 912;
+        item.TVShow.UniqueIDs.IMDbId = "tt7654321";
+        return item;
+    }
+
+    static TMDbClient LookupClient(Type scraperType, string key, Server server)
+    {
+        var serializer = scraperType.Assembly.GetType("ScraperModule.TvFindSerializer");
+        return new TMDbClient(key, false, server.Host,
+            serializer == null ? null : (ITMDbSerializer)Activator.CreateInstance(serializer, true));
     }
 
     static void Benchmarks(bool baseline)
@@ -253,7 +358,7 @@ static class TMDbMetadata
     }
     static Scraper Configured(Server server, int timeout = 0)
     {
-        Func<string, TMDbClient> create = key => new TMDbClient(key, false, server.Host);
+        Func<string, TMDbClient> create = key => LookupClient(typeof(Scraper), key, server);
         object[] args = timeout == 0 ? new object[] { create } : new object[] { create, TimeSpan.FromMilliseconds(timeout) };
         var scraper = (Scraper)Activator.CreateInstance(typeof(Scraper), Private, null, args, null);
         scraper.CreateAPI(Settings()).GetAwaiter().GetResult();
@@ -280,6 +385,7 @@ static class TMDbMetadata
         public int Delay;
         public bool DeviantSearch { get; set; }
         public bool MissingEnglishShow;
+        public string FindBody;
         public string Host { get { return "127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port; } }
 
         public Server()
@@ -330,6 +436,7 @@ static class TMDbMetadata
         string Body(string path)
         {
             if (path.Contains("/configuration?")) return Config;
+            if (path.Contains("/find/")) return FindBody;
             if (path.Contains("/search/movie?"))
             {
                 if (DeviantSearch && !path.Contains("year=1993")) return "{\"results\":[],\"total_pages\":0,\"total_results\":0}";
@@ -344,7 +451,11 @@ static class TMDbMetadata
             if (path.Contains("/tv/42/season/1?"))
                 return "{\"id\":50,\"season_number\":1,\"name\":\"Season one\",\"external_ids\":{\"tvdb_id\":913},\"episodes\":[{\"season_number\":1,\"episode_number\":2,\"air_date\":\"2020-02-03\"}]}";
             if (path.Contains("/tv/42?"))
+            {
+                if (path.Contains("append_to_response=images"))
+                    return "{\"id\":42,\"images\":{\"posters\":[{\"file_path\":\"/fixture.jpg\",\"width\":600,\"height\":900}]}}";
                 return MissingEnglishShow && path.Contains("language=en-US") ? null : Show;
+            }
             return null;
         }
         public void Dispose()

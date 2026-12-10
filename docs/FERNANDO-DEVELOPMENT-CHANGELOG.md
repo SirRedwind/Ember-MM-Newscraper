@@ -4,6 +4,26 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## 1.11.2 x86 movie artwork checkpoint
+
+- The eleventh local recovery checkpoint is `fernando-1.11.2-x86-movie-artwork`. Production accepted progressive movie artwork loading and the TMDb TVDb-ID lookup fix for Megacities.
+- The movie acceptance session recorded 12 first-visible poster and fanart timings from 32 to 293 ms across lists of up to 169 candidates. The picker logged zero warnings or errors. The Megacities retest completed the TVDb-ID lookup in 42 ms without the earlier deserialization exception.
+- All 1,855 files in `EmberMM - Release - x86 - 1.11.2-movie-artwork` matched the verified Release x86 build and production deployment by SHA-256. The copy includes the shipped database schema and patches. Live profiles, databases, logs, and caches remain outside the copy.
+- The accepted build completed with 0 errors and 177 existing warnings. The isolated suites passed 28 movie artwork, 24 progressive TV, 12 top-preview, 18 TVDb-ID lookup, 52 TMDb metadata, and 25 initialization assertions. NCIS episode request overhead remains a future optimization.
+
+## December 9 progressive movie artwork browsing
+
+- Movie scrapes and artwork-only Ctrl+I now use the shared viewport thumbnail queue, with one row of prefetch and up to two active requests. Enabled top previews load automatically behind viewport work. Other candidate categories load when opened.
+- Ctrl+I still starts from the movie's current artwork, lets the user choose replacements and saves through the existing artwork-only path on OK. Movie cache settings, selection order and the optional duplicate check are preserved. When enabled, duplicate checking still runs before the dialog so it can establish the candidate order.
+- In the isolated x86 fixture, a 320-candidate movie picker showed its first usable thumbnail in 331 ms with 27 cards and reached the final thumbnail in 566 ms after scrolling. The 28 movie assertions covered Ctrl+I, preferred artwork in a regular scrape, cache reuse, automatic previews, selection and cancellation. The 24 progressive TV and 12 top-preview assertions also passed. Release x86 rebuilt with 0 errors and 177 existing warnings. [Artwork fixture](../EmberAPI_Test/Fixtures/TVArtwork/TVArtwork.cs)
+
+## December 9 TMDb TVDb-ID lookup
+
+- Production accepted the Megacities retest. The TVDb-ID lookup completed in 42 ms without the serialization exception, the combined metadata outcome was successful, and artwork retrieval completed.
+- For Megacities, the production stack trace showed TMDbLib 1.9.2 failing to set `SearchTvEpisode.MediaType` while deserializing the mixed `/find` response. The checkpoint reproduced the same serialization exception and nested `NullReferenceException` when an episode entry used `media_type: "tv_episode"`. The production log did not capture the raw payload or show whether TMDb returned a matching series. TMDb metadata failure left the scrape chain running, and artwork continued through TVDB and Fanart.tv.
+- The TMDb metadata and artwork add-ons now read only the ordered TV show IDs from `tv_results` when resolving external IDs. Other response types still use the stock serializer. A response containing episodes alone remains a lookup miss, and provider priority, continuation, and cancellation retain their existing behavior.
+- The isolated x86 fixture passed 6 checkpoint reproduction and 18 updated lookup assertions. It verified metadata and poster retrieval after a mixed response, empty-match fallback, and IMDb-only lookup. All 52 metadata and 25 initialization assertions passed. Release x86 rebuilt with 0 errors and 177 existing warnings. [TMDb fixture](../EmberAPI_Test/Fixtures/TMDbMetadata/TMDbMetadata.cs)
+
 ## 1.11.2 x86 artwork performance checkpoint
 
 - The tenth local recovery checkpoint is `fernando-1.11.2-x86-artwork-performance`. The user confirmed production acceptance of progressive TV artwork browsing and automatic top Poster, Fanart, and Banner previews on December 9.

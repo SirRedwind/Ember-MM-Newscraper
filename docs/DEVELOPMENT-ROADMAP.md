@@ -14,11 +14,12 @@ The current local release line is **1.11.2 x86 / .NET Framework 4.8**. The [deve
 - Checkpointed the accepted TMDb and OFDb fixes. Production accepted four OFDb metadata retrievals in 357–862 ms with zero OFDb errors.
 - Checkpointed production-accepted MoviepilotDE stability and TMDb movie and TV metadata request improvements.
 - Production accepted progressive TV artwork browsing and automatic top Poster, Fanart, and Banner previews. The tenth checkpoint, `fernando-1.11.2-x86-artwork-performance`, preserves the verified portable Release x86 build.
+- Production accepted the TMDb TVDb-ID lookup fix for Megacities. The lookup completed in 42 ms without the earlier deserialization exception.
+- Production accepted progressive movie artwork browsing. The eleventh checkpoint, `fernando-1.11.2-x86-movie-artwork`, preserves the verified portable Release x86 build with the Megacities fix.
 
 ## Open issues
 
 - IMDb can return an empty HTTP 202 AWS WAF challenge. Ember reports terminal retrieval failures and continues when another provider is enabled. Successful live IMDb extraction and production IMDb TV workflows remain unverified, including the earlier KISStory and Get Smart S01E08/S01E09 cases.
-- The artwork acceptance session logged a TMDb TV show lookup failure by TVDb ID with a `NullReferenceException`. Reproduce the lookup independently.
 - Artwork download errors, including TVDB actor-image HTTP 403, remain open. NAS permissions were corrected in production. Handling failed filesystem writes remains a separate reliability task.
 - Review the remaining build warnings and dormant Kodi listener concerns in focused changes. Keep x86 as the validated deployment until native dependencies and modules are verified for any alternative architecture.
 
@@ -26,6 +27,7 @@ The current local release line is **1.11.2 x86 / .NET Framework 4.8**. The [deve
 
 1. **Improve each metadata provider independently.** Prioritize unresolved provider failures. Verify live endpoints and field coverage, measure request counts and elapsed time, and exercise timeouts, cancellation, and fallback before accepting performance changes.
 2. **Verify metadata protection and provider priority.** Compare each provider's isolated results and merged results for confirmed IDs, missing fields, localized text, and existing or locked values. Use the existing save path for production acceptance.
+3. **Reduce TMDb episode request overhead for large shows.** The December 9 NCIS scrape issued 650 distinct episode requests totaling 35.9 seconds, plus 25 season requests totaling 1.16 seconds. Evaluate using season responses for episode fields they already contain while preserving requested fields, IDs and fallback behavior.
 
 ## Deferred
 

@@ -12,6 +12,7 @@ using System.Net.Sockets;
 using System.Reflection;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using EmberAPI;
 using Artwork = EmberAPI.MediaContainers.Image;
@@ -46,6 +47,13 @@ static class TVArtwork
         configuration.AddRuleForAllLevels(log);
         NLog.LogManager.Configuration = configuration;
         Master.eSettings.TVImagesCacheEnabled = true;
+
+        if (args.Contains("--movie-progressive"))
+        {
+            CheckMovieProgressive();
+            Console.WriteLine("Passed {0} movie artwork assertions.", checks);
+            return;
+        }
 
         if (args.Contains("--top-previews"))
         {
@@ -102,6 +110,148 @@ static class TVArtwork
                 CacheThumbPath = Path.Combine(cache, prefix + i + ".jpg")
             });
         return candidates;
+    }
+
+    static void CheckMovieProgressive()
+    {
+        Master.eSettings.MoviePosterFrodo = true;
+        Master.eSettings.MovieFanartFrodo = true;
+        Master.eSettings.MovieBannerExtended = true;
+        Master.eSettings.MovieKeyartExtended = true;
+        Master.eSettings.GeneralImageFilterImagedialog = false;
+        Master.eSettings.MovieImagesCacheEnabled = true;
+        var modifiers = new Structures.ScrapeModifiers { MainPoster = true, MainFanart = true, MainBanner = true, MainKeyart = true };
+
+        using (var server = new Server { Delay = 22 })
+        {
+            const int count = 320;
+            var candidates = Candidates(server, count, "movie-poster");
+            candidates.MainFanarts.AddRange(Candidates(server, 40, "movie-fanart").MainPosters);
+            var movie = MovieWithArtwork();
+            var existing = movie.ImagesContainer;
+            var originalPoster = existing.Poster;
+            existing.Banner = Candidates(server, 1, "movie-banner-preview").MainPosters[0];
+            existing.Keyart = Candidates(server, 1, "movie-keyart-preview").MainPosters[0];
+            File.WriteAllBytes(existing.Keyart.CacheThumbPath, Jpeg);
+            var replacement = candidates.MainPosters[count - 1];
+            replacement.URLOriginal = server.Url + "movie-selected-full.jpg";
+            replacement.CacheOriginalPath = Path.Combine(cache, "movie-selected-full.jpg");
+            var timer = Stopwatch.StartNew();
+            var result = UseMovieArtworkDialog(movie, candidates, modifiers, async dialog =>
+            {
+                var panel = (Panel)Get(dialog, "pnlImgSelectMain");
+                await WaitFor(() => HasCardThumbnail(panel, 0));
+                Console.WriteLine("Movie with {0} candidates: first usable thumbnail in {1} ms, {2} cards.", count, timer.ElapsedMilliseconds, panel.Controls.Count);
+                Check("movie builds viewport cards only", panel.Controls.Count < 100, true);
+                Check("first candidate is usable while other posters are pending", server.Requests < count / 4, true);
+                var chosen = (EmberAPI.MediaContainers.PreferredImagesContainer)Get(dialog, "Result");
+                Check("Ctrl+I starts from existing poster", chosen.ImagesContainer.Poster, existing.Poster);
+                Check("Ctrl+I starts from existing fanart", chosen.ImagesContainer.Fanart, existing.Fanart);
+                var previews = (PictureBox[])Get(dialog, "pbTopImage_Image");
+                await WaitFor(() => previews.All(picture => picture.Image != null));
+                Check("all enabled movie top previews load automatically", previews.Length, 4);
+                Check("movie uses the network for an uncached top preview", server.Paths.Any(path => path.Contains("/movie-banner-preview0.jpg")), true);
+                Check("movie top preview reuses disk cache", server.Paths.Any(path => path.Contains("/movie-keyart-preview0.jpg")), false);
+                Check("inactive movie fanart candidates stay on demand", server.Paths.Any(path => path.Contains("/movie-fanart")), false);
+
+                var scroll = Stopwatch.StartNew();
+                panel.AutoScrollPosition = new Point(0, panel.AutoScrollMinSize.Height);
+                typeof(ScrollableControl).GetMethod("OnScroll", Instance).Invoke(panel,
+                    new object[] { new ScrollEventArgs(ScrollEventType.Last, panel.VerticalScroll.Value) });
+                await WaitFor(() => HasCardThumbnail(panel, count - 1));
+                Console.WriteLine("Final movie thumbnail after scrolling in {0} ms.", scroll.ElapsedMilliseconds);
+                Check("last movie candidate retains its identity and ordering", CardImage(panel, count - 1), replacement);
+                Check("movie jump skips the intervening requests", server.Paths.Any(path => path.Contains("/movie-poster150.jpg")), false);
+                Check("movie cache retains thumbnail bytes", File.ReadAllBytes(replacement.CacheThumbPath).SequenceEqual(Jpeg), true);
+                var button = ((PictureBox[])Get(dialog, "pbListImage_Select"))[count - 1];
+                picker.GetMethod("pbSelect_Click", Instance).Invoke(dialog, new object[] { button, EventArgs.Empty });
+                Check("movie picker applies the selected poster", chosen.ImagesContainer.Poster, replacement);
+                Check("unselected movie fanart remains the original", chosen.ImagesContainer.Fanart, existing.Fanart);
+                Check("full-size movie selection waits for OK", server.Paths.Any(path => path.Contains("/movie-selected-full.jpg")), false);
+                picker.GetMethod("btnOK_Click", Instance).Invoke(dialog, new object[] { dialog, EventArgs.Empty });
+            });
+            Check("Ctrl+I picker accepts the selection", result, DialogResult.OK);
+            Check("full-size movie artwork fetched once on OK", server.Paths.Count(path => path.Contains("/movie-selected-full.jpg")), 1);
+            Check("artwork-only picker leaves original movie artwork for the save comparison", movie.ImagesContainer.Poster, originalPoster);
+            Check("artwork-only picker preserves movie metadata", movie.Movie.Title, "Isolated movie");
+        }
+
+        Master.eSettings.MovieImagesCacheEnabled = false;
+        Master.eSettings.MoviePosterKeepExisting = false;
+        Master.eSettings.MoviePosterPrefSize = Enums.MoviePosterSize.Any;
+        foreach (bool preserve in new[] { true, false })
+        {
+            using (var server = new Server { Delay = 1600 })
+            {
+                var prefix = preserve ? "movie-cancel" : "movie-scrape";
+                var candidates = Candidates(server, 40, prefix);
+                File.WriteAllBytes(candidates.MainPosters[0].CacheThumbPath, Jpeg);
+                var movie = MovieWithArtwork();
+                var cancel = new Stopwatch();
+                var result = UseMovieArtworkDialog(movie, candidates, modifiers, async dialog =>
+                {
+                    await WaitFor(() => HasCardThumbnail((Panel)Get(dialog, "pnlImgSelectMain"), 0) && server.Requests > 0);
+                    Check("movie cache remains readable with writes disabled", server.Paths.Any(path => path.Contains("/" + prefix + "0.jpg")), false);
+                    if (!preserve)
+                    {
+                        var chosen = (EmberAPI.MediaContainers.PreferredImagesContainer)Get(dialog, "Result");
+                        Check("regular movie scrape still selects preferred artwork", chosen.ImagesContainer.Poster, candidates.MainPosters[0]);
+                    }
+                    cancel.Start();
+                    picker.GetMethod("btnCancel_Click", Instance).Invoke(dialog, new object[] { dialog, EventArgs.Empty });
+                }, preserve);
+                Check("movie picker returns cancellation", result, DialogResult.Cancel);
+                Check("movie cancels without waiting for the active response", cancel.ElapsedMilliseconds < 900, true);
+                Check("movie cancellation leaves no new cache file", File.Exists(candidates.MainPosters[1].CacheThumbPath), false);
+                Console.WriteLine("Active movie cancellation in {0} ms.", cancel.ElapsedMilliseconds);
+            }
+        }
+    }
+
+    static Database.DBElement MovieWithArtwork()
+    {
+        var movie = new Database.DBElement(Enums.ContentType.Movie)
+        {
+            Movie = new EmberAPI.MediaContainers.Movie { Title = "Isolated movie" }
+        };
+        string path = Path.Combine(cache, "existing-movie-art.jpg");
+        File.WriteAllBytes(path, Jpeg);
+        movie.ImagesContainer.Poster = new Artwork { LocalFilePath = path };
+        movie.ImagesContainer.Fanart = new Artwork { LocalFilePath = path };
+        return movie;
+    }
+
+    static DialogResult UseMovieArtworkDialog(Database.DBElement movie, Results candidates,
+        Structures.ScrapeModifiers modifiers, Func<Form, Task> verify, bool preserve = true)
+    {
+        using (var dialog = (Form)Activator.CreateInstance(picker))
+        {
+            Exception failure = null;
+            dialog.Shown += async (sender, args) =>
+            {
+                try { await verify(dialog); }
+                catch (Exception ex)
+                {
+                    failure = ex;
+                    picker.GetMethod("btnCancel_Click", Instance).Invoke(dialog, new object[] { dialog, EventArgs.Empty });
+                }
+            };
+            var show = picker.GetMethod("ShowDialog", Instance, null,
+                new[] { typeof(Database.DBElement), typeof(Results), typeof(Structures.ScrapeModifiers), typeof(bool) }, null);
+            var result = (DialogResult)show.Invoke(dialog, new object[] { movie, candidates, modifiers, preserve });
+            if (failure != null) throw failure;
+            return result;
+        }
+    }
+
+    static async Task WaitFor(Func<bool> ready)
+    {
+        var timer = Stopwatch.StartNew();
+        while (!ready())
+        {
+            if (timer.ElapsedMilliseconds > 6000) throw new TimeoutException("Movie artwork fixture timed out");
+            await Task.Delay(10);
+        }
     }
 
     static void CheckProgressive(bool progressive)

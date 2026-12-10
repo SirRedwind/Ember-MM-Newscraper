@@ -48,9 +48,10 @@ Public Class dlgImgSelect
     Private _viewportScheduled As Boolean
     Private _previewing As MediaContainers.Image
 
-    Private ReadOnly Property IsTvPicker As Boolean
+    Private ReadOnly Property UsesProgressiveThumbnails As Boolean
         Get
-            Return tContentType = Enums.ContentType.TV OrElse tContentType = Enums.ContentType.TVShow OrElse
+            Return tContentType = Enums.ContentType.Movie OrElse
+                   tContentType = Enums.ContentType.TV OrElse tContentType = Enums.ContentType.TVShow OrElse
                    tContentType = Enums.ContentType.TVSeason OrElse tContentType = Enums.ContentType.TVEpisode
         End Get
     End Property
@@ -332,7 +333,7 @@ Public Class dlgImgSelect
     Private Sub AddListImage(ByRef tImage As MediaContainers.Image, ByVal iIndex As Integer, ByVal ModifierType As Enums.ModifierType, Optional ByVal iSeason As Integer = -2)
         Dim tTag As iTag = CreateImageTag(tImage, ModifierType, iSeason, iIndex, loadThumbnail:=False)
 
-        If Not IsTvPicker Then
+        If Not UsesProgressiveThumbnails Then
             ReDim Preserve pnlListImage_Panel(iIndex)
             ReDim Preserve pbListImage_Image(iIndex)
             ReDim Preserve pbListImage_Select(iIndex)
@@ -438,7 +439,7 @@ Public Class dlgImgSelect
         AddHandler lblListImage_Scraper(iIndex).MouseDown, AddressOf lblListImage_MouseDown
         AddHandler lblListImage_Scraper(iIndex).MouseEnter, AddressOf lblListImage_MouseEnter
 
-        If IsTvPicker Then Return
+        If UsesProgressiveThumbnails Then Return
         If iListImage_NextLeft + iListImage_Size_Panel.Width + iListImage_DistanceLeft + iListImage_Size_Panel.Width > pnlImgSelectMain.Width - 20 Then
             iListImage_NextLeft = iListImage_DistanceLeft
             iListImage_NextTop = iListImage_NextTop + iListImage_Size_Panel.Height + iListImage_DistanceTop
@@ -674,7 +675,7 @@ Public Class dlgImgSelect
             Dim elapsed = Stopwatch.StartNew()
             GetPreferredImages()
             logger.Trace("[ImagePicker] Default selection elapsedMs={0}", elapsed.ElapsedMilliseconds)
-            If Not IsTvPicker Then DownloadDefaultImages()
+            If Not UsesProgressiveThumbnails Then DownloadDefaultImages()
             e.Cancel = bwImgDefaults.CancellationPending
         Catch ex As OperationCanceledException When _pickerCancellation.IsCancellationRequested
             e.Cancel = True
@@ -690,7 +691,7 @@ Public Class dlgImgSelect
             CreateTopImages()
             logger.Trace("[ImagePicker] Default UI population elapsedMs={0}", elapsed.ElapsedMilliseconds)
 
-            If IsTvPicker Then
+            If UsesProgressiveThumbnails Then
                 lblStatus.Visible = False
                 pbStatus.Visible = False
             Else
@@ -748,7 +749,7 @@ Public Class dlgImgSelect
         iListImage_NextLeft = iListImage_DistanceLeft
         iListImage_NextTop = iListImage_DistanceTop
 
-        If IsTvPicker Then
+        If UsesProgressiveThumbnails Then
             For Each index In _visibleCards
                 DisposeCard(index)
             Next
@@ -820,7 +821,7 @@ Public Class dlgImgSelect
     End Sub
 
     Private Sub ThumbnailViewportChanged(sender As Object, e As EventArgs) Handles pnlImgSelectMain.Scroll, pnlImgSelectMain.MouseWheel
-        If Not IsTvPicker OrElse _categoryCandidates Is Nothing OrElse _viewportScheduled OrElse
+        If Not UsesProgressiveThumbnails OrElse _categoryCandidates Is Nothing OrElse _viewportScheduled OrElse
             _closeRequested OrElse Not IsHandleCreated Then Return
         _viewportScheduled = True
         BeginInvoke(New MethodInvoker(
@@ -870,15 +871,15 @@ Public Class dlgImgSelect
         ReportFirstThumbnail()
         Dim wanted = _categoryCandidates.Skip(first).Take(prefetchEnd - first).Select(Function(item) item.Image).ToList()
         If _categoryDefault IsNot Nothing Then wanted.Insert(visibleEnd - first, _categoryDefault)
-        Dim topPreviews = GetAutomaticTopPreviews().Where(Function(art) Not wanted.Contains(art)).Distinct().ToList()
+        Dim previews = GetAutomaticPreviews().Where(Function(art) Not wanted.Contains(art)).Distinct().ToList()
         For Each active In _thumbnailLoads
-            If Not wanted.Contains(active.Key) AndAlso Not topPreviews.Contains(active.Key) Then active.Value.Cancellation.Cancel()
+            If Not wanted.Contains(active.Key) AndAlso Not previews.Contains(active.Key) Then active.Value.Cancellation.Cancel()
         Next
         ' Keep one slot free of automatic previews so a newly visible candidate can start promptly.
-        Dim automaticPreviewActive = _thumbnailLoads.Keys.Any(Function(art) topPreviews.Contains(art))
-        For Each art In wanted.Concat(topPreviews)
+        Dim automaticPreviewActive = _thumbnailLoads.Keys.Any(Function(art) previews.Contains(art))
+        For Each art In wanted.Concat(previews)
             If _thumbnailLoads.Count >= 2 Then Exit For
-            Dim automaticPreview = topPreviews.Contains(art)
+            Dim automaticPreview = previews.Contains(art)
             If automaticPreview AndAlso automaticPreviewActive Then Exit For
             If Not HasThumbnail(art) AndAlso Not _thumbnailAttempts.Contains(art) AndAlso
                 Not _thumbnailLoads.Keys.Any(Function(active) SharesArtworkSource(art, active)) AndAlso
@@ -893,7 +894,15 @@ Public Class dlgImgSelect
         Next
     End Sub
 
-    Private Iterator Function GetAutomaticTopPreviews() As IEnumerable(Of MediaContainers.Image)
+    Private Iterator Function GetAutomaticPreviews() As IEnumerable(Of MediaContainers.Image)
+        If tContentType = Enums.ContentType.Movie Then
+            ' Movie top artwork and selected extras also get previews when their cards are present.
+            For Each panel As Control In pnlTopImages.Controls.Cast(Of Control)().Concat(pnlSubImages.Controls.Cast(Of Control)())
+                If TypeOf panel.Tag Is iTag Then Yield DirectCast(panel.Tag, iTag).Image
+            Next
+            Return
+        End If
+
         If pnlTopImage_Panel Is Nothing Then Return
         For Each panel In pnlTopImage_Panel
             Dim tag = DirectCast(panel.Tag, iTag)
@@ -1030,13 +1039,14 @@ Public Class dlgImgSelect
     End Sub
 
     Private Sub cmnuListImageSelectAll_Click(sender As Object, e As EventArgs) Handles cmnuListImageSelectAll.Click
-        If IsTvPicker Then
+        If UsesProgressiveThumbnails Then
             If _categoryCandidates Is Nothing Then Return
             ' Cards were inserted at the front, so Select All visited them in reverse order.
             For i As Integer = _categoryCandidates.Count - 1 To 0 Step -1
                 Dim item = _categoryCandidates(i)
                 SetImage(CreateImageTag(item.Image, item.ImageType, item.iSeason, i, loadThumbnail:=False))
             Next
+            If tContentType = Enums.ContentType.Movie Then UpdateThumbnailViewport()
             Return
         End If
         For Each tPanel As Panel In pnlImgSelectMain.Controls
@@ -1318,7 +1328,7 @@ Public Class dlgImgSelect
         nTag.Image = tImage
         nTag.ImageType = ModifierType
 
-        If loadThumbnail AndAlso Not IsTvPicker Then tImage.LoadAndCache(tContentType, False, True)
+        If loadThumbnail AndAlso Not UsesProgressiveThumbnails Then tImage.LoadAndCache(tContentType, False, True)
 
         'Description
         If tImage IsNot Nothing AndAlso tImage.ImageOriginal IsNot Nothing AndAlso tImage.ImageOriginal.Image IsNot Nothing Then
@@ -1385,7 +1395,7 @@ Public Class dlgImgSelect
     End Function
 
     Private Sub CreateListImages(ByVal tTag As iTag)
-        If IsTvPicker Then
+        If UsesProgressiveThumbnails Then
             OpenThumbnailCategory(tTag)
             Return
         End If
@@ -1629,7 +1639,7 @@ Public Class dlgImgSelect
     Private Sub DeselectAllListImages()
         currListImage = New iTag
         If pnlListImage_Panel Is Nothing Then Return
-        Dim indices As IEnumerable(Of Integer) = If(IsTvPicker, _visibleCards.AsEnumerable(),
+        Dim indices As IEnumerable(Of Integer) = If(UsesProgressiveThumbnails, _visibleCards.AsEnumerable(),
                                                     Enumerable.Range(0, pnlListImage_Panel.Length))
         For Each index In indices
             SetCardSelected(index, False)
@@ -2352,7 +2362,7 @@ Public Class dlgImgSelect
         Finally
             _previewing = Nothing
             Cursor.Current = Cursors.Default
-            If IsTvPicker Then UpdateThumbnailViewport()
+            If UsesProgressiveThumbnails Then UpdateThumbnailViewport()
         End Try
     End Sub
 
@@ -2434,7 +2444,7 @@ Public Class dlgImgSelect
                 End If
             Next
         End If
-        If IsTvPicker AndAlso tTag.ImageType = currListImageSelectedImageType AndAlso tTag.iSeason = currListImageSelectedSeason Then
+        If UsesProgressiveThumbnails AndAlso tTag.ImageType = currListImageSelectedImageType AndAlso tTag.iSeason = currListImageSelectedSeason Then
             _categoryDefault = tTag.Image
             UpdateThumbnailViewport()
         End If
@@ -2457,7 +2467,7 @@ Public Class dlgImgSelect
                 End If
             Next
         End If
-        If IsTvPicker AndAlso tTag.ImageType = currListImageSelectedImageType Then
+        If UsesProgressiveThumbnails AndAlso tTag.ImageType = currListImageSelectedImageType Then
             _categoryDefault = tTag.Image
             UpdateThumbnailViewport()
         End If
@@ -2685,7 +2695,7 @@ Public Class dlgImgSelect
 
     Private Sub tmrReorderMainList_Tick(sender As Object, e As EventArgs) Handles tmrReorderMainList.Tick
         tmrReorderMainList.Stop()
-        If IsTvPicker Then
+        If UsesProgressiveThumbnails Then
             UpdateThumbnailViewport()
         Else
             ReorderListImages()
