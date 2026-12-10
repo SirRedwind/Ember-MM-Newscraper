@@ -4,6 +4,20 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## 1.11.2 x86 TMDb episode retrieval checkpoint
+
+- The twelfth local recovery checkpoint is `fernando-1.11.2-x86-tmdb-episodes`. Production accepted the interactive NCIS rescrape. The December 9 log shows 9.44 seconds in the TMDb provider, 650 completed episode requests across multiple worker threads and 25 season requests.
+- The 1,855 files in `EmberMM - Release - x86 - 1.11.2-tmdb-episodes` matched the standard Release x86 output and accepted deployment by SHA-256. The copy includes the shipped database schema and patches. Live profiles, databases, logs and caches remain outside it.
+
+## December 9 TMDb TV episode retrieval
+
+- Live NCIS season responses included episode metadata, ratings, crew and guest stars. Four episodes across seasons 1 and 23 matched their individual responses on ID, English title, plot, rating and vote count. The season response omitted episode external IDs and full cast, and the tested nested append paths returned neither. [TMDb season details](https://developer.themoviedb.org/reference/tv-season-details), [episode external IDs](https://developer.themoviedb.org/reference/tv-episode-external-ids), [episode credits](https://developer.themoviedb.org/reference/tv-episode-credits)
+- Bulk scrapes overlap up to two episode requests and retain season order. They share the English season response when multiple episodes need fallback text, or when season metadata has already fetched it. Ember verifies the episode identity before using its season text and requests individual English details for any requested title or plot still missing. The primary episode response continues to supply IDs, cast, crew, guest stars, ratings and artwork.
+- The isolated Release x86 fixture used 25 seasons, 650 episodes, eight translation gaps per season and 25 ms of server delay per response. The accepted checkpoint took 28.07 seconds and 876 requests. The new build took 12.72 seconds and 726 requests, with English episode calls dropping from 200 to 25 and one English season request per season. All 650 outputs passed the same identity, order, text, rating, credits and artwork checks. Bulk cancellation returned in 48 ms with two episode requests active and no later requests. [TMDb fixture](../EmberAPI_Test/Fixtures/TMDbMetadata/TMDbMetadata.cs)
+- Release x86 rebuilt in an isolated output directory with 0 errors and 177 existing warnings. The updated fixture passed 10,413 assertions, and the existing metadata, TVDb-ID lookup and initialization suites passed all 95 assertions. The live NCIS requests verified fields and append behavior. Timing and cancellation measurements came from the loopback fixture.
+- The December 9 deployment check found that the installed TMDb metadata DLL still matched the movie-artwork checkpoint (SHA-256 prefix `83124659CB9E`). The optimized build has prefix `34F670989B02`. The 19:28 and 21:50 NCIS runs each logged 650 serial English episode requests, 25 season requests and one show request. The TMDb provider took 37.58 and 27.26 seconds respectively, while the average episode request fell from 55.2 to 39.2 ms.
+- The interactive fixture ran the actual `SingleScrape` TV show background worker with a disposable database and copies of the installed app, EmberAPI and TMDbLib. With only the scraper DLL swapped, the 650-episode English run fell from 21.41 to 11.45 seconds at 676 requests in both builds. The fixture observed overlap only with the optimized DLL. Both builds passed all 15 checks, including episode merge, external IDs, ratings and credits. The fixture stops before the edit dialog. [Interactive fixture](../EmberAPI_Test/Fixtures/TMDbMetadata/TMDbMetadata.cs)
+
 ## 1.11.2 x86 movie artwork checkpoint
 
 - The eleventh local recovery checkpoint is `fernando-1.11.2-x86-movie-artwork`. Production accepted progressive movie artwork loading and the TMDb TVDb-ID lookup fix for Megacities.

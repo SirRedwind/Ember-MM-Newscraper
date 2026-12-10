@@ -21,6 +21,8 @@
 Imports EmberAPI
 Imports NLog
 Imports System.Diagnostics
+Imports TMDbLib.Objects.Search
+Imports TMDbLib.Objects.TvShows
 
 Public Class SearchResults_Movie
 
@@ -809,17 +811,32 @@ Public Class Scraper
     End Function
 
     Public Function GetInfo_TVEpisode(ByVal showId As Integer, ByVal seasonNumber As Integer, ByVal episodeNumber As Integer, ByRef filteredOptions As Structures.ScrapeOptions) As MediaContainers.EpisodeDetails
-        Dim fallback = EnglishFallback(Function(token) _clientE.GetTvEpisodeAsync(showId, seasonNumber, episodeNumber, cancellationToken:=token), "GetTVEpisode (English fallback)")
-        Dim methods = TMDbLib.Objects.TvShows.TvEpisodeMethods.ExternalIds
-        If filteredOptions.bEpisodeActors OrElse filteredOptions.bEpisodeDirectors OrElse filteredOptions.bEpisodeCredits Then
-            methods = methods Or TMDbLib.Objects.TvShows.TvEpisodeMethods.Credits
-        End If
-        Dim Result As TMDbLib.Objects.TvShows.TvEpisode = ResolveRequest(Function(token) _client.GetTvEpisodeAsync(showId, seasonNumber, episodeNumber, methods, cancellationToken:=token), String.Format("GetInfo_TVEpisode: tmdbID={0}, Season={1}, Episode={2}, Language={3}", showId, seasonNumber, episodeNumber, If(_client IsNot Nothing, _client.DefaultLanguage, String.Empty)))
+        Dim result = RequestTVEpisode(showId, seasonNumber, episodeNumber, EpisodeMethods(filteredOptions))
+        If result Is Nothing Then Return Nothing
+        Return MapTVEpisode(showId, result, filteredOptions)
+    End Function
 
-        If Result Is Nothing OrElse Result.Id Is Nothing Then
+    Private Shared Function EpisodeMethods(filteredOptions As Structures.ScrapeOptions) As TvEpisodeMethods
+        Dim methods = TvEpisodeMethods.ExternalIds
+        If filteredOptions.bEpisodeActors OrElse filteredOptions.bEpisodeDirectors OrElse filteredOptions.bEpisodeCredits Then
+            methods = methods Or TvEpisodeMethods.Credits
+        End If
+        Return methods
+    End Function
+
+    Private Function RequestTVEpisode(showId As Integer, seasonNumber As Integer, episodeNumber As Integer, methods As TvEpisodeMethods) As TvEpisode
+        Dim result = ResolveRequest(Function(token) _client.GetTvEpisodeAsync(showId, seasonNumber, episodeNumber, methods, cancellationToken:=token), String.Format("GetInfo_TVEpisode: tmdbID={0}, Season={1}, Episode={2}, Language={3}", showId, seasonNumber, episodeNumber, If(_client IsNot Nothing, _client.DefaultLanguage, String.Empty)))
+
+        If result?.Id Is Nothing Then
             _Logger.Error(String.Format("Can't scrape or episode not found: tmdbID={0}, Season{1}, Episode{2}", showId, seasonNumber, episodeNumber))
             Return Nothing
         End If
+        Return result
+    End Function
+
+    Private Function MapTVEpisode(showId As Integer, result As TvEpisode, filteredOptions As Structures.ScrapeOptions,
+                                  Optional englishSeasonEpisode As TvSeasonEpisode = Nothing) As MediaContainers.EpisodeDetails
+        Dim fallback = EnglishFallback(Function(token) _clientE.GetTvEpisodeAsync(showId, result.SeasonNumber, result.EpisodeNumber, cancellationToken:=token), "GetTVEpisode (English fallback)")
 
         Dim nTVEpisode As New MediaContainers.EpisodeDetails With {.Scrapersource = "TMDB"}
 
@@ -893,11 +910,9 @@ Public Class Scraper
 
         'Plot
         If filteredOptions.bEpisodePlot Then
-            If Result.Overview IsNot Nothing AndAlso Not String.IsNullOrEmpty(Result.Overview) Then
-                nTVEpisode.Plot = Result.Overview
-            ElseIf fallback.Value IsNot Nothing AndAlso fallback.Value.Overview IsNot Nothing AndAlso Not String.IsNullOrEmpty(fallback.Value.Overview) Then
-                nTVEpisode.Plot = fallback.Value.Overview
-            End If
+            Dim plot = If(String.IsNullOrEmpty(result.Overview), englishSeasonEpisode?.Overview, result.Overview)
+            If String.IsNullOrEmpty(plot) Then plot = fallback.Value?.Overview
+            If Not String.IsNullOrEmpty(plot) Then nTVEpisode.Plot = plot
         End If
 
         'Rating
@@ -919,11 +934,9 @@ Public Class Scraper
 
         'Title
         If filteredOptions.bEpisodeTitle Then
-            If Not String.IsNullOrEmpty(Result.Name) Then
-                nTVEpisode.Title = Result.Name
-            ElseIf fallback.Value IsNot Nothing AndAlso Not String.IsNullOrEmpty(fallback.Value.Name) Then
-                nTVEpisode.Title = fallback.Value.Name
-            End If
+            Dim title = If(String.IsNullOrEmpty(result.Name), englishSeasonEpisode?.Name, result.Name)
+            If String.IsNullOrEmpty(title) Then title = fallback.Value?.Name
+            If Not String.IsNullOrEmpty(title) Then nTVEpisode.Title = title
         End If
 
         Return nTVEpisode
@@ -985,13 +998,44 @@ Public Class Scraper
         End If
 
         If scrapeModifiers.withEpisodes AndAlso Result.Episodes IsNot Nothing Then
-            For Each aEpisode As TMDbLib.Objects.Search.TvSeasonEpisode In Result.Episodes
-                If aEpisode Is Nothing Then Continue For
-                Dim episode = GetInfo_TVEpisode(showId, aEpisode.SeasonNumber, aEpisode.EpisodeNumber, filteredOptions)
-                If episode IsNot Nothing Then tvShow.KnownEpisodes.Add(episode)
-            Next
+            AddSeasonEpisodes(tvShow, showId, Result.Episodes, fallback, filteredOptions)
         End If
 
+    End Sub
+
+    Private Sub AddSeasonEpisodes(tvShow As MediaContainers.TVShow, showId As Integer, seasonEpisodes As IEnumerable(Of TvSeasonEpisode),
+                                  englishSeason As Lazy(Of TvSeason), filteredOptions As Structures.ScrapeOptions)
+        Const requestsAtATime As Integer = 2
+        Dim episodes = seasonEpisodes.Where(Function(episode) episode IsNot Nothing).ToArray()
+        Dim details As New List(Of TvEpisode)(episodes.Length)
+        Dim methods = EpisodeMethods(filteredOptions)
+
+        ' Season details lack episode external IDs and full cast. Keep the episode requests
+        ' and overlap a small number of them while retaining season order.
+        For index As Integer = 0 To episodes.Length - 1 Step requestsAtATime
+            ThrowIfCancelled()
+            Dim requests = episodes.Skip(index).Take(requestsAtATime).
+                Select(Function(episode) Task.Run(Function() RequestTVEpisode(showId, episode.SeasonNumber, episode.EpisodeNumber, methods))).ToArray()
+            details.AddRange(Task.WhenAll(requests).GetAwaiter().GetResult().Where(Function(episode) episode IsNot Nothing))
+        Next
+
+        Dim needsEnglish As Func(Of TvEpisode, Boolean) =
+            Function(episode) (filteredOptions.bEpisodePlot AndAlso String.IsNullOrEmpty(episode.Overview)) OrElse
+                              (filteredOptions.bEpisodeTitle AndAlso String.IsNullOrEmpty(episode.Name))
+        ' Reuse the season translation already fetched for season metadata, or share one
+        ' request across multiple episodes that need English text.
+        Dim useEnglishSeason = CanUseEnglishFallback() AndAlso
+            (englishSeason.IsValueCreated OrElse details.Where(needsEnglish).Take(2).Count() = 2)
+        For Each detail In details
+            ThrowIfCancelled()
+            Dim englishEpisode As TvSeasonEpisode = Nothing
+            If useEnglishSeason AndAlso needsEnglish(detail) Then
+                englishEpisode = englishSeason.Value?.Episodes?.FirstOrDefault(
+                    Function(episode) episode IsNot Nothing AndAlso Object.Equals(episode.Id, detail.Id) AndAlso
+                                      episode.SeasonNumber = detail.SeasonNumber AndAlso episode.EpisodeNumber = detail.EpisodeNumber)
+            End If
+            tvShow.KnownEpisodes.Add(MapTVEpisode(showId, detail, filteredOptions, englishEpisode))
+        Next
     End Sub
 
     Public Function GetInfo_TVSeason(ByVal showId As Integer, ByVal seasonNumber As Integer, ByRef filteredOptions As Structures.ScrapeOptions) As MediaContainers.SeasonDetails

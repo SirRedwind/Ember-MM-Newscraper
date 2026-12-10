@@ -1,6 +1,8 @@
 using System;
 using System.Collections;
 using System.Collections.Concurrent;
+using System.ComponentModel;
+using System.Data;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -27,11 +29,26 @@ static class TMDbMetadata
     const string Episode = "{\"id\":43,\"season_number\":1,\"episode_number\":2,\"name\":\"Episode\",\"overview\":\"Story\",\"external_ids\":{\"imdb_id\":\"tt1000001\",\"tvdb_id\":914}}";
     static int assertions;
 
+    [STAThread]
     static void Main(string[] args)
     {
         WebRequest.DefaultWebProxy = null;
         ThreadPool.SetMinThreads(12, 12);
         Check("x86", Environment.Is64BitProcess, false);
+        if (args.Contains("--interactive-tv") || args.Contains("--interactive-tv-baseline"))
+        {
+            VerifyInteractiveTVWorker(args.Contains("--interactive-tv-baseline"));
+            Console.WriteLine("Passed {0} TMDb interactive TV worker assertions.", assertions);
+            return;
+        }
+        if (args.Contains("--tv-episodes") || args.Contains("--tv-episodes-baseline"))
+        {
+            bool episodeBaseline = args.Contains("--tv-episodes-baseline");
+            VerifySeasonEpisodes(episodeBaseline);
+            if (!episodeBaseline) VerifySeasonEpisodeCancellation();
+            Console.WriteLine("Passed {0} TMDb season episode assertions.", assertions);
+            return;
+        }
         if (args.Contains("--tvdb-lookup") || args.Contains("--tvdb-lookup-baseline"))
         {
             VerifyTvDbLookup(args.Contains("--tvdb-lookup-baseline"));
@@ -179,6 +196,238 @@ static class TMDbMetadata
         var elapsed = timer.ElapsedMilliseconds;
         Check(label + " request count", server.Targets.Count, count);
         Console.WriteLine("{0}: {1} ms, {2} request(s)", label, elapsed, count);
+    }
+
+    static Structures.ScrapeOptions EpisodeOptions()
+    {
+        return new Structures.ScrapeOptions
+        {
+            bSeasonTitle = true, bEpisodeTitle = true, bEpisodePlot = true, bEpisodeAired = true, bEpisodeRating = true,
+            bEpisodeActors = true, bEpisodeGuestStars = true, bEpisodeCredits = true, bEpisodeDirectors = true
+        };
+    }
+
+    static void VerifyInteractiveTVWorker(bool baseline)
+    {
+        // Run beside the x86 app, shipped DB schema, translations and SQLite libraries.
+        string app = AppDomain.CurrentDomain.BaseDirectory;
+        Master.SettingsPath = Directory.CreateDirectory(Path.Combine(app, "InteractiveFixture", Guid.NewGuid().ToString("N"))).FullName;
+        Master.eSettings.TVImagesDisplayImageSelect = false;
+        Functions.CreateDefaultOptions();
+        Master.DB.Connect_MyVideos();
+        try
+        {
+            var show = new Database.DBElement(Enums.ContentType.TVShow)
+            {
+                Language = "en-US", Ordering = Enums.EpisodeOrdering.Standard, TVShow = new EmberAPI.MediaContainers.TVShow { Title = "NCIS fixture" },
+                ShowPath = Directory.CreateDirectory(Path.Combine(Master.SettingsPath, "NCIS")).FullName
+            };
+            show.TVShow.UniqueIDs.TMDbId = 4614;
+            Master.DB.Save_TVShow(ref show, false, false, false, false);
+            using (var server = new Server())
+            {
+                server.TvEpisodeBody = target => LargeShowBody(target, 25, 26);
+                var module = new TMDB_Data();
+                SetSettings(module, "_SpecialSettings_TV");
+                typeof(TMDB_Data).GetField("_TMDBAPI_TV", Private).SetValue(module, Configured(server));
+                module.ScraperEnabled_TV = true;
+                TMDB_Data.ConfigScrapeOptions_TV = EpisodeOptions();
+                ModulesManager.Instance.externalScrapersModules_Data_TV.Add(
+                    new ModulesManager._externalScraperModuleClass_Data_TV { ProcessorModule = module });
+
+                var formType = Assembly.LoadFrom(Path.Combine(app, "Ember Media Manager.exe")).GetType("Ember_Media_Manager.frmMain", true);
+                var all = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+                using (var form = (System.Windows.Forms.Form)Activator.CreateInstance(formType))
+                using (var completed = new ManualResetEventSlim())
+                {
+                    var worker = (BackgroundWorker)formType.GetProperty("bwTVScraper", all).GetValue(form);
+                    worker.WorkerReportsProgress = true;
+                    worker.WorkerSupportsCancellation = true;
+                    // Keep the real DoWork handler and capture its result before the edit dialog opens.
+                    worker.RunWorkerCompleted -= (RunWorkerCompletedEventHandler)Delegate.CreateDelegate(
+                        typeof(RunWorkerCompletedEventHandler), form, formType.GetMethod("Scraper_RunWorkerCompleted_TVShow", Private));
+                    worker.ProgressChanged -= (ProgressChangedEventHandler)Delegate.CreateDelegate(
+                        typeof(ProgressChangedEventHandler), form, formType.GetMethod("Scraper_ProgressChanged_TVShow", Private));
+
+                    var rowTable = new DataTable();
+                    rowTable.Columns.Add("ListTitle", typeof(string));
+                    rowTable.Columns.Add("idShow", typeof(long));
+                    var itemType = formType.GetNestedType("ScrapeItem", BindingFlags.Public | BindingFlags.NonPublic);
+                    var item = Activator.CreateInstance(itemType);
+                    itemType.GetField("DataRow", all).SetValue(item, rowTable.Rows.Add(show.TVShow.Title, show.ID));
+                    itemType.GetField("ScrapeModifiers", all).SetValue(item, new Structures.ScrapeModifiers
+                    {
+                        MainNFO = true, EpisodeNFO = true, SeasonNFO = true, withEpisodes = true, withSeasons = true
+                    });
+                    var list = (IList)Activator.CreateInstance(typeof(System.Collections.Generic.List<>).MakeGenericType(itemType));
+                    list.Add(item);
+                    var argsType = formType.GetNestedType("Arguments", BindingFlags.NonPublic);
+                    var args = Activator.CreateInstance(argsType);
+                    argsType.GetField("ScrapeList", all).SetValue(args, list);
+                    argsType.GetField("ScrapeType", all).SetValue(args, Enums.ScrapeType.SingleScrape);
+                    argsType.GetField("ScrapeOptions", all).SetValue(args, Master.DefaultOptions_TV);
+
+                    RunWorkerCompletedEventArgs result = null;
+                    worker.RunWorkerCompleted += (sender, e) => { result = e; completed.Set(); };
+                    server.Delay = 25;
+                    Measure(server, "Interactive NCIS worker / 650 English episodes", 676, () =>
+                    {
+                        worker.RunWorkerAsync(args);
+                        var timeout = Stopwatch.StartNew();
+                        while (!completed.Wait(10) && timeout.Elapsed < TimeSpan.FromSeconds(75))
+                            System.Windows.Forms.Application.DoEvents();
+                        Check("interactive worker completed", completed.IsSet, true);
+                        if (result.Error != null) throw result.Error;
+                    });
+                    var scraped = (Database.DBElement)result.Result.GetType().GetField("DBElement", all).GetValue(result.Result);
+                    Check("interactive scrape merges every episode", scraped.Episodes.Count, 650);
+                    var firstEpisode = scraped.Episodes.First().TVEpisode;
+                    Check("interactive merge preserves title", firstEpisode.Title, "English 101");
+                    Check("interactive merge preserves plot", firstEpisode.Plot, "English plot 101");
+                    Check("interactive merge preserves IMDb ID", firstEpisode.UniqueIDs.IMDbId, "tt0000101");
+                    Check("interactive merge preserves TVDb ID", firstEpisode.UniqueIDs.TVDbId, 10101);
+                    Check("interactive merge preserves rating", firstEpisode.Ratings.Items.Single().Value, 8.2);
+                    Check("interactive merge preserves vote count", firstEpisode.Ratings.Items.Single().Votes, 40);
+                    Check("interactive merge preserves credited actor", firstEpisode.Actors.Single().Role, "Lead");
+                    Check("interactive merge preserves writer", firstEpisode.Credits.Single(), "Writer");
+                    Check("interactive merge preserves director", firstEpisode.Directors.Single(), "Director");
+                    Check("interactive episode requests overlap", server.EpisodesOverlapped, !baseline);
+                }
+            }
+        }
+        finally { Master.DB.Close_MyVideos(); }
+    }
+
+    static void VerifySeasonEpisodes(bool baseline)
+    {
+        const int seasons = 25;
+        const int episodesPerSeason = 26;
+        using (var server = new Server())
+        {
+            server.TvEpisodeBody = target => LargeShowBody(target, seasons, episodesPerSeason);
+            var scraper = Configured(server);
+            scraper.DefaultLanguage = "de-DE";
+            var modifiers = new Structures.ScrapeModifiers { withEpisodes = true, withSeasons = true };
+            var options = EpisodeOptions();
+            scraper.GetInfo_TVEpisode(4614, 1, 9, ref options);
+            server.Delay = 25;
+            EmberAPI.MediaContainers.TVShow show = null;
+            Measure(server, "25 seasons / 650 episodes at 25 ms per response", baseline ? 876 : 726, () =>
+                show = scraper.GetInfo_TVShow(4614, ref modifiers, ref options, false));
+
+            Check("all seasons", show.KnownSeasons.Count, seasons);
+            Check("all episodes", show.KnownEpisodes.Count, seasons * episodesPerSeason);
+            for (int i = 0; i < show.KnownEpisodes.Count; i++)
+            {
+                int season = i / episodesPerSeason + 1;
+                int number = i % episodesPerSeason + 1;
+                int id = season * 100 + number;
+                var episode = show.KnownEpisodes[i];
+                Check("episode order and identity", episode.UniqueIDs.TMDbId, id);
+                Check("episode season", episode.Season, season);
+                Check("episode number", episode.Episode, number);
+                Check("episode IMDb ID", episode.UniqueIDs.IMDbId, "tt" + id.ToString("D7"));
+                Check("episode TVDb ID", episode.UniqueIDs.TVDbId, 10000 + id);
+                Check("episode title", episode.Title, (number <= 8 ? "English " : "Local ") + id);
+                Check("episode plot", episode.Plot, (number <= 8 ? "English plot " : "Local plot ") + id);
+                Check("episode air date", episode.Aired, "2020-02-03");
+                Check("episode rating", episode.Ratings.Items.Single().Value, 8.2);
+                Check("episode votes", episode.Ratings.Items.Single().Votes, 40);
+                Check("episode cast", episode.Actors.Single().Role, "Lead");
+                Check("episode cast image", episode.Actors.Single().URLOriginal, "https://images.example/original/lead.jpg");
+                Check("episode guest star", episode.GuestStars.Single().Name, "Guest");
+                Check("episode writer", episode.Credits.Single(), "Writer");
+                Check("episode director", episode.Directors.Single(), "Director");
+                Check("episode thumb", episode.ThumbPoster.URLThumb, "https://images.example/w185/still.jpg");
+            }
+            var targets = server.Targets.ToArray();
+            var primaryEpisodes = targets.Where(t => t.Contains("/episode/") && t.Contains("language=de-DE")).ToArray();
+            Check("each primary episode still requests IDs and credits",
+                primaryEpisodes.Length == 650 && primaryEpisodes.All(t => t.Contains("external_ids") && t.Contains("credits")), true);
+            Check("English season fallback count", targets.Count(t => !t.Contains("/episode/") && t.Contains("language=en-US")), baseline ? 0 : seasons);
+            Check("English episode fallback count", targets.Count(t => t.Contains("/episode/") && t.Contains("language=en-US")), baseline ? 200 : 25);
+        }
+    }
+
+    static void VerifySeasonEpisodeCancellation()
+    {
+        using (var server = new Server())
+        using (var cancel = new CancellationTokenSource())
+        {
+            server.TvEpisodeBody = target => LargeShowBody(target, 2, 4);
+            server.ResponseDelay = target => target.Contains("/episode/") ? 1500 : 0;
+            var scraper = Configured(server);
+            scraper.DefaultLanguage = "en-US";
+            server.Clear();
+            var task = Task.Run(() =>
+            {
+                var modifiers = new Structures.ScrapeModifiers { withEpisodes = true };
+                var options = EpisodeOptions();
+                var method = typeof(Scraper).GetMethod("BeginRequests", Private);
+                using ((IDisposable)method.Invoke(scraper, new object[] { (Func<bool>)(() => cancel.IsCancellationRequested) }))
+                {
+                    try
+                    {
+                        scraper.GetInfo_TVShow(4614, ref modifiers, ref options, false);
+                        return false;
+                    }
+                    catch (OperationCanceledException) { return true; }
+                }
+            });
+            Check("two episode requests overlap", SpinWait.SpinUntil(() => server.Targets.Count(t => t.Contains("/episode/")) >= 2, 3000), true);
+            var timer = Stopwatch.StartNew();
+            cancel.Cancel();
+            Check("bulk episode scrape cancels", task.GetAwaiter().GetResult(), true);
+            Check("cancellation interrupts both requests", timer.ElapsedMilliseconds < 1000, true);
+            Check("cancellation starts no further episode or season requests", server.Targets.Count, 4);
+            Console.WriteLine("Bulk episode cancellation: {0} ms.", timer.ElapsedMilliseconds);
+        }
+    }
+
+    static string LargeShowBody(string target, int seasons, int episodeCount)
+    {
+        var parts = target.Split('?')[0].Split('/');
+        if (parts.Length < 6)
+            return JsonConvert.SerializeObject(new { id = 4614, seasons = Enumerable.Range(1, seasons).Select(n => new { season_number = n }) });
+
+        int season = int.Parse(parts[5]);
+        bool english = target.Contains("language=en-US");
+        if (parts.Length < 8)
+            return JsonConvert.SerializeObject(new
+            {
+                id = season, season_number = season, name = "Season " + season,
+                episodes = Enumerable.Range(1, episodeCount).Select(n => LargeShowEpisode(season, n, english, true))
+            });
+
+        return JsonConvert.SerializeObject(LargeShowEpisode(season, int.Parse(parts[7]), english, false));
+    }
+
+    static object LargeShowEpisode(int season, int number, bool english, bool fromSeason)
+    {
+        int id = season * 100 + number;
+        bool hasText = english || number > 8;
+        var episode = new Newtonsoft.Json.Linq.JObject
+        {
+            ["id"] = id, ["season_number"] = season, ["episode_number"] = number, ["air_date"] = "2020-02-03",
+            ["name"] = hasText ? (english ? "English " : "Local ") + id : "",
+            ["overview"] = hasText && !(english && fromSeason && number == 8) ? (english ? "English plot " : "Local plot ") + id : "",
+            ["vote_average"] = 8.24, ["vote_count"] = 40, ["still_path"] = "/still.jpg",
+            ["guest_stars"] = Newtonsoft.Json.Linq.JArray.FromObject(new[] { new { name = "Guest", id = 22 } })
+        };
+        if (!fromSeason)
+        {
+            episode["external_ids"] = Newtonsoft.Json.Linq.JObject.FromObject(new { imdb_id = "tt" + id.ToString("D7"), tvdb_id = 10000 + id });
+            episode["credits"] = Newtonsoft.Json.Linq.JObject.FromObject(new
+            {
+                cast = new[] { new { name = "Actor", character = "Lead", profile_path = "/lead.jpg", id = 21 } },
+                crew = new[]
+                {
+                    new { name = "Writer", job = "Writer", department = "Writing" },
+                    new { name = "Director", job = "Director", department = "Directing" }
+                }
+            });
+        }
+        return episode;
     }
 
 #if !BASELINE
@@ -380,9 +629,13 @@ static class TMDbMetadata
     {
         readonly TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
         readonly Thread accept;
+        int activeEpisodeResponses;
+        public volatile bool EpisodesOverlapped;
         public readonly ConcurrentQueue<string> Targets = new ConcurrentQueue<string>();
         public readonly ManualResetEventSlim Started = new ManualResetEventSlim();
         public int Delay;
+        public Func<string, int> ResponseDelay;
+        public Func<string, string> TvEpisodeBody;
         public bool DeviantSearch { get; set; }
         public bool MissingEnglishShow;
         public string FindBody;
@@ -422,7 +675,10 @@ static class TMDbMetadata
                     for (string header = reader.ReadLine(); !String.IsNullOrEmpty(header); header = reader.ReadLine()) { }
                     Targets.Enqueue(target);
                     Started.Set();
-                    Thread.Sleep(Delay);
+                    bool episode = target.Contains("/episode/");
+                    if (episode && Interlocked.Increment(ref activeEpisodeResponses) > 1) EpisodesOverlapped = true;
+                    Thread.Sleep(ResponseDelay == null ? Delay : ResponseDelay(target));
+                    if (episode) Interlocked.Decrement(ref activeEpisodeResponses);
                     var response = Body(target);
                     var bytes = Encoding.UTF8.GetBytes(response ?? "{}");
                     var headers = Encoding.ASCII.GetBytes("HTTP/1.1 " + (response == null ? "404 Not Found" : "200 OK") +
@@ -435,6 +691,7 @@ static class TMDbMetadata
         }
         string Body(string path)
         {
+            if (TvEpisodeBody != null && path.Contains("/tv/4614")) return TvEpisodeBody(path);
             if (path.Contains("/configuration?")) return Config;
             if (path.Contains("/find/")) return FindBody;
             if (path.Contains("/search/movie?"))
