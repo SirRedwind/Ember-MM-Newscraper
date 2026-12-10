@@ -227,6 +227,9 @@
     <Compile Include="..\scraper.TMDB.Data\Scraper\TvFindSerializer.vb">
       <Link>Scraper\TvFindSerializer.vb</Link>
     </Compile>
+    <Compile Include="..\scraper.TMDB.Data\Scraper\TvShowLookup.vb">
+      <Link>Scraper\TvShowLookup.vb</Link>
+    </Compile>
     <Compile Include="TMDB_Image.vb" />
   </ItemGroup>
   <ItemGroup>

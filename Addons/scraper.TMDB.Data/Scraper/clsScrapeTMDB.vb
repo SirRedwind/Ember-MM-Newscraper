@@ -1097,21 +1097,26 @@ Public Class Scraper
     ''' <param name="getPoster">Scrape posters for the movie?</param>
     ''' <returns>True: success, false: no success</returns>
     Public Function GetInfo_TVShow(ByVal showId As Integer, ByRef scrapeModifiers As Structures.ScrapeModifiers, ByRef filteredOptions As Structures.ScrapeOptions, ByVal getPoster As Boolean) As MediaContainers.TVShow
-        If showId = -1 Then Return Nothing
-        Dim fallback = EnglishFallback(Function(token) _clientE.GetTvShowAsync(showId, cancellationToken:=token), "GetTVShow (English fallback)")
+        Return GetInfo_TVShow(showId, scrapeModifiers, filteredOptions, getPoster, Nothing)
+    End Function
 
+    Friend Function GetInfo_TVShow(ByVal showId As Integer, ByRef scrapeModifiers As Structures.ScrapeModifiers, ByRef filteredOptions As Structures.ScrapeOptions,
+                                   ByVal getPoster As Boolean, ByVal identity As MediaContainers.UniqueidContainer) As MediaContainers.TVShow
+        If showId = -1 Then Return Nothing
         If bwTMDB.CancellationPending Then Return Nothing
 
         Dim methods = TMDbLib.Objects.TvShows.TvShowMethods.ExternalIds
         If filteredOptions.bMainActors Then methods = methods Or TMDbLib.Objects.TvShows.TvShowMethods.Credits
         If filteredOptions.bMainCertifications Then methods = methods Or TMDbLib.Objects.TvShows.TvShowMethods.ContentRatings
-        Dim Result As TMDbLib.Objects.TvShows.TvShow = ResolveRequest(Function(token) _client.GetTvShowAsync(showId, methods, cancellationToken:=token), String.Format("GetInfo_TVShow: tmdbID={0}, Language={1}", showId, If(_client IsNot Nothing, _client.DefaultLanguage, String.Empty)))
+        Dim Result As TMDbLib.Objects.TvShows.TvShow = ResolveRequest(Function(token) TvShowLookup.GetAsync(_client, showId, methods, identity, token), String.Format("GetInfo_TVShow: tmdbID={0}, Language={1}", showId, If(_client IsNot Nothing, _client.DefaultLanguage, String.Empty)))
 
         If Result Is Nothing OrElse Not Result.Id > 0 Then
             _Logger.Error(String.Format("Can't scrape or tv show not found: [{0}]", showId))
             Return Nothing
         End If
 
+        If Result.Id <> showId Then _Logger.Info("[TMDB_Data] Resolved missing TV ID {0} to {1} using external IDs.", showId, Result.Id)
+        Dim fallback = EnglishFallback(Function(token) _clientE.GetTvShowAsync(Result.Id, cancellationToken:=token), "GetTVShow (English fallback)")
         Dim nTVShow As New MediaContainers.TVShow With {.Scrapersource = "TMDB"}
 
         'IDs

@@ -35,6 +35,13 @@ static class TMDbMetadata
         WebRequest.DefaultWebProxy = null;
         ThreadPool.SetMinThreads(12, 12);
         Check("x86", Environment.Is64BitProcess, false);
+        if (args.Contains("--tv-stale-id") || args.Contains("--tv-stale-id-baseline") || args.Contains("--tv-stale-live"))
+        {
+            if (args.Contains("--tv-stale-live")) VerifyStaleTvIdLive();
+            else VerifyStaleTvId(args.Contains("--tv-stale-id-baseline"));
+            Console.WriteLine("Passed {0} TMDb stale TV ID assertions.", assertions);
+            return;
+        }
         if (args.Contains("--interactive-tv") || args.Contains("--interactive-tv-baseline"))
         {
             VerifyInteractiveTVWorker(args.Contains("--interactive-tv-baseline"));
@@ -155,6 +162,128 @@ static class TMDbMetadata
         item.TVShow.UniqueIDs.TVDbId = 912;
         item.TVShow.UniqueIDs.IMDbId = "tt7654321";
         return item;
+    }
+
+    static Database.DBElement Forky()
+    {
+        var item = LookupShow();
+        item.TVShow.Title = "Forky Asks a Question";
+        item.TVShow.UniqueIDs.TMDbId = 95268;
+        item.TVShow.UniqueIDs.IMDbId = "tt10167284";
+        item.TVShow.UniqueIDs.TVDbId = 368115;
+        return item;
+    }
+
+    static void VerifyStaleTvId(bool baseline)
+    {
+        using (var server = new Server())
+        {
+            const string find = "{\"tv_results\":[{\"id\":323849}],\"tv_episode_results\":[{\"id\":123,\"media_type\":\"tv_episode\"}]}";
+            const string show = "{\"id\":323849,\"name\":\"Forky Asks a Question\",\"external_ids\":{\"imdb_id\":\"tt10167284\",\"tvdb_id\":368115},\"images\":{\"posters\":[{\"file_path\":\"/forky.jpg\",\"width\":600,\"height\":900}]}}";
+            string imdbFind = find, tvdbFind = find, replacement = show;
+            server.ForkyBody = path => path.Contains("/find/")
+                ? (path.Contains("external_source=imdb_id") ? imdbFind : tvdbFind)
+                : (path.Contains("/tv/323849?") ? replacement : null);
+            var scraper = Configured(server);
+            var metadata = new TMDB_Data();
+            SetSettings(metadata, "_SpecialSettings_TV");
+            typeof(TMDB_Data).GetField("_TMDBAPI_TV", Private).SetValue(metadata, scraper);
+            metadata.ScraperEnabled_TV = true;
+            var artwork = new clsAPITMDB();
+            var artworkClient = LookupClient(typeof(clsAPITMDB), "fixture", server);
+            artworkClient.GetConfigAsync().GetAwaiter().GetResult();
+            typeof(clsAPITMDB).GetField("_client", Private).SetValue(artwork, artworkClient);
+            var imageModule = new TMDB_Image();
+            typeof(TMDB_Image).GetField("_TMDBAPI_TV", Private).SetValue(imageModule, artwork);
+            var options = new Structures.ScrapeOptions { bMainTitle = true };
+            TMDB_Data.ConfigScrapeOptions_TV = options;
+            var mods = new Structures.ScrapeModifiers { MainNFO = true, MainPoster = true };
+            TMDB_Image.ConfigModifier_TV = mods;
+            var mode = Enums.ScrapeType.SingleScrape;
+            var item = Forky();
+            server.Clear();
+            var result = metadata.Scraper_TV(ref item, ref mods, ref mode, ref options);
+            Check("metadata result ID", result.Result?.UniqueIDs.TMDbId, baseline ? (int?)null : 323849);
+            Check("metadata recovery request count", server.Targets.Count, baseline ? 1 : 4);
+            item = Forky();
+            var images = new EmberAPI.MediaContainers.SearchResultsContainer();
+            server.Clear();
+            imageModule.Scraper_TV(ref item, ref images, mods);
+            Check("artwork ID after the missing show", item.TVShow.UniqueIDs.TMDbId, baseline ? 95268 : 323849);
+            Check("artwork request count", server.Targets.Count, baseline ? 1 : 4);
+            Check("artwork poster from the replacement", images.MainPosters.FirstOrDefault()?.URLThumb, baseline ? null : "https://images.example/w185/forky.jpg");
+            if (baseline) return;
+
+            var manager = new ModulesManager();
+            manager.externalScrapersModules_Data_TV.Add(new ModulesManager._externalScraperModuleClass_Data_TV { ProcessorModule = metadata });
+            item = Forky();
+            item.IsOnline = true;
+            Check("metadata coordinator succeeds with the replacement", manager.ScrapeData_TVShowWithOutcome(ref item, ref mods, mode, options, false),
+                ModulesManager.MetadataScrapeOutcome.Success);
+            Check("metadata merge replaces the stale TMDb ID", item.TVShow.UniqueIDs.TMDbId, 323849);
+            server.Clear();
+            metadata.Scraper_TV(ref item, ref mods, ref mode, ref options);
+            Check("healthy stored ID needs only one request", server.Targets.Count, 1);
+
+            item = Forky();
+            imdbFind = find.Replace("323849", "444");
+            server.Clear();
+            result = metadata.Scraper_TV(ref item, ref mods, ref mode, ref options);
+            Check("conflicting cross-references are an ordinary miss", result.Result == null && !result.RetrievalFailed, true);
+            Check("conflicting cross-references are not fetched", server.Targets.Count, 3);
+            imdbFind = find;
+            replacement = show.Replace("tt10167284", "tt1000001");
+            server.Clear();
+            imageModule.Scraper_TV(ref item, ref images, mods);
+            Check("artwork rejects contradictory external IDs", images.MainPosters.Count, 0);
+            Check("rejected replacement preserves the stored ID", item.TVShow.UniqueIDs.TMDbId, 95268);
+
+            replacement = show;
+            imdbFind = "{\"tv_results\":[],\"tv_episode_results\":[{\"id\":323849,\"media_type\":\"tv_episode\"}]}";
+            tvdbFind = imdbFind;
+            result = metadata.Scraper_TV(ref item, ref mods, ref mode, ref options);
+            Check("episode-only matches cannot replace the series", result.Result == null && !result.RetrievalFailed, true);
+
+            server.ResponseStatus = path => path.Contains("/tv/95268?") ? "503 Service Unavailable" : null;
+            server.Clear();
+            result = metadata.Scraper_TV(ref item, ref mods, ref mode, ref options);
+            Check("service failure remains a retrieval failure", result.RetrievalFailed, true);
+            Check("service failure does not trigger identity lookups", server.Targets.Any(path => path.Contains("/find/")), false);
+            server.Clear();
+            imageModule.Scraper_TV(ref item, ref images, mods);
+            Check("artwork service failure also skips identity lookups", server.Targets.Any(path => path.Contains("/find/")), false);
+        }
+    }
+
+    static void VerifyStaleTvIdLive()
+    {
+        // Mirror the desktop startup's TLS 1.2 support in this standalone executable.
+        ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+        var key = Environment.GetEnvironmentVariable("TMDB_95268_TEST_KEY");
+        Check("TMDb key supplied in memory", !string.IsNullOrWhiteSpace(key), true);
+        var metadata = new TMDB_Data();
+        typeof(TMDB_Data).GetField("_SpecialSettings_TV", Private).SetValue(metadata, new TMDB_Data.SpecialSettings { APIKey = key });
+        var options = new Structures.ScrapeOptions { bMainTitle = true };
+        TMDB_Data.ConfigScrapeOptions_TV = options;
+        var mods = new Structures.ScrapeModifiers { MainNFO = true, MainPoster = true };
+        var mode = Enums.ScrapeType.SingleScrape;
+        var item = Forky();
+        var result = metadata.Scraper_TV(ref item, ref mods, ref mode, ref options);
+        Check("live metadata recovered the replacement TV ID", result.Result?.UniqueIDs.TMDbId, 323849);
+        Check("live metadata retained the IMDb link", result.Result.UniqueIDs.IMDbId, "tt10167284");
+        Check("live metadata retained the TVDb link", result.Result.UniqueIDs.TVDbId, 368115);
+
+        var artwork = new clsAPITMDB();
+        Task.Run(() => artwork.CreateAPI(new TMDB_Image.AddonSettings { APIKey = key })).GetAwaiter().GetResult();
+        var imageModule = new TMDB_Image();
+        typeof(TMDB_Image).GetField("_TMDBAPI_TV", Private).SetValue(imageModule, artwork);
+        TMDB_Image.ConfigModifier_TV = mods;
+        item = Forky();
+        var images = new EmberAPI.MediaContainers.SearchResultsContainer();
+        imageModule.Scraper_TV(ref item, ref images, mods);
+        Check("live standalone artwork recovered the replacement TV ID", item.TVShow.UniqueIDs.TMDbId, 323849);
+        Check("live artwork has a poster", images.MainPosters.Count > 0, true);
+        Console.WriteLine("Live metadata and artwork recovered 95268 as 323849. Posters: {0}.", images.MainPosters.Count);
     }
 
     static TMDbClient LookupClient(Type scraperType, string key, Server server)
@@ -635,7 +764,9 @@ static class TMDbMetadata
         public readonly ManualResetEventSlim Started = new ManualResetEventSlim();
         public int Delay;
         public Func<string, int> ResponseDelay;
+        public Func<string, string> ResponseStatus;
         public Func<string, string> TvEpisodeBody;
+        public Func<string, string> ForkyBody;
         public bool DeviantSearch { get; set; }
         public bool MissingEnglishShow;
         public string FindBody;
@@ -681,7 +812,8 @@ static class TMDbMetadata
                     if (episode) Interlocked.Decrement(ref activeEpisodeResponses);
                     var response = Body(target);
                     var bytes = Encoding.UTF8.GetBytes(response ?? "{}");
-                    var headers = Encoding.ASCII.GetBytes("HTTP/1.1 " + (response == null ? "404 Not Found" : "200 OK") +
+                    var status = ResponseStatus?.Invoke(target) ?? (response == null ? "404 Not Found" : "200 OK");
+                    var headers = Encoding.ASCII.GetBytes("HTTP/1.1 " + status +
                         "\r\nContent-Type: application/json\r\nContent-Length: " + bytes.Length + "\r\nConnection: close\r\n\r\n");
                     stream.Write(headers, 0, headers.Length);
                     stream.Write(bytes, 0, bytes.Length);
@@ -691,6 +823,8 @@ static class TMDbMetadata
         }
         string Body(string path)
         {
+            if (ForkyBody != null && (path.Contains("/tv/95268?") || path.Contains("/tv/323849?") || path.Contains("/find/")))
+                return ForkyBody(path);
             if (TvEpisodeBody != null && path.Contains("/tv/4614")) return TvEpisodeBody(path);
             if (path.Contains("/configuration?")) return Config;
             if (path.Contains("/find/")) return FindBody;

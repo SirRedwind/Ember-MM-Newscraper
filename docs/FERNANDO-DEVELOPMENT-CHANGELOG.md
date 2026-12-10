@@ -4,11 +4,22 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## 1.11.2 x86 TMDb TV ID recovery checkpoint
+
+- The fourteenth local recovery checkpoint is `fernando-1.11.2-x86-tmdb-tv-id-recovery`. Production accepted the obsolete TV ID recovery for *Forky Asks a Question*. The first rescrape resolved `95268` to `323849` in 179 ms. The next rescrape looked up `323849` directly in 67 ms. Both completed metadata and artwork, including TMDb requests for one season and ten episodes per run. A read-only query on a copy of the production database confirmed that `323849` persisted alongside the original IMDb and TVDb IDs.
+- All 1,855 files in `EmberMM - Release - x86 - 1.11.2-tmdb-tv-id-recovery` matched the standard Release x86 output and accepted production deployment by SHA-256. The portable copy includes the shipped database schema and patches. Live profiles, databases, logs and caches remain outside it.
+
+## December 9 TMDb stale TV identity recovery
+
+- The copied production library stored TMDb TV ID `95268` for *Forky Asks a Question*. Live TMDb returned HTTP 404 with status 34 for that ID in both metadata and artwork requests. The stored IMDb ID `tt10167284` and TVDb ID `368115` independently resolved to TMDb TV ID `323849`, whose details confirmed both external IDs.
+- TV-show metadata and standalone show artwork now recover from a missing stored TMDb ID when the external lookups agree on one series and the replacement response confirms its identity. They preserve the stored ID on misses, conflicting matches or request failures. A healthy stored ID still takes one request.
+- The checkpoint fixture reproduced both failures. The updated fixture passed 18 checks, including the metadata merge and the standalone artwork ID update. The rebuilt add-ons also recovered the live metadata and posters. The existing metadata, TVDb-ID and episode fixtures passed. Release x86 rebuilt with 0 errors and 177 existing warnings, and the tested binaries matched the complete standard output. [TMDb fixture](../EmberAPI_Test/Fixtures/TMDbMetadata/TMDbMetadata.cs)
+
 ## 1.11.2 x86 OMDb stability checkpoint
 
 - The thirteenth local recovery checkpoint is `fernando-1.11.2-x86-omdb-stability`. Production accepted OMDb ratings for movies and TV shows. The December 9 acceptance log shows two movie requests at 187 and 59 ms and two TV-show requests at 60 and 58 ms. All four combined metadata scrapes reported success.
 - All 1,855 files in `EmberMM - Release - x86 - 1.11.2-omdb-stability` match the standard Release x86 output and accepted deployment by SHA-256. The copy includes the shipped database schema and patches. Live profiles, databases, logs and caches remain outside it.
-- TMDb TV ID `95268` remains open. The production metadata request completed in 41 ms and Ember reported no show result. The TMDb artwork lookup also returned no result for that ID. The combined metadata scrape still reported success.
+- At this checkpoint, TMDb TV ID `95268` was still an open issue. The production metadata request completed in 41 ms and Ember reported no show result. The TMDb artwork lookup also returned no result for that ID. The combined metadata scrape still reported success.
 
 ## December 9 OMDb provider eligibility
 

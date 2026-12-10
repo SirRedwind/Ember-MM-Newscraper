@@ -110,6 +110,11 @@ Public Class clsAPITMDB
     End Function
 
     Public Function GetImages_TVShow(ByVal tmdbID As Integer, ByVal FilteredModifiers As Structures.ScrapeModifiers) As MediaContainers.SearchResultsContainer
+        Return GetImages_TVShow(tmdbID, FilteredModifiers, Nothing)
+    End Function
+
+    Friend Function GetImages_TVShow(ByVal tmdbID As Integer, ByVal FilteredModifiers As Structures.ScrapeModifiers,
+                                    ByVal identity As MediaContainers.UniqueidContainer) As MediaContainers.SearchResultsContainer
         Dim alImagesContainer As New MediaContainers.SearchResultsContainer
 
         Try
@@ -119,7 +124,7 @@ Public Class clsAPITMDB
             End If
 
             Dim APIResult As Task(Of TMDbLib.Objects.TvShows.TvShow)
-            APIResult = Task.Run(Function() _client.GetTvShowAsync(tmdbID, TMDbLib.Objects.TvShows.TvShowMethods.Images))
+            APIResult = Task.Run(Function() TvShowLookup.GetAsync(_client, tmdbID, TMDbLib.Objects.TvShows.TvShowMethods.Images, identity, System.Threading.CancellationToken.None))
 
             If APIResult Is Nothing Then
                 logger.Warn(String.Format("[TMDB_Image] [GetImages_TVShow] [Abort] No API task for TMDB ID {0}", tmdbID))
@@ -130,6 +135,12 @@ Public Class clsAPITMDB
             If Result Is Nothing Then
                 logger.Warn(String.Format("[TMDB_Image] [GetImages_TVShow] [Abort] No result for TMDB ID {0}", tmdbID))
                 Return alImagesContainer
+            End If
+
+            If identity IsNot Nothing AndAlso Result.Id <> tmdbID Then
+                logger.Info("[TMDB_Image] Resolved missing TV ID {0} to {1} using external IDs.", tmdbID, Result.Id)
+                tmdbID = Result.Id
+                identity.TMDbId = tmdbID
             End If
 
             'MainFanart
