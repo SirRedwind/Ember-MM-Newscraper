@@ -4,6 +4,18 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## 1.11.2 x86 FanartTV stability checkpoint
+
+- Production accepted FanartTV movie and TV artwork on December 10. The session logged four movie and two TV catalog requests in 52–258 ms, with all six scraper calls reaching completion. The session logged zero errors. Its five warnings came from IMDb challenges.
+- The fifteenth local recovery checkpoint is `fernando-1.11.2-x86-fanarttv-stability`. All 1,855 files in `EmberMM - Release - x86 - 1.11.2-fanarttv-stability` match the standard Release x86 output and accepted production deployment by SHA-256. The portable copy includes the shipped database schema and patches. It excludes live profiles, databases, logs and caches.
+- Deadline and active cancellation timings come from isolated fixtures. The open IMDb challenge and artwork download issues remain tracked in the [roadmap](DEVELOPMENT-ROADMAP.md#open-issues).
+
+## December 9 FanartTV movie and TV artwork
+
+- The shipped FanartTv package used synchronous HTTP without an explicit deadline, and the baseline fixture reproduced a failure before dispatch when no default proxy was available. FanartTV now uses the same v3 catalogs over HTTPS with request-local credentials, an eight-second deadline and cancellation from the movie and TV artwork workers. The existing package still supplies the catalog models. [FanartTV API](https://api.fanart.tv/)
+- Successful catalogs are cached in memory for five minutes, scoped by media identity and credentials, with at most 128 entries. Repeated artwork selections use fresh candidate containers. Empty, failed and cancelled requests can be retried. Five movie and TV projections on the same loopback fixture fell from five requests in 313 ms to two in 124 ms.
+- The x86 fixtures passed 9 baseline and 31 updated checks. A stalled request returned at the 250 ms fixture deadline, and active cancellation returned in 60 ms for movies and 55 ms for TV. Live lookups through the rebuilt add-on returned 21 movie posters and 40 TV posters. The complete standard Release x86 output contains the hash-verified test binaries. [FanartTV fixture](../EmberAPI_Test/Fixtures/FanartArtwork/FanartArtwork.cs)
+
 ## 1.11.2 x86 TMDb TV ID recovery checkpoint
 
 - The fourteenth local recovery checkpoint is `fernando-1.11.2-x86-tmdb-tv-id-recovery`. Production accepted the obsolete TV ID recovery for *Forky Asks a Question*. The first rescrape resolved `95268` to `323849` in 179 ms. The next rescrape looked up `323849` directly in 67 ms. Both completed metadata and artwork, including TMDb requests for one season and ten episodes per run. A read-only query on a copy of the production database confirmed that `323849` persisted alongside the original IMDb and TVDb IDs.

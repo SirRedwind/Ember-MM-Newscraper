@@ -28,6 +28,7 @@ Public Class FanartTV_Image
     Implements Interfaces.ScraperModule_Image_Movie
     Implements Interfaces.ScraperModule_Image_MovieSet
     Implements Interfaces.ScraperModule_Image_TV
+    Implements Interfaces.CancellableArtworkProvider
 
 
 #Region "Fields"
@@ -51,6 +52,7 @@ Public Class FanartTV_Image
     Private _setup_Movie As frmSettingsHolder_Movie
     Private _setup_MovieSet As frmSettingsHolder_MovieSet
     Private _setup_TV As frmSettingsHolder_TV
+    Private ReadOnly _catalogs As FanartCatalogClient
 
 #End Region 'Fields
 
@@ -537,11 +539,42 @@ Public Class FanartTV_Image
         End If
     End Sub
 
+    Public Sub New()
+        Me.New(Scraper.SharedCatalogs)
+    End Sub
+
+    Friend Sub New(catalogs As FanartCatalogClient)
+        _catalogs = catalogs
+    End Sub
+
+    Private Function ScrapeArtwork(ByRef item As Database.DBElement, ByRef images As MediaContainers.SearchResultsContainer,
+                                    modifiers As Structures.ScrapeModifiers, cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult Implements Interfaces.CancellableArtworkProvider.ScrapeArtwork
+        Try
+            FanartCatalogClient.ThrowIfCancelled(cancellationPending)
+            If item.ContentType = Enums.ContentType.Movie Then
+                ScrapeMovie(item, images, modifiers, cancellationPending)
+            Else
+                ScrapeTV(item, images, modifiers, cancellationPending)
+            End If
+            FanartCatalogClient.ThrowIfCancelled(cancellationPending)
+            Return New Interfaces.ModuleResult()
+        Catch ex As OperationCanceledException
+            images = New MediaContainers.SearchResultsContainer
+            Return New Interfaces.ModuleResult With {.Cancelled = True, .breakChain = True}
+        End Try
+    End Function
+
     Function Scraper_Movie(ByRef DBMovie As Database.DBElement, ByRef ImagesContainer As MediaContainers.SearchResultsContainer, ByVal ScrapeModifiers As Structures.ScrapeModifiers) As Interfaces.ModuleResult Implements Interfaces.ScraperModule_Image_Movie.Scraper
+        ScrapeMovie(DBMovie, ImagesContainer, ScrapeModifiers, Nothing)
+        Return New Interfaces.ModuleResult()
+    End Function
+
+    Private Sub ScrapeMovie(ByRef DBMovie As Database.DBElement, ByRef ImagesContainer As MediaContainers.SearchResultsContainer,
+                            ByVal ScrapeModifiers As Structures.ScrapeModifiers, cancellationPending As Func(Of Boolean))
         logger.Trace("[FanartTV_Image] [Scraper_Movie] [Start]")
 
         LoadSettings_Movie()
-        Dim _scraper As New Scraper(_SpecialSettings_Movie)
+        Dim _scraper As New Scraper(_SpecialSettings_Movie, _catalogs, cancellationPending)
 
         Dim FilteredModifiers As Structures.ScrapeModifiers = Functions.ScrapeModifiersAndAlso(ScrapeModifiers, ConfigModifier_Movie)
 
@@ -554,8 +587,7 @@ Public Class FanartTV_Image
         End If
 
         logger.Trace("[FanartTV_Image] [Scraper_Movie] [Done]")
-        Return New Interfaces.ModuleResult With {.breakChain = False}
-    End Function
+    End Sub
 
     Function Scraper_MovieSet(ByRef DBMovieset As Database.DBElement, ByRef ImagesContainer As MediaContainers.SearchResultsContainer, ByVal ScrapeModifiers As Structures.ScrapeModifiers) As Interfaces.ModuleResult Implements Interfaces.ScraperModule_Image_MovieSet.Scraper
         logger.Trace("[FanartTV_Image] [Scraper_MovieSet] [Start]")
@@ -578,10 +610,16 @@ Public Class FanartTV_Image
     End Function
 
     Function Scraper_TV(ByRef DBTV As Database.DBElement, ByRef ImagesContainer As MediaContainers.SearchResultsContainer, ByVal ScrapeModifiers As Structures.ScrapeModifiers) As Interfaces.ModuleResult Implements Interfaces.ScraperModule_Image_TV.Scraper
+        ScrapeTV(DBTV, ImagesContainer, ScrapeModifiers, Nothing)
+        Return New Interfaces.ModuleResult()
+    End Function
+
+    Private Sub ScrapeTV(ByRef DBTV As Database.DBElement, ByRef ImagesContainer As MediaContainers.SearchResultsContainer,
+                         ByVal ScrapeModifiers As Structures.ScrapeModifiers, cancellationPending As Func(Of Boolean))
         logger.Trace("[FanartTV_Image] [Scraper_TV] [Start]")
 
         LoadSettings_TV()
-        Dim _scraper As New Scraper(_SpecialSettings_TV)
+        Dim _scraper As New Scraper(_SpecialSettings_TV, _catalogs, cancellationPending)
 
         Dim FilteredModifiers As Structures.ScrapeModifiers = Functions.ScrapeModifiersAndAlso(ScrapeModifiers, ConfigModifier_TV)
 
@@ -611,8 +649,7 @@ Public Class FanartTV_Image
         End Select
 
         logger.Trace("[FanartTV_Image] [Scraper_TV] [Done]")
-        Return New Interfaces.ModuleResult With {.breakChain = False}
-    End Function
+    End Sub
 
     Public Sub ScraperOrderChanged_Movie() Implements Interfaces.ScraperModule_Image_Movie.ScraperOrderChanged
         _setup_Movie.orderChanged()

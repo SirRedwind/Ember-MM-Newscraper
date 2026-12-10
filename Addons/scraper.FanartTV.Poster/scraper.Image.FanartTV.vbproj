@@ -140,6 +140,7 @@
     <Reference Include="System.Data" />
     <Reference Include="System.Drawing" />
     <Reference Include="System.IO.Compression" />
+    <Reference Include="System.Net.Http" />
     <Reference Include="System.Runtime.Serialization" />
     <Reference Include="System.ServiceModel" />
     <Reference Include="System.Transactions" />
@@ -177,6 +178,7 @@
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Scraper\clsScrapeFanartTV.vb" />
+    <Compile Include="Scraper\FanartCatalogClient.vb" />
     <Compile Include="frmSettingsHolder_Movie.Designer.vb">
       <DependentUpon>frmSettingsHolder_Movie.vb</DependentUpon>
     </Compile>

@@ -215,6 +215,11 @@ Public Class Interfaces
                                 cancellationPending As Func(Of Boolean)) As ModuleResult_Data_TVSeason
     End Interface
 
+    Public Interface CancellableArtworkProvider
+        Function ScrapeArtwork(ByRef item As Database.DBElement, ByRef images As MediaContainers.SearchResultsContainer,
+                               modifiers As Structures.ScrapeModifiers, cancellationPending As Func(Of Boolean)) As ModuleResult
+    End Interface
+
     Public Interface ScraperModule_Image_Movie
 
 #Region "Events"

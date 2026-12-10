@@ -19,6 +19,7 @@ The current local release line is **1.11.2 x86 / .NET Framework 4.8**. The [deve
 - Production accepted concurrent TMDb episode retrieval for NCIS in 9.44 seconds. The twelfth checkpoint, `fernando-1.11.2-x86-tmdb-episodes`, preserves that Release x86 build.
 - Production accepted OMDb ratings for movies and TV shows. The thirteenth checkpoint, `fernando-1.11.2-x86-omdb-stability`, preserves the verified Release x86 build with bounded requests, skip diagnostics and masked key fields.
 - Production accepted TMDb obsolete TV ID recovery for *Forky Asks a Question*. The library saved replacement ID `323849` after resolving `95268` and reused it on the next rescrape. The fourteenth checkpoint, `fernando-1.11.2-x86-tmdb-tv-id-recovery`, preserves the verified Release x86 build.
+- Production accepted FanartTV movie and TV artwork, with six catalog requests completing in 52–258 ms. The fifteenth checkpoint, `fernando-1.11.2-x86-fanarttv-stability`, preserves the verified portable Release x86 build with HTTPS requests, deadlines, cancellation and catalog caching.
 
 ## Open issues
 

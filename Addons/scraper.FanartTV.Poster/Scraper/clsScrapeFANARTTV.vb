@@ -35,6 +35,9 @@
 Imports EmberAPI
 Imports NLog
 Imports System.Diagnostics
+Imports System.Globalization
+Imports System.Net
+Imports System.Net.Http
 
 Namespace FanartTVs
 
@@ -44,9 +47,14 @@ Namespace FanartTVs
 
         Shared logger As Logger = LogManager.GetCurrentClassLogger()
 
-        Friend WithEvents bwFANARTTV As New System.ComponentModel.BackgroundWorker
+        Private Const ProjectKey As String = "ea68f9d0847c1b7643813c70cbfc0196"
+        Friend Shared ReadOnly SharedCatalogs As New FanartCatalogClient(
+            New HttpClient(New HttpClientHandler With {.AllowAutoRedirect = False, .AutomaticDecompression = DecompressionMethods.GZip Or DecompressionMethods.Deflate}),
+            New Uri("https://webservice.fanart.tv/v3/"), TimeSpan.FromSeconds(8), TimeSpan.FromMinutes(5))
 
-        Private _SpecialSettings As FanartTV_Image.SpecialSettings
+        Private ReadOnly _SpecialSettings As FanartTV_Image.SpecialSettings
+        Private ReadOnly _catalogs As FanartCatalogClient
+        Private ReadOnly _cancellationPending As Func(Of Boolean)
 
 #End Region 'Fields
 
@@ -61,33 +69,29 @@ Namespace FanartTVs
 #Region "Methods"
 
         Public Sub New(ByVal SpecialSettings As FanartTV_Image.SpecialSettings)
-            Try
-                _SpecialSettings = SpecialSettings
+            Me.New(SpecialSettings, SharedCatalogs, Nothing)
+        End Sub
 
-                FanartTv.API.Key = "ea68f9d0847c1b7643813c70cbfc0196"
-                FanartTv.API.cKey = SpecialSettings.ApiKey
-
-            Catch ex As Exception
-                logger.Error(ex, New StackFrame().GetMethod().Name)
-            End Try
+        Friend Sub New(settings As FanartTV_Image.SpecialSettings, catalogs As FanartCatalogClient, cancellationPending As Func(Of Boolean))
+            _SpecialSettings = settings
+            _catalogs = catalogs
+            _cancellationPending = cancellationPending
         End Sub
 
         Public Function GetImages_Movie_MovieSet(ByVal imdbIdOrTmdbId As String, ByVal FilteredModifiers As Structures.ScrapeModifiers) As MediaContainers.SearchResultsContainer
             Dim alImagesContainer As New MediaContainers.SearchResultsContainer
 
             Try
-                Dim Results = New FanartTv.Movies.Movie(imdbIdOrTmdbId)
-                If Results Is Nothing OrElse FanartTv.API.ErrorOccurred Then
-                    If FanartTv.API.ErrorMessage IsNot Nothing Then
-                        logger.Error(FanartTv.API.ErrorMessage)
-                    End If
-                    Return alImagesContainer
-                End If
-                If bwFANARTTV.CancellationPending Then Return alImagesContainer
+                FanartCatalogClient.ThrowIfCancelled(_cancellationPending)
+                If Not Functions.ScrapeModifiersAnyEnabled(FilteredModifiers) OrElse String.IsNullOrWhiteSpace(imdbIdOrTmdbId) Then Return alImagesContainer
+                Dim Results = _catalogs.ReadCatalog(Of FanartTv.Types.MovieData)(
+                    "movies", imdbIdOrTmdbId.Trim().ToLowerInvariant(), ProjectKey, If(_SpecialSettings.ApiKey, String.Empty).Trim(),
+                    _cancellationPending, Function(data) Not String.IsNullOrEmpty(data.TmdbId) OrElse Not String.IsNullOrEmpty(data.ImdbId))
+                If Results Is Nothing Then Return alImagesContainer
 
                 'Banner
-                If FilteredModifiers.MainBanner AndAlso Results.List.Moviebanner IsNot Nothing Then
-                    For Each image In Results.List.Moviebanner
+                If FilteredModifiers.MainBanner AndAlso Results.Moviebanner IsNot Nothing Then
+                    For Each image In Results.Moviebanner
                         Dim tmpPoster As New MediaContainers.Image With {
                             .Height = "185",
                             .Likes = CInt(image.Likes),
@@ -105,8 +109,8 @@ Namespace FanartTVs
 
                 'ClearArt
                 If FilteredModifiers.MainClearArt Then
-                    If Results.List.Hdmovieclearart IsNot Nothing Then
-                        For Each image In Results.List.Hdmovieclearart
+                    If Results.Hdmovieclearart IsNot Nothing Then
+                        For Each image In Results.Hdmovieclearart
                             Dim tmpPoster As New MediaContainers.Image With {
                                 .Height = "562",
                                 .Likes = CInt(image.Likes),
@@ -121,8 +125,8 @@ Namespace FanartTVs
                             alImagesContainer.MainClearArts.Add(tmpPoster)
                         Next
                     End If
-                    If Results.List.Movieart IsNot Nothing AndAlso Not _SpecialSettings.ClearArtOnlyHD Then
-                        For Each image In Results.List.Movieart
+                    If Results.Movieart IsNot Nothing AndAlso Not _SpecialSettings.ClearArtOnlyHD Then
+                        For Each image In Results.Movieart
                             Dim tmpPoster As New MediaContainers.Image With {
                                 .Height = "281",
                                 .Likes = CInt(image.Likes),
@@ -141,8 +145,8 @@ Namespace FanartTVs
 
                 'ClearLogo
                 If FilteredModifiers.MainClearLogo Then
-                    If Results.List.Hdmovielogo IsNot Nothing Then
-                        For Each image In Results.List.Hdmovielogo
+                    If Results.Hdmovielogo IsNot Nothing Then
+                        For Each image In Results.Hdmovielogo
                             Dim tmpPoster As New MediaContainers.Image With {
                                 .Height = "310",
                                 .Likes = CInt(image.Likes),
@@ -158,8 +162,8 @@ Namespace FanartTVs
                         Next
                     End If
 
-                    If Results.List.Movielogo IsNot Nothing AndAlso Not _SpecialSettings.ClearLogoOnlyHD Then
-                        For Each image In Results.List.Movielogo
+                    If Results.Movielogo IsNot Nothing AndAlso Not _SpecialSettings.ClearLogoOnlyHD Then
+                        For Each image In Results.Movielogo
                             Dim tmpPoster As New MediaContainers.Image With {
                                 .Height = "155",
                                 .Likes = CInt(image.Likes),
@@ -177,8 +181,8 @@ Namespace FanartTVs
                 End If
 
                 'DiscArt
-                If FilteredModifiers.MainDiscArt AndAlso Results.List.Moviedisc IsNot Nothing Then
-                    For Each image In Results.List.Moviedisc
+                If FilteredModifiers.MainDiscArt AndAlso Results.Moviedisc IsNot Nothing Then
+                    For Each image In Results.Moviedisc
                         Dim tmpPoster As New MediaContainers.Image With {
                             .Disc = CInt(image.Disc),
                             .DiscType = image.DiscType,
@@ -197,8 +201,8 @@ Namespace FanartTVs
                 End If
 
                 'Fanart
-                If (FilteredModifiers.MainExtrafanarts OrElse FilteredModifiers.MainExtrathumbs OrElse FilteredModifiers.MainFanart) AndAlso Results.List.Moviebackground IsNot Nothing Then
-                    For Each image In Results.List.Moviebackground
+                If (FilteredModifiers.MainExtrafanarts OrElse FilteredModifiers.MainExtrathumbs OrElse FilteredModifiers.MainFanart) AndAlso Results.Moviebackground IsNot Nothing Then
+                    For Each image In Results.Moviebackground
                         alImagesContainer.MainFanarts.Add(New MediaContainers.Image With {
                                                           .URLOriginal = image.Url,
                                                           .URLThumb = image.Url.Replace("/fanart/", "/preview/"),
@@ -213,8 +217,8 @@ Namespace FanartTVs
                 End If
 
                 'Landscape
-                If FilteredModifiers.MainLandscape AndAlso Results.List.Moviethumb IsNot Nothing Then
-                    For Each image In Results.List.Moviethumb
+                If FilteredModifiers.MainLandscape AndAlso Results.Moviethumb IsNot Nothing Then
+                    For Each image In Results.Moviethumb
                         Dim tmpPoster As New MediaContainers.Image With {
                             .Height = "562",
                             .Likes = CInt(image.Likes),
@@ -231,8 +235,8 @@ Namespace FanartTVs
                 End If
 
                 'Poster / Keyart
-                If (FilteredModifiers.MainPoster OrElse FilteredModifiers.MainKeyart) AndAlso Results.List.Movieposter IsNot Nothing Then
-                    For Each image In Results.List.Movieposter
+                If (FilteredModifiers.MainPoster OrElse FilteredModifiers.MainKeyart) AndAlso Results.Movieposter IsNot Nothing Then
+                    For Each image In Results.Movieposter
                         Dim tmpPoster As New MediaContainers.Image With {
                             .Height = "1426",
                             .Likes = CInt(image.Likes),
@@ -248,6 +252,8 @@ Namespace FanartTVs
                     Next
                 End If
 
+            Catch ex As OperationCanceledException
+                Throw
             Catch ex As Exception
                 logger.Error(ex, New StackFrame().GetMethod().Name)
             End Try
@@ -259,18 +265,16 @@ Namespace FanartTVs
             Dim alImagesContainer As New MediaContainers.SearchResultsContainer
 
             Try
-                Dim Results = New FanartTv.TV.Show(tvdbId.ToString)
-                If Results Is Nothing OrElse FanartTv.API.ErrorOccurred Then
-                    If FanartTv.API.ErrorMessage IsNot Nothing Then
-                        logger.Error(FanartTv.API.ErrorMessage)
-                    End If
-                    Return alImagesContainer
-                End If
-                If bwFANARTTV.CancellationPending Then Return alImagesContainer
+                FanartCatalogClient.ThrowIfCancelled(_cancellationPending)
+                If Not Functions.ScrapeModifiersAnyEnabled(FilteredModifiers) OrElse tvdbId <= 0 Then Return alImagesContainer
+                Dim Results = _catalogs.ReadCatalog(Of FanartTv.Types.TvData)(
+                    "tv", tvdbId.ToString(CultureInfo.InvariantCulture), ProjectKey, If(_SpecialSettings.ApiKey, String.Empty).Trim(),
+                    _cancellationPending, Function(data) Not String.IsNullOrEmpty(data.TheTvdbId))
+                If Results Is Nothing Then Return alImagesContainer
 
                 'MainBanner
-                If FilteredModifiers.MainBanner AndAlso Results.List.Tvbanner IsNot Nothing Then
-                    For Each image In Results.List.Tvbanner
+                If FilteredModifiers.MainBanner AndAlso Results.Tvbanner IsNot Nothing Then
+                    For Each image In Results.Tvbanner
                         Dim tmpPoster As New MediaContainers.Image With {
                             .Height = "185",
                             .Likes = CInt(image.Likes),
@@ -288,8 +292,8 @@ Namespace FanartTVs
                 End If
 
                 'MainCharacterArt
-                If FilteredModifiers.MainCharacterArt AndAlso Results.List.Characterart IsNot Nothing Then
-                    For Each image In Results.List.Characterart
+                If FilteredModifiers.MainCharacterArt AndAlso Results.Characterart IsNot Nothing Then
+                    For Each image In Results.Characterart
                         Dim tmpPoster As New MediaContainers.Image With {
                             .Height = "512",
                             .Likes = CInt(image.Likes),
@@ -307,8 +311,8 @@ Namespace FanartTVs
 
                 'MainClearArt
                 If FilteredModifiers.MainClearArt Then
-                    If Results.List.Hdclearart IsNot Nothing Then
-                        For Each image In Results.List.Hdclearart
+                    If Results.Hdclearart IsNot Nothing Then
+                        For Each image In Results.Hdclearart
                             Dim tmpPoster As New MediaContainers.Image With {
                                 .Height = "562",
                                 .Likes = CInt(image.Likes),
@@ -323,8 +327,8 @@ Namespace FanartTVs
                             alImagesContainer.MainClearArts.Add(tmpPoster)
                         Next
                     End If
-                    If Results.List.Clearart IsNot Nothing AndAlso Not _SpecialSettings.ClearArtOnlyHD Then
-                        For Each image In Results.List.Clearart
+                    If Results.Clearart IsNot Nothing AndAlso Not _SpecialSettings.ClearArtOnlyHD Then
+                        For Each image In Results.Clearart
                             Dim tmpPoster As New MediaContainers.Image With {
                                 .Height = "281",
                                 .Likes = CInt(image.Likes),
@@ -343,8 +347,8 @@ Namespace FanartTVs
 
                 'MainClearLogo
                 If FilteredModifiers.MainClearLogo Then
-                    If Results.List.HdTListvlogo IsNot Nothing Then
-                        For Each Image In Results.List.HdTListvlogo
+                    If Results.HdTListvlogo IsNot Nothing Then
+                        For Each Image In Results.HdTListvlogo
                             Dim tmpPoster As New MediaContainers.Image With {
                                 .Height = "310",
                                 .Likes = CInt(Image.Likes),
@@ -359,8 +363,8 @@ Namespace FanartTVs
                             alImagesContainer.MainClearLogos.Add(tmpPoster)
                         Next
                     End If
-                    If Results.List.Clearlogo IsNot Nothing AndAlso Not _SpecialSettings.ClearLogoOnlyHD Then
-                        For Each Image In Results.List.Clearlogo
+                    If Results.Clearlogo IsNot Nothing AndAlso Not _SpecialSettings.ClearLogoOnlyHD Then
+                        For Each Image In Results.Clearlogo
                             Dim tmpPoster As New MediaContainers.Image With {
                                 .Height = "155",
                                 .Likes = CInt(Image.Likes),
@@ -378,8 +382,8 @@ Namespace FanartTVs
                 End If
 
                 'MainFanart
-                If FilteredModifiers.MainFanart AndAlso Results.List.Showbackground IsNot Nothing Then
-                    For Each image In Results.List.Showbackground
+                If FilteredModifiers.MainFanart AndAlso Results.Showbackground IsNot Nothing Then
+                    For Each image In Results.Showbackground
                         alImagesContainer.MainFanarts.Add(New MediaContainers.Image With {
                                                           .URLOriginal = image.Url,
                                                           .Width = "1920",
@@ -394,8 +398,8 @@ Namespace FanartTVs
                 End If
 
                 'MainLandscape
-                If FilteredModifiers.MainLandscape AndAlso Results.List.Tvthumb IsNot Nothing Then
-                    For Each Image In Results.List.Tvthumb
+                If FilteredModifiers.MainLandscape AndAlso Results.Tvthumb IsNot Nothing Then
+                    For Each Image In Results.Tvthumb
                         Dim tmpPoster As New MediaContainers.Image With {
                             .Height = "281",
                             .Likes = CInt(Image.Likes),
@@ -412,8 +416,8 @@ Namespace FanartTVs
                 End If
 
                 'MainPoster / MainKeyart
-                If (FilteredModifiers.MainPoster OrElse FilteredModifiers.MainKeyart) AndAlso Results.List.Tvposter IsNot Nothing Then
-                    For Each image In Results.List.Tvposter
+                If (FilteredModifiers.MainPoster OrElse FilteredModifiers.MainKeyart) AndAlso Results.Tvposter IsNot Nothing Then
+                    For Each image In Results.Tvposter
                         Dim tmpPoster As New MediaContainers.Image With {
                             .Height = "1426",
                             .Likes = CInt(image.Likes),
@@ -431,8 +435,8 @@ Namespace FanartTVs
                 End If
 
                 'SeasonBanner
-                If FilteredModifiers.SeasonBanner AndAlso Results.List.Seasonbanner IsNot Nothing Then
-                    For Each image In Results.List.Seasonbanner
+                If FilteredModifiers.SeasonBanner AndAlso Results.Seasonbanner IsNot Nothing Then
+                    For Each image In Results.Seasonbanner
                         Dim tmpPoster As New MediaContainers.Image With {
                             .Height = "185",
                             .Likes = CInt(image.Likes),
@@ -451,8 +455,8 @@ Namespace FanartTVs
                 End If
 
                 'SeasonLandscape
-                If FilteredModifiers.SeasonLandscape AndAlso Results.List.Seasonthumb IsNot Nothing Then
-                    For Each Image In Results.List.Seasonthumb
+                If FilteredModifiers.SeasonLandscape AndAlso Results.Seasonthumb IsNot Nothing Then
+                    For Each Image In Results.Seasonthumb
                         Dim tmpPoster As New MediaContainers.Image With {
                             .Height = "281",
                             .Likes = CInt(Image.Likes),
@@ -471,8 +475,8 @@ Namespace FanartTVs
                 End If
 
                 'SeasonPoster
-                If FilteredModifiers.SeasonPoster AndAlso Results.List.Seasonposter IsNot Nothing Then
-                    For Each image In Results.List.Seasonposter
+                If FilteredModifiers.SeasonPoster AndAlso Results.Seasonposter IsNot Nothing Then
+                    For Each image In Results.Seasonposter
                         Dim tmpPoster As New MediaContainers.Image With {
                             .Height = "1426",
                             .Likes = CInt(image.Likes),
@@ -490,6 +494,8 @@ Namespace FanartTVs
                     Next
                 End If
 
+            Catch ex As OperationCanceledException
+                Throw
             Catch ex As Exception
                 logger.Error(ex, New StackFrame().GetMethod().Name)
             End Try
