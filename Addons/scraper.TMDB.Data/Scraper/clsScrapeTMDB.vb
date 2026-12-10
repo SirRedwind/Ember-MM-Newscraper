@@ -461,12 +461,7 @@ Public Class Scraper
     End Sub
 
     Public Function GetMovieID(ByVal imdbId As String) As Integer
-        Dim Movie As TMDbLib.Objects.Movies.Movie
-
-        Dim APIResult As Task(Of TMDbLib.Objects.Movies.Movie)
-        APIResult = Task.Run(Function() TimeMovieRequest("GetMovieAsync", Function() _client.GetMovieAsync(imdbId)))
-
-        Movie = APIResult.Result
+        Dim Movie = ResolveRequest(Function(token) _client.GetMovieAsync(imdbId, cancellationToken:=token), "Find movie by IMDb ID")
         If Movie Is Nothing OrElse Movie.Id = 0 Then Return -1
 
         Return Movie.Id

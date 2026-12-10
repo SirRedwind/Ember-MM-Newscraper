@@ -4,6 +4,18 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## 1.11.2 x86 TMDb artwork reliability checkpoint
+
+- Production accepted TMDb artwork on December 10. Three artwork clients initialized on each of two launches. Four movie scrapes, one TV show scrape and two standalone episode scrapes logged 20 completed artwork operations in 43–64 ms. A standalone Season 6 scrape for *The Big Bang Theory* logged another 14 completed operations in 49–89 ms.
+- The standalone season worker reported cancellation after catalog retrieval. Active network cancellation and timeout handling were verified in isolated fixtures. The production log recorded two image-download HTTP 404 errors and zero TMDb artwork request failures. The single-season scrape fetched artwork for all 13 seasons, so request optimization and catalog caching remain deferred.
+- The sixteenth local recovery checkpoint is `fernando-1.11.2-x86-tmdb-artwork-reliability`. All 1,855 files in `EmberMM - Release - x86 - 1.11.2-tmdb-artwork-reliability` match the standard Release x86 output and accepted production deployment by SHA-256. The copy includes the shipped database schema and patches and excludes live profiles, databases, logs and caches.
+
+## December 10 TMDb artwork readiness and cancellation
+
+- Movie and TV artwork scrapes wait for shared TMDb image configuration, with bounded initialization and a retry delay after transient failure. Artwork requests and ID recovery use an eight-second deadline. The movie and TV workers can cancel during initialization, ID resolution, or an active artwork request.
+- TV season traversal has a 30-second overall budget. A deadline or missing season preserves available show and season artwork. User cancellation discards the interrupted provider's candidates. Request optimization and catalog caching are deferred.
+- The isolated x86 artwork fixture passed 37 checks, including movie IMDb lookup, show and season artwork, and the full standalone episode still catalog. A stalled request returned in 1,262 ms with a 1,200 ms fixture deadline. The 400 ms traversal fixture returned in 417 ms. Active movie and season cancellation returned in 51 ms and 47 ms. The metadata, initialization, TVDb-ID, stale-ID and bulk episode suites also passed. The clean Release x86 build reported 0 errors and 177 existing warnings. The standard output contains all 1,855 expected files and matches the tested binaries by SHA-256. [TMDb fixture](../EmberAPI_Test/Fixtures/TMDbMetadata/TMDbMetadata.cs)
+
 ## 1.11.2 x86 FanartTV stability checkpoint
 
 - Production accepted FanartTV movie and TV artwork on December 10. The session logged four movie and two TV catalog requests in 52–258 ms, with all six scraper calls reaching completion. The session logged zero errors. Its five warnings came from IMDb challenges.

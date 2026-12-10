@@ -27,6 +27,7 @@ Public Class TMDB_Image
     Implements Interfaces.ScraperModule_Image_Movie
     Implements Interfaces.ScraperModule_Image_MovieSet
     Implements Interfaces.ScraperModule_Image_TV
+    Implements Interfaces.CancellableArtworkProvider
 
 
 #Region "Fields"
@@ -359,22 +360,47 @@ Public Class TMDB_Image
     End Sub
 
     Function Scraper_Movie(ByRef DBMovie As Database.DBElement, ByRef ImagesContainer As MediaContainers.SearchResultsContainer, ByVal ScrapeModifiers As Structures.ScrapeModifiers) As Interfaces.ModuleResult Implements Interfaces.ScraperModule_Image_Movie.Scraper
+        ScrapeMovie(DBMovie, ImagesContainer, ScrapeModifiers, Nothing)
+        Return New Interfaces.ModuleResult()
+    End Function
+
+    Private Function ScrapeArtwork(ByRef item As Database.DBElement, ByRef images As MediaContainers.SearchResultsContainer,
+                                    modifiers As Structures.ScrapeModifiers, cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult Implements Interfaces.CancellableArtworkProvider.ScrapeArtwork
+        Try
+            clsAPITMDB.ThrowIfCancelled(cancellationPending)
+            If item.ContentType = Enums.ContentType.Movie Then
+                ScrapeMovie(item, images, modifiers, cancellationPending)
+            Else
+                ScrapeTV(item, images, modifiers, cancellationPending)
+            End If
+            clsAPITMDB.ThrowIfCancelled(cancellationPending)
+            Return New Interfaces.ModuleResult()
+        Catch ex As OperationCanceledException
+            images = New MediaContainers.SearchResultsContainer()
+            Return New Interfaces.ModuleResult With {.Cancelled = True, .breakChain = True}
+        End Try
+    End Function
+
+    Private Sub ScrapeMovie(ByRef DBMovie As Database.DBElement, ByRef ImagesContainer As MediaContainers.SearchResultsContainer,
+                            ScrapeModifiers As Structures.ScrapeModifiers, cancellationPending As Func(Of Boolean))
         logger.Trace("[TMDB_Image] [Scraper_Movie] [Start]")
+        If Not _TMDBAPI_Movie.EnsureAPI(_SpecialSettings_Movie, cancellationPending) Then Return
+
         If Not DBMovie.Movie.UniqueIDs.TMDbIdSpecified Then
-            DBMovie.Movie.UniqueIDs.TMDbId = ModulesManager.Instance.GetMovieTMDbIdByIMDbId(DBMovie.Movie.UniqueIDs.IMDbId)
+            DBMovie.Movie.UniqueIDs.TMDbId = ModulesManager.Instance.GetMovieTMDbIdByIMDbId(DBMovie.Movie.UniqueIDs.IMDbId, cancellationPending)
         End If
 
         If DBMovie.Movie.UniqueIDs.TMDbIdSpecified Then
             Dim FilteredModifiers As Structures.ScrapeModifiers = Functions.ScrapeModifiersAndAlso(ScrapeModifiers, ConfigModifier_Movie)
-            ImagesContainer = _TMDBAPI_Movie.GetImages_Movie_MovieSet(DBMovie.Movie.UniqueIDs.TMDbId, FilteredModifiers, Enums.ContentType.Movie)
+            ImagesContainer = _TMDBAPI_Movie.GetImages_Movie_MovieSet(DBMovie.Movie.UniqueIDs.TMDbId, FilteredModifiers, Enums.ContentType.Movie, cancellationPending)
         End If
 
         logger.Trace("[TMDB_Image] [Scraper_Movie] [Done]")
-        Return New Interfaces.ModuleResult With {.breakChain = False}
-    End Function
+    End Sub
 
     Function Scraper_MovieSet(ByRef DBMovieSet As Database.DBElement, ByRef ImagesContainer As MediaContainers.SearchResultsContainer, ByVal ScrapeModifiers As Structures.ScrapeModifiers) As Interfaces.ModuleResult Implements Interfaces.ScraperModule_Image_MovieSet.Scraper
         logger.Trace("[TMDB_Image] [Scraper_MovieSet] [Start]")
+        If Not _TMDBAPI_MovieSet.EnsureAPI(_SpecialSettings_MovieSet, Nothing) Then Return New Interfaces.ModuleResult()
         If Not DBMovieSet.MovieSet.UniqueIDs.TMDbIdSpecified AndAlso DBMovieSet.MoviesInSetSpecified Then
             DBMovieSet.MovieSet.UniqueIDs.TMDbId = ModulesManager.Instance.GetMovieCollectionID(DBMovieSet.MoviesInSet.Item(0).DBMovie.Movie.UniqueIDs.IMDbId)
         End If
@@ -389,36 +415,43 @@ Public Class TMDB_Image
     End Function
 
     Function Scraper_TV(ByRef DBTV As Database.DBElement, ByRef ImagesContainer As MediaContainers.SearchResultsContainer, ByVal ScrapeModifiers As Structures.ScrapeModifiers) As Interfaces.ModuleResult Implements Interfaces.ScraperModule_Image_TV.Scraper
+        ScrapeTV(DBTV, ImagesContainer, ScrapeModifiers, Nothing)
+        Return New Interfaces.ModuleResult()
+    End Function
+
+    Private Sub ScrapeTV(ByRef DBTV As Database.DBElement, ByRef ImagesContainer As MediaContainers.SearchResultsContainer,
+                         ScrapeModifiers As Structures.ScrapeModifiers, cancellationPending As Func(Of Boolean))
         logger.Trace("[TMDB_Image] [Scraper_TV] [Start]")
+        If Not _TMDBAPI_TV.EnsureAPI(_SpecialSettings_TV, cancellationPending) Then Return
         Dim FilteredModifiers As Structures.ScrapeModifiers = Functions.ScrapeModifiersAndAlso(ScrapeModifiers, ConfigModifier_TV)
 
         If DBTV.TVShow IsNot Nothing AndAlso Not DBTV.TVShow.UniqueIDs.TMDbIdSpecified Then
             If DBTV.TVShow.UniqueIDs.TVDbIdSpecified Then
-                DBTV.TVShow.UniqueIDs.TMDbId = _TMDBAPI_TV.GetTMDBbyTVDB(DBTV.TVShow.UniqueIDs.TVDbId)
+                DBTV.TVShow.UniqueIDs.TMDbId = _TMDBAPI_TV.GetTMDBbyTVDB(DBTV.TVShow.UniqueIDs.TVDbId, cancellationPending)
             ElseIf DBTV.TVShow.UniqueIDs.IMDbIdSpecified Then
-                DBTV.TVShow.UniqueIDs.TMDbId = _TMDBAPI_TV.GetTMDBbyIMDB(DBTV.TVShow.UniqueIDs.IMDbId)
+                DBTV.TVShow.UniqueIDs.TMDbId = _TMDBAPI_TV.GetTMDBbyIMDB(DBTV.TVShow.UniqueIDs.IMDbId, cancellationPending)
             End If
         End If
 
         Select Case DBTV.ContentType
             Case Enums.ContentType.TVEpisode
                 If DBTV.TVShow.UniqueIDs.TMDbIdSpecified Then
-                    ImagesContainer = _TMDBAPI_TV.GetImages_TVEpisode(DBTV.TVShow.UniqueIDs.TMDbId, DBTV.TVEpisode.Season, DBTV.TVEpisode.Episode, FilteredModifiers)
+                    ImagesContainer = _TMDBAPI_TV.GetImages_TVEpisode(DBTV.TVShow.UniqueIDs.TMDbId, DBTV.TVEpisode.Season, DBTV.TVEpisode.Episode, FilteredModifiers, cancellationPending)
                     If FilteredModifiers.MainFanart Then
-                        ImagesContainer.MainFanarts = _TMDBAPI_TV.GetImages_TVShow(DBTV.TVShow.UniqueIDs.TMDbId, FilteredModifiers).MainFanarts
+                        ImagesContainer.MainFanarts = _TMDBAPI_TV.GetImages_TVShow(DBTV.TVShow.UniqueIDs.TMDbId, FilteredModifiers, Nothing, cancellationPending).MainFanarts
                     End If
                 Else
                     logger.Trace(String.Concat("[TMDB_Image] [Scraper_TV] [Abort] No TMDB ID exist to search: ", DBTV.TVEpisode.Title))
                 End If
             Case Enums.ContentType.TVSeason
                 If DBTV.TVShow.UniqueIDs.TMDbIdSpecified Then
-                    ImagesContainer = _TMDBAPI_TV.GetImages_TVShow(DBTV.TVShow.UniqueIDs.TMDbId, FilteredModifiers)
+                    ImagesContainer = _TMDBAPI_TV.GetImages_TVShow(DBTV.TVShow.UniqueIDs.TMDbId, FilteredModifiers, Nothing, cancellationPending)
                 Else
                     logger.Trace(String.Concat("[TMDB_Image] [Scraper_TV] [Abort] No TVDB ID exist to search: ", DBTV.TVSeason.Title))
                 End If
             Case Enums.ContentType.TVShow
                 If DBTV.TVShow.UniqueIDs.TMDbIdSpecified Then
-                    ImagesContainer = _TMDBAPI_TV.GetImages_TVShow(DBTV.TVShow.UniqueIDs.TMDbId, FilteredModifiers, DBTV.TVShow.UniqueIDs)
+                    ImagesContainer = _TMDBAPI_TV.GetImages_TVShow(DBTV.TVShow.UniqueIDs.TMDbId, FilteredModifiers, DBTV.TVShow.UniqueIDs, cancellationPending)
                 Else
                     logger.Trace(String.Concat("[TMDB_Image] [Scraper_TV] [Abort] No TVDB ID exist to search: ", DBTV.TVShow.Title))
                 End If
@@ -427,8 +460,7 @@ Public Class TMDB_Image
         End Select
 
         logger.Trace("[TMDB_Image] [Scraper_TV] [Done]")
-        Return New Interfaces.ModuleResult With {.breakChain = False}
-    End Function
+    End Sub
 
     Sub SaveSettings_Movie()
         Using settings = New AdvancedSettings()

@@ -1,4 +1,4 @@
-﻿' ################################################################################
+' ################################################################################
 ' #                             EMBER MEDIA MANAGER                              #
 ' ################################################################################
 ' ################################################################################
@@ -21,6 +21,12 @@
 Imports EmberAPI
 Imports NLog
 Imports System.Diagnostics
+Imports System.Globalization
+Imports System.Threading
+Imports TMDbLib.Client
+Imports TMDbLib.Objects.Find
+Imports TMDbLib.Objects.General
+Imports TMDbLib.Objects.TvShows
 
 Public Class clsAPITMDB
 
@@ -34,30 +40,147 @@ Public Class clsAPITMDB
 
 #Region "Methods"
 
-    Public Async Function CreateAPI(ByVal specialSettings As TMDB_Image.AddonSettings) As Task
+    Private ReadOnly _createClient As Func(Of String, TMDbClient)
+    Private ReadOnly _requestTimeout As TimeSpan
+    Private ReadOnly _seasonBudget As TimeSpan
+    Private ReadOnly _initializationLock As New Object
+    Private _initialization As Task(Of TMDbClient)
+    Private _initializationKey As String
+    Private _retryAfterUtc As DateTime
+
+    Public Sub New()
+        Me.New(Function(key) New TMDbClient(key, serializer:=New TvFindSerializer()),
+               TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(30))
+    End Sub
+
+    Friend Sub New(createClient As Func(Of String, TMDbClient), requestTimeout As TimeSpan, seasonBudget As TimeSpan)
+        _createClient = createClient
+        _requestTimeout = requestTimeout
+        _seasonBudget = seasonBudget
+    End Sub
+
+    Public Function CreateAPI(specialSettings As TMDB_Image.AddonSettings) As Task
+        Return EnsureAPIAsync(specialSettings.APIKey, retryFailed:=True)
+    End Function
+
+    Friend Function EnsureAPI(specialSettings As TMDB_Image.AddonSettings, cancellationPending As Func(Of Boolean)) As Boolean
+        ThrowIfCancelled(cancellationPending)
+        Dim pending = EnsureAPIAsync(specialSettings.APIKey, retryFailed:=False)
+        While Task.WaitAny({pending}, 50) = -1
+            ThrowIfCancelled(cancellationPending)
+        End While
+        ThrowIfCancelled(cancellationPending)
+        Return pending.GetAwaiter().GetResult()
+    End Function
+
+    Private Async Function EnsureAPIAsync(key As String, retryFailed As Boolean) As Task(Of Boolean)
+        Dim pending As Task(Of TMDbClient)
+        SyncLock _initializationLock
+            If _initialization Is Nothing OrElse Not String.Equals(_initializationKey, key, StringComparison.Ordinal) OrElse
+                (_initialization.Status = TaskStatus.RanToCompletion AndAlso _initialization.Result Is Nothing AndAlso
+                 (retryFailed OrElse DateTime.UtcNow >= _retryAfterUtc)) Then
+                _initializationKey = key
+                _retryAfterUtc = DateTime.MaxValue
+                _initialization = Task.Run(Function() InitializeClient(key))
+            End If
+            pending = _initialization
+        End SyncLock
+
+        Dim client = Await pending.ConfigureAwait(False)
+        SyncLock _initializationLock
+            If pending IsNot _initialization Then Return False
+            If client Is Nothing AndAlso _retryAfterUtc = DateTime.MaxValue Then
+                _retryAfterUtc = DateTime.UtcNow.AddMinutes(1)
+            End If
+            _client = client
+            Return client IsNot Nothing
+        End SyncLock
+    End Function
+
+    Private Async Function InitializeClient(key As String) As Task(Of TMDbClient)
+        If String.IsNullOrWhiteSpace(key) Then
+            logger.Warn("[TMDB_Image] No API key available")
+            Return Nothing
+        End If
+
         Try
-            _client = New TMDbLib.Client.TMDbClient(specialSettings.APIKey, serializer:=New TvFindSerializer())
-            Await _client.GetConfigAsync()
-            _client.MaxRetryCount = 2
+            Dim client = _createClient(key)
+            Dim response As TMDbLib.Objects.Configuration.APIConfiguration
+            Using deadline As New CancellationTokenSource(_requestTimeout)
+                response = Await client.GetAPIConfiguration(deadline.Token).ConfigureAwait(False)
+            End Using
+            Dim images = response?.Images
+            If String.IsNullOrEmpty(images?.BaseUrl) Then
+                logger.Warn("[TMDB_Image] No usable TMDb image configuration returned")
+                Return Nothing
+            End If
+            client.SetConfig(New TMDbConfig With {
+                .ChangeKeys = response.ChangeKeys,
+                .Images = New ConfigImageTypes With {
+                    .BaseUrl = images.BaseUrl, .SecureBaseUrl = images.SecureBaseUrl, .BackdropSizes = images.BackdropSizes,
+                    .LogoSizes = images.LogoSizes, .PosterSizes = images.PosterSizes, .ProfileSizes = images.ProfileSizes,
+                    .StillSizes = images.StillSizes
+                }
+            })
+            client.MaxRetryCount = 2
             logger.Trace("[TMDB_Image] [CreateAPI] Client created")
+            Return client
         Catch ex As Exception
-            logger.Error(String.Format("[TMDB_Image] [CreateAPI] [Error] {0}", ex.Message))
+            logger.Warn("[TMDB_Image] Configuration retrieval failed: {0}", ex.GetBaseException().GetType().Name)
+            Return Nothing
         End Try
     End Function
 
-    Public Function GetImages_Movie_MovieSet(ByVal tmdbId As Integer, ByVal filteredModifiers As Structures.ScrapeModifiers, ByVal contentType As Enums.ContentType) As MediaContainers.SearchResultsContainer
+    Friend Shared Sub ThrowIfCancelled(cancellationPending As Func(Of Boolean))
+        If If(cancellationPending?.Invoke(), False) Then Throw New OperationCanceledException()
+    End Sub
+
+    Private Function ResolveRequest(Of T As Class)(request As Func(Of CancellationToken, Task(Of T)), operation As String,
+                                                   cancellationPending As Func(Of Boolean),
+                                                   Optional traversalToken As CancellationToken = Nothing) As T
+        ThrowIfCancelled(cancellationPending)
+        Dim elapsed = Stopwatch.StartNew()
+        Dim completed As Boolean
+        Using deadline = CancellationTokenSource.CreateLinkedTokenSource(traversalToken, CancellationToken.None)
+            deadline.CancelAfter(_requestTimeout)
+            Try
+                If deadline.IsCancellationRequested Then Return Nothing
+                Dim token = deadline.Token
+                Dim pending = Task.Run(Function() request(token), token)
+                While Task.WaitAny({pending}, 50, token) = -1
+                    If If(cancellationPending?.Invoke(), False) Then deadline.Cancel()
+                End While
+                ThrowIfCancelled(cancellationPending)
+                token.ThrowIfCancellationRequested()
+                Dim result = pending.GetAwaiter().GetResult()
+                completed = True
+                Return result
+            Catch ex As Exception
+                ThrowIfCancelled(cancellationPending)
+                Dim reason = If(traversalToken.IsCancellationRequested, "season traversal budget exceeded",
+                                If(deadline.IsCancellationRequested, "request deadline exceeded", ex.GetBaseException().GetType().Name))
+                logger.Warn("[TMDB_Image] {0} failed: {1}", operation, reason)
+                Return Nothing
+            Finally
+                logger.Trace("[TMDB_Image] Artwork request operation={0}; completed={1}; elapsedMs={2}",
+                             operation, completed, elapsed.ElapsedMilliseconds)
+            End Try
+        End Using
+    End Function
+
+    Public Function GetImages_Movie_MovieSet(tmdbId As Integer, filteredModifiers As Structures.ScrapeModifiers, contentType As Enums.ContentType,
+                                             Optional cancellationPending As Func(Of Boolean) = Nothing) As MediaContainers.SearchResultsContainer
         Dim alImagesContainer As New MediaContainers.SearchResultsContainer
+        Dim client = _client
 
         Try
             Dim Results As TMDbLib.Objects.General.Images = Nothing
-            Dim APIResult As Task(Of TMDbLib.Objects.General.ImagesWithId)
-
             If contentType = Enums.ContentType.Movie Then
-                APIResult = Task.Run(Function() _client.GetMovieImagesAsync(tmdbId))
-                Results = APIResult.Result
+                Results = ResolveRequest(Function(token) client.GetMovieImagesAsync(tmdbId, cancellationToken:=token),
+                                         "Get movie images", cancellationPending)
             ElseIf contentType = Enums.ContentType.MovieSet Then
-                APIResult = Task.Run(Function() _client.GetCollectionImagesAsync(tmdbId))
-                Results = APIResult.Result
+                Results = ResolveRequest(Function(token) client.GetCollectionImagesAsync(tmdbId, cancellationToken:=token),
+                                         "Get collection images", cancellationPending)
             End If
 
             If Results Is Nothing Then
@@ -73,8 +196,8 @@ Public Class clsAPITMDB
                         .LongLang = If(String.IsNullOrEmpty(tImage.Iso_639_1), String.Empty, Localization.Languages.Get_Name_By_Alpha2(tImage.Iso_639_1)),
                         .Scraper = "TMDB",
                         .ShortLang = If(String.IsNullOrEmpty(tImage.Iso_639_1), String.Empty, tImage.Iso_639_1),
-                        .URLOriginal = _client.Config.Images.BaseUrl & "original" & tImage.FilePath,
-                        .URLThumb = _client.Config.Images.BaseUrl & "w300" & tImage.FilePath,
+                        .URLOriginal = client.Config.Images.BaseUrl & "original" & tImage.FilePath,
+                        .URLThumb = client.Config.Images.BaseUrl & "w300" & tImage.FilePath,
                         .VoteAverage = tImage.VoteAverage.ToString,
                         .VoteCount = tImage.VoteCount,
                         .Width = tImage.Width.ToString
@@ -92,8 +215,8 @@ Public Class clsAPITMDB
                         .LongLang = If(String.IsNullOrEmpty(tImage.Iso_639_1), String.Empty, Localization.Languages.Get_Name_By_Alpha2(tImage.Iso_639_1)),
                         .Scraper = "TMDB",
                         .ShortLang = If(String.IsNullOrEmpty(tImage.Iso_639_1), String.Empty, tImage.Iso_639_1),
-                        .URLOriginal = _client.Config.Images.BaseUrl & "original" & tImage.FilePath,
-                        .URLThumb = _client.Config.Images.BaseUrl & "w185" & tImage.FilePath,
+                        .URLOriginal = client.Config.Images.BaseUrl & "original" & tImage.FilePath,
+                        .URLThumb = client.Config.Images.BaseUrl & "w185" & tImage.FilePath,
                         .VoteAverage = tImage.VoteAverage.ToString,
                         .VoteCount = tImage.VoteCount,
                         .Width = tImage.Width.ToString
@@ -102,7 +225,7 @@ Public Class clsAPITMDB
                 Next
             End If
 
-        Catch ex As Exception
+        Catch ex As Exception When Not TypeOf ex Is OperationCanceledException
             logger.Error(ex, New StackFrame().GetMethod().Name)
         End Try
 
@@ -114,24 +237,19 @@ Public Class clsAPITMDB
     End Function
 
     Friend Function GetImages_TVShow(ByVal tmdbID As Integer, ByVal FilteredModifiers As Structures.ScrapeModifiers,
-                                    ByVal identity As MediaContainers.UniqueidContainer) As MediaContainers.SearchResultsContainer
+                                    ByVal identity As MediaContainers.UniqueidContainer,
+                                    Optional cancellationPending As Func(Of Boolean) = Nothing) As MediaContainers.SearchResultsContainer
         Dim alImagesContainer As New MediaContainers.SearchResultsContainer
+        Dim client = _client
 
         Try
-            If _client Is Nothing OrElse _client.Config Is Nothing OrElse _client.Config.Images Is Nothing OrElse String.IsNullOrEmpty(_client.Config.Images.BaseUrl) Then
+            If String.IsNullOrEmpty(client?.Config?.Images?.BaseUrl) Then
                 logger.Warn("[TMDB_Image] [GetImages_TVShow] [Abort] TMDB client image configuration is not initialized")
                 Return alImagesContainer
             End If
 
-            Dim APIResult As Task(Of TMDbLib.Objects.TvShows.TvShow)
-            APIResult = Task.Run(Function() TvShowLookup.GetAsync(_client, tmdbID, TMDbLib.Objects.TvShows.TvShowMethods.Images, identity, System.Threading.CancellationToken.None))
-
-            If APIResult Is Nothing Then
-                logger.Warn(String.Format("[TMDB_Image] [GetImages_TVShow] [Abort] No API task for TMDB ID {0}", tmdbID))
-                Return alImagesContainer
-            End If
-
-            Dim Result As TMDbLib.Objects.TvShows.TvShow = APIResult.Result
+            Dim Result = ResolveRequest(Function(token) TvShowLookup.GetAsync(client, tmdbID, TvShowMethods.Images, identity, token),
+                                        "Get show images and resolve TV ID", cancellationPending)
             If Result Is Nothing Then
                 logger.Warn(String.Format("[TMDB_Image] [GetImages_TVShow] [Abort] No result for TMDB ID {0}", tmdbID))
                 Return alImagesContainer
@@ -153,8 +271,8 @@ Public Class clsAPITMDB
                         .LongLang = If(String.IsNullOrEmpty(tImage.Iso_639_1), String.Empty, Localization.Languages.Get_Name_By_Alpha2(tImage.Iso_639_1)),
                         .Scraper = "TMDB",
                         .ShortLang = If(String.IsNullOrEmpty(tImage.Iso_639_1), String.Empty, tImage.Iso_639_1),
-                        .URLOriginal = _client.Config.Images.BaseUrl & "original" & tImage.FilePath,
-                        .URLThumb = _client.Config.Images.BaseUrl & "w300" & tImage.FilePath,
+                        .URLOriginal = client.Config.Images.BaseUrl & "original" & tImage.FilePath,
+                        .URLThumb = client.Config.Images.BaseUrl & "w300" & tImage.FilePath,
                         .VoteAverage = tImage.VoteAverage.ToString,
                         .VoteCount = tImage.VoteCount,
                         .Width = tImage.Width.ToString
@@ -173,8 +291,8 @@ Public Class clsAPITMDB
                         .LongLang = If(String.IsNullOrEmpty(tImage.Iso_639_1), String.Empty, Localization.Languages.Get_Name_By_Alpha2(tImage.Iso_639_1)),
                         .Scraper = "TMDB",
                         .ShortLang = If(String.IsNullOrEmpty(tImage.Iso_639_1), String.Empty, tImage.Iso_639_1),
-                        .URLOriginal = _client.Config.Images.BaseUrl & "original" & tImage.FilePath,
-                        .URLThumb = _client.Config.Images.BaseUrl & "w185" & tImage.FilePath,
+                        .URLOriginal = client.Config.Images.BaseUrl & "original" & tImage.FilePath,
+                        .URLThumb = client.Config.Images.BaseUrl & "w185" & tImage.FilePath,
                         .VoteAverage = tImage.VoteAverage.ToString,
                         .VoteCount = tImage.VoteCount,
                         .Width = tImage.Width.ToString
@@ -185,13 +303,13 @@ Public Class clsAPITMDB
 
             'SeasonPoster
             If (FilteredModifiers.SeasonPoster OrElse FilteredModifiers.EpisodePoster) AndAlso Result.Seasons IsNot Nothing Then
-                For Each tSeason In Result.Seasons
-                    If tSeason Is Nothing Then Continue For
-                    Dim APIResult_Season As Task(Of TMDbLib.Objects.TvShows.TvSeason)
-                    APIResult_Season = Task.Run(Function() _client.GetTvSeasonAsync(tmdbID, tSeason.SeasonNumber, TMDbLib.Objects.TvShows.TvSeasonMethods.Images))
-
-                    If APIResult_Season IsNot Nothing Then
-                        Dim Result_Season As TMDbLib.Objects.TvShows.TvSeason = APIResult_Season.Result
+                Using traversal As New CancellationTokenSource(_seasonBudget)
+                    For Each tSeason In Result.Seasons
+                        ThrowIfCancelled(cancellationPending)
+                        If traversal.IsCancellationRequested Then Exit For
+                        If tSeason Is Nothing Then Continue For
+                        Dim Result_Season = ResolveRequest(Function(token) client.GetTvSeasonAsync(tmdbID, tSeason.SeasonNumber, TvSeasonMethods.Images, cancellationToken:=token),
+                                                           "Get season artwork", cancellationPending, traversal.Token)
                         If Result_Season Is Nothing Then
                             logger.Warn(String.Format("[TMDB_Image] [GetImages_TVShow] No result for TMDB ID {0}, season {1}", tmdbID, tSeason.SeasonNumber))
                             Continue For
@@ -208,8 +326,8 @@ Public Class clsAPITMDB
                                     .Scraper = "TMDB",
                                     .Season = tSeason.SeasonNumber,
                                     .ShortLang = If(String.IsNullOrEmpty(tImage.Iso_639_1), String.Empty, tImage.Iso_639_1),
-                                    .URLOriginal = _client.Config.Images.BaseUrl & "original" & tImage.FilePath,
-                                    .URLThumb = _client.Config.Images.BaseUrl & "w185" & tImage.FilePath,
+                                    .URLOriginal = client.Config.Images.BaseUrl & "original" & tImage.FilePath,
+                                    .URLThumb = client.Config.Images.BaseUrl & "w185" & tImage.FilePath,
                                     .VoteAverage = tImage.VoteAverage.ToString,
                                     .VoteCount = tImage.VoteCount,
                                     .Width = tImage.Width.ToString
@@ -229,41 +347,38 @@ Public Class clsAPITMDB
                                         .Episode = tEpisode.EpisodeNumber,
                                         .Scraper = "TMDB",
                                         .Season = tEpisode.SeasonNumber,
-                                        .URLOriginal = _client.Config.Images.BaseUrl & "original" & tEpisode.StillPath,
-                                        .URLThumb = _client.Config.Images.BaseUrl & "w185" & tEpisode.StillPath
+                                        .URLOriginal = client.Config.Images.BaseUrl & "original" & tEpisode.StillPath,
+                                        .URLThumb = client.Config.Images.BaseUrl & "w185" & tEpisode.StillPath
                                     }
                                     alImagesContainer.EpisodePosters.Add(newImage)
                                 End If
                             Next
                         End If
-                    End If
-                Next
+                    Next
+                    If traversal.IsCancellationRequested Then logger.Warn("[TMDB_Image] Season artwork budget exceeded for TMDb ID {0}", tmdbID)
+                End Using
             End If
 
-        Catch ex As Exception
+        Catch ex As Exception When Not TypeOf ex Is OperationCanceledException
             logger.Error(ex, New StackFrame().GetMethod().Name)
         End Try
 
         Return alImagesContainer
     End Function
 
-    Public Function GetImages_TVEpisode(ByVal tmdbID As Integer, ByVal iSeason As Integer, ByVal iEpisode As Integer, ByVal FilteredModifiers As Structures.ScrapeModifiers) As MediaContainers.SearchResultsContainer
+    Public Function GetImages_TVEpisode(tmdbID As Integer, iSeason As Integer, iEpisode As Integer, FilteredModifiers As Structures.ScrapeModifiers,
+                                         Optional cancellationPending As Func(Of Boolean) = Nothing) As MediaContainers.SearchResultsContainer
         Dim alImagesContainer As New MediaContainers.SearchResultsContainer
+        Dim client = _client
 
         Try
-            If _client Is Nothing OrElse _client.Config Is Nothing OrElse _client.Config.Images Is Nothing OrElse String.IsNullOrEmpty(_client.Config.Images.BaseUrl) Then
+            If String.IsNullOrEmpty(client?.Config?.Images?.BaseUrl) Then
                 logger.Warn("[TMDB_Image] [GetImages_TVEpisode] [Abort] TMDB client image configuration is not initialized")
                 Return alImagesContainer
             End If
 
-            Dim Results As TMDbLib.Objects.General.StillImages = Nothing
-            Dim APIResult As Task(Of TMDbLib.Objects.General.StillImages)
-            APIResult = Task.Run(Function() _client.GetTvEpisodeImagesAsync(tmdbID, iSeason, iEpisode))
-            If APIResult Is Nothing Then
-                logger.Warn(String.Format("[TMDB_Image] [GetImages_TVEpisode] [Abort] No API task for TMDB ID {0}, S{1}E{2}", tmdbID, iSeason, iEpisode))
-                Return alImagesContainer
-            End If
-            Results = APIResult.Result
+            Dim Results = ResolveRequest(Function(token) client.GetTvEpisodeImagesAsync(tmdbID, iSeason, iEpisode, cancellationToken:=token),
+                                         "Get episode stills", cancellationPending)
 
             If Results Is Nothing Then
                 logger.Warn(String.Format("[TMDB_Image] [GetImages_TVEpisode] [Abort] No result for TMDB ID {0}, S{1}E{2}", tmdbID, iSeason, iEpisode))
@@ -282,8 +397,8 @@ Public Class clsAPITMDB
                         .Scraper = "TMDB",
                         .Season = iSeason,
                         .ShortLang = If(String.IsNullOrEmpty(tImage.Iso_639_1), String.Empty, tImage.Iso_639_1),
-                        .URLOriginal = _client.Config.Images.BaseUrl & "original" & tImage.FilePath,
-                        .URLThumb = _client.Config.Images.BaseUrl & "w185" & tImage.FilePath,
+                        .URLOriginal = client.Config.Images.BaseUrl & "original" & tImage.FilePath,
+                        .URLThumb = client.Config.Images.BaseUrl & "w185" & tImage.FilePath,
                         .VoteAverage = tImage.VoteAverage.ToString,
                         .VoteCount = tImage.VoteCount,
                         .Width = tImage.Width.ToString
@@ -292,45 +407,34 @@ Public Class clsAPITMDB
                 Next
             End If
 
-        Catch ex As Exception
+        Catch ex As Exception When Not TypeOf ex Is OperationCanceledException
             logger.Error(ex, New StackFrame().GetMethod().Name)
         End Try
 
         Return alImagesContainer
     End Function
 
-    Public Function GetTMDBbyIMDB(ByVal imdbID As String) As Integer
-        Try
-            Dim APIResult As Task(Of TMDbLib.Objects.Find.FindContainer)
-            APIResult = Task.Run(Function() _client.FindAsync(TMDbLib.Objects.Find.FindExternalSource.Imdb, imdbID))
-
-            If APIResult IsNot Nothing AndAlso APIResult.Result IsNot Nothing AndAlso
-                    APIResult.Result.TvResults IsNot Nothing AndAlso APIResult.Result.TvResults.Count > 0 Then
-                Return APIResult.Result.TvResults.Item(0).Id
-            End If
-
-        Catch ex As Exception
-            logger.Error(ex, New StackFrame().GetMethod().Name)
-        End Try
-
-        Return -1
+    Public Function GetTMDBbyIMDB(imdbID As String) As Integer
+        Return GetTMDBbyIMDB(imdbID, Nothing)
     End Function
 
-    Public Function GetTMDBbyTVDB(ByVal tvdbId As Integer) As Integer
-        Try
-            Dim APIResult As Task(Of TMDbLib.Objects.Find.FindContainer)
-            APIResult = Task.Run(Function() _client.FindAsync(TMDbLib.Objects.Find.FindExternalSource.TvDb, tvdbId.ToString))
+    Friend Function GetTMDBbyIMDB(imdbID As String, cancellationPending As Func(Of Boolean)) As Integer
+        Return FindTVId(FindExternalSource.Imdb, imdbID, cancellationPending)
+    End Function
 
-            If APIResult IsNot Nothing AndAlso APIResult.Result IsNot Nothing AndAlso
-                    APIResult.Result.TvResults IsNot Nothing AndAlso APIResult.Result.TvResults.Count > 0 Then
-                Return APIResult.Result.TvResults.Item(0).Id
-            End If
+    Public Function GetTMDBbyTVDB(tvdbId As Integer) As Integer
+        Return GetTMDBbyTVDB(tvdbId, Nothing)
+    End Function
 
-        Catch ex As Exception
-            logger.Error(ex, New StackFrame().GetMethod().Name)
-        End Try
+    Friend Function GetTMDBbyTVDB(tvdbId As Integer, cancellationPending As Func(Of Boolean)) As Integer
+        Return FindTVId(FindExternalSource.TvDb, tvdbId.ToString(CultureInfo.InvariantCulture), cancellationPending)
+    End Function
 
-        Return -1
+    Private Function FindTVId(source As FindExternalSource, externalId As String, cancellationPending As Func(Of Boolean)) As Integer
+        Dim client = _client
+        Dim result = ResolveRequest(Function(token) client.FindAsync(source, externalId, cancellationToken:=token),
+                                    "Find TV ID by " & source.ToString(), cancellationPending)
+        Return If(If(result?.TvResults?.Count, 0) > 0, result.TvResults(0).Id, -1)
     End Function
 
 #End Region 'Methods

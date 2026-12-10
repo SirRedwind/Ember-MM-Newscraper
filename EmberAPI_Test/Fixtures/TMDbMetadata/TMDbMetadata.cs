@@ -35,6 +35,14 @@ static class TMDbMetadata
         WebRequest.DefaultWebProxy = null;
         ThreadPool.SetMinThreads(12, 12);
         Check("x86", Environment.Is64BitProcess, false);
+#if !BASELINE
+        if (args.Contains("--artwork"))
+        {
+            VerifyArtwork();
+            Console.WriteLine("Passed {0} TMDb artwork assertions.", assertions);
+            return;
+        }
+#endif
         if (args.Contains("--tv-stale-id") || args.Contains("--tv-stale-id-baseline") || args.Contains("--tv-stale-live"))
         {
             if (args.Contains("--tv-stale-live")) VerifyStaleTvIdLive();
@@ -95,10 +103,7 @@ static class TMDbMetadata
             }
 
             var scraper = Configured(server);
-            var artwork = new clsAPITMDB();
-            var artworkClient = LookupClient(typeof(clsAPITMDB), "fixture", server);
-            artworkClient.GetConfigAsync().GetAwaiter().GetResult();
-            typeof(clsAPITMDB).GetField("_client", Private).SetValue(artwork, artworkClient);
+            var artwork = ConfiguredArtwork(server, baseline);
             Check("metadata lookup ID with mixed response", scraper.GetTMDBbyTVDB(912), baseline ? -1 : 42);
             Check("artwork lookup ID with mixed response", artwork.GetTMDBbyTVDB(912), baseline ? -1 : 42);
             if (baseline) return;
@@ -118,7 +123,7 @@ static class TMDbMetadata
             Check("detail retrieval keeps the normal serializer", result.Result.UniqueIDs.TVDbId, 912);
 
             var imageModule = new TMDB_Image();
-            typeof(TMDB_Image).GetField("_TMDBAPI_TV", Private).SetValue(imageModule, artwork);
+            SetArtworkSettings(imageModule, "TV", artwork);
             TMDB_Image.ConfigModifier_TV = new Structures.ScrapeModifiers { MainPoster = true };
             item = LookupShow();
             var images = new EmberAPI.MediaContainers.SearchResultsContainer();
@@ -189,12 +194,9 @@ static class TMDbMetadata
             SetSettings(metadata, "_SpecialSettings_TV");
             typeof(TMDB_Data).GetField("_TMDBAPI_TV", Private).SetValue(metadata, scraper);
             metadata.ScraperEnabled_TV = true;
-            var artwork = new clsAPITMDB();
-            var artworkClient = LookupClient(typeof(clsAPITMDB), "fixture", server);
-            artworkClient.GetConfigAsync().GetAwaiter().GetResult();
-            typeof(clsAPITMDB).GetField("_client", Private).SetValue(artwork, artworkClient);
+            var artwork = ConfiguredArtwork(server, baseline);
             var imageModule = new TMDB_Image();
-            typeof(TMDB_Image).GetField("_TMDBAPI_TV", Private).SetValue(imageModule, artwork);
+            SetArtworkSettings(imageModule, "TV", artwork);
             var options = new Structures.ScrapeOptions { bMainTitle = true };
             TMDB_Data.ConfigScrapeOptions_TV = options;
             var mods = new Structures.ScrapeModifiers { MainNFO = true, MainPoster = true };
@@ -276,7 +278,7 @@ static class TMDbMetadata
         var artwork = new clsAPITMDB();
         Task.Run(() => artwork.CreateAPI(new TMDB_Image.AddonSettings { APIKey = key })).GetAwaiter().GetResult();
         var imageModule = new TMDB_Image();
-        typeof(TMDB_Image).GetField("_TMDBAPI_TV", Private).SetValue(imageModule, artwork);
+        SetArtworkSettings(imageModule, "TV", artwork, key);
         TMDB_Image.ConfigModifier_TV = mods;
         item = Forky();
         var images = new EmberAPI.MediaContainers.SearchResultsContainer();
@@ -730,6 +732,209 @@ static class TMDbMetadata
     {
         typeof(TMDB_Data).GetField(field, Private).SetValue(module, Settings());
     }
+
+    static clsAPITMDB ConfiguredArtwork(Server server, bool baseline)
+    {
+        if (baseline)
+        {
+            var artwork = new clsAPITMDB();
+            var client = LookupClient(typeof(clsAPITMDB), "fixture", server);
+            client.GetConfigAsync().GetAwaiter().GetResult();
+            typeof(clsAPITMDB).GetField("_client", Private).SetValue(artwork, client);
+            return artwork;
+        }
+
+        var configured = NewArtwork(server, 2000, 5000);
+        configured.CreateAPI(new TMDB_Image.AddonSettings { APIKey = "fixture" }).GetAwaiter().GetResult();
+        return configured;
+    }
+
+    static clsAPITMDB NewArtwork(Server server, int requestMs, int traversalMs)
+    {
+        Func<string, TMDbClient> create = key => LookupClient(typeof(clsAPITMDB), key, server);
+        return (clsAPITMDB)Activator.CreateInstance(typeof(clsAPITMDB), Private, null,
+            new object[] { create, TimeSpan.FromMilliseconds(requestMs), TimeSpan.FromMilliseconds(traversalMs) }, null);
+    }
+
+    static void SetArtworkSettings(TMDB_Image module, string mediaType, clsAPITMDB artwork, string key = "fixture")
+    {
+        typeof(TMDB_Image).GetField("_TMDBAPI_" + mediaType, Private).SetValue(module, artwork);
+        typeof(TMDB_Image).GetField("_SpecialSettings_" + mediaType, Private)
+            .SetValue(module, new TMDB_Image.AddonSettings { APIKey = key });
+    }
+
+#if !BASELINE
+    static void VerifyArtwork()
+    {
+        const string Catalog = "{\"id\":42,\"posters\":[{\"file_path\":\"/poster.jpg\"}],\"backdrops\":[{\"file_path\":\"/fanart.jpg\"}]}";
+        const string Stills = "{\"id\":43,\"stills\":[{\"file_path\":\"/still1.jpg\"},{\"file_path\":\"/still2.jpg\"}]}";
+        var mods = new Structures.ScrapeModifiers { MainPoster = true, MainFanart = true, SeasonPoster = true, EpisodePoster = true };
+        TMDB_Image.ConfigModifier_Movie = mods;
+        TMDB_Image.ConfigModifier_TV = mods;
+        using (var releaseConfiguration = new ManualResetEventSlim())
+        using (var server = new Server())
+        {
+            server.ArtworkBody = path => path.Contains("/images?") ? Catalog :
+                path.Contains("/movie/tt1234567?") ? Movie : null;
+            var module = new TMDB_Image();
+            server.ResponseDelay = path =>
+            {
+                if (path.Contains("/configuration?")) releaseConfiguration.Wait(2500);
+                return 0;
+            };
+            var artwork = NewArtwork(server, 1200, 1000);
+            SetArtworkSettings(module, "Movie", artwork);
+            module.ScraperEnabled_Movie = true;
+            Check("startup configuration is active", server.Started.Wait(2000), true);
+
+            var movie = new Database.DBElement(Enums.ContentType.Movie) { Movie = new EmberAPI.MediaContainers.Movie(), IsOnline = true };
+            movie.Movie.UniqueIDs.TMDbId = 42;
+            var manager = new ModulesManager();
+            manager.externalScrapersModules_Image_Movie.Add(new ModulesManager._externalScraperModuleClass_Image_Movie { ProcessorModule = module });
+            var art = new EmberAPI.MediaContainers.SearchResultsContainer();
+            using (var cancel = new CancellationTokenSource())
+            {
+                int waiting = 0;
+                var scrape = Task.Run(() => manager.ScrapeImage_Movie(ref movie, ref art, mods, false, () =>
+                {
+                    Interlocked.Increment(ref waiting);
+                    return cancel.IsCancellationRequested;
+                }));
+                Check("movie entered initialization wait", SpinWait.SpinUntil(() => Volatile.Read(ref waiting) >= 6, 750), true);
+                var timer = Stopwatch.StartNew();
+                cancel.Cancel();
+                Check("initialization wait can be cancelled", scrape.GetAwaiter().GetResult(), true);
+                Check("initialization cancellation returns promptly", timer.ElapsedMilliseconds < 350, true);
+                Check("cancelled waiter sends no catalog request", server.Targets.Any(path => path.Contains("/images?")), false);
+            }
+            releaseConfiguration.Set();
+            module.Scraper_Movie(ref movie, ref art, mods);
+            Check("foreground scrape uses pending configuration", server.Targets.Count(path => path.Contains("/configuration?")), 1);
+            Check("movie poster survives initialization wait", art.MainPosters.Single().URLThumb, "https://images.example/w185/poster.jpg");
+            Check("movie backdrop survives initialization wait", art.MainFanarts.Single().URLOriginal, "https://images.example/original/fanart.jpg");
+
+            server.Clear();
+            server.ResponseDelay = path => 2200;
+            var elapsed = Stopwatch.StartNew();
+            Check("catalog timeout leaves the chain running", manager.ScrapeImage_Movie(ref movie, ref art, mods, false, () => false), false);
+            Check("stalled catalog hits its deadline", elapsed.ElapsedMilliseconds >= 1050 && elapsed.ElapsedMilliseconds < 1850, true);
+            Console.WriteLine("1200 ms movie catalog deadline returned in {0} ms.", elapsed.ElapsedMilliseconds);
+
+            server.Clear();
+            using (var cancel = new CancellationTokenSource())
+            {
+                art = new EmberAPI.MediaContainers.SearchResultsContainer();
+                var scrape = Task.Run(() => manager.ScrapeImage_Movie(ref movie, ref art, mods, false, () => cancel.IsCancellationRequested));
+                Check("movie catalog request is active", server.Started.Wait(2000), true);
+                elapsed.Restart();
+                cancel.Cancel();
+                Check("active movie cancellation reaches the coordinator", scrape.GetAwaiter().GetResult(), true);
+                Check("active movie cancellation clears candidates", art.MainPosters.Count, 0);
+                Check("active movie cancellation is prompt", elapsed.ElapsedMilliseconds < 350, true);
+                Console.WriteLine("Active movie cancellation returned in {0} ms.", elapsed.ElapsedMilliseconds);
+            }
+
+            server.ResponseDelay = null;
+            var metadata = new TMDB_Data();
+            SetSettings(metadata, "_SpecialSettings_Movie");
+            typeof(TMDB_Data).GetField("_TMDBAPI_Movie", Private).SetValue(metadata, Configured(server, 1200));
+            var registration = new ModulesManager._externalScraperModuleClass_Data_Movie { ProcessorModule = metadata };
+            var providers = ModulesManager.Instance.externalScrapersModules_Data_Movie;
+            providers.Add(registration);
+            try
+            {
+                movie.Movie.UniqueIDs.TMDbId = -1;
+                movie.Movie.UniqueIDs.IMDbId = "tt1234567";
+                module.Scraper_Movie(ref movie, ref art, mods);
+                Check("artwork still resolves a missing movie ID through the metadata provider", movie.Movie.UniqueIDs.TMDbId, 42);
+                Check("movie artwork follows the resolved ID", art.MainPosters.Count, 1);
+
+                movie.Movie.UniqueIDs.TMDbId = -1;
+                server.Clear();
+                server.ResponseDelay = path => path.Contains("/movie/tt1234567?") ? 2200 : 0;
+                using (var cancel = new CancellationTokenSource())
+                {
+                    var scrape = Task.Run(() => manager.ScrapeImage_Movie(ref movie, ref art, mods, false, () => cancel.IsCancellationRequested));
+                    Check("movie IMDb lookup is active", server.Started.Wait(2000), true);
+                    elapsed.Restart();
+                    cancel.Cancel();
+                    Check("movie IMDb lookup can be cancelled", scrape.GetAwaiter().GetResult(), true);
+                    Check("movie ID lookup cancellation is prompt", elapsed.ElapsedMilliseconds < 350, true);
+                    Check("cancelled lookup preserves the missing ID", movie.Movie.UniqueIDs.TMDbId, -1);
+                    Check("cancelled lookup sends no catalog request", server.Targets.Any(path => path.Contains("/images?")), false);
+                }
+            }
+            finally { providers.Remove(registration); }
+        }
+
+        using (var server = new Server())
+        {
+            server.ArtworkBody = path =>
+            {
+                if (path.Contains("/episode/2/images?")) return Stills;
+                if (path.Contains("/season/"))
+                {
+                    int season = int.Parse(path.Split(new[] { "/season/" }, StringSplitOptions.None)[1].Split('?')[0]);
+                    return "{\"images\":" + Catalog + ",\"episodes\":[{\"season_number\":" + season +
+                        ",\"episode_number\":2,\"still_path\":\"/still1.jpg\"}]}";
+                }
+                if (path.Contains("/tv/42?"))
+                    return "{\"id\":42,\"images\":" + Catalog + ",\"seasons\":[{\"season_number\":1},{\"season_number\":2},{\"season_number\":3}]}";
+                return null;
+            };
+            var module = new TMDB_Image();
+            SetArtworkSettings(module, "TV", NewArtwork(server, 1200, 400));
+            module.ScraperEnabled_TV = true;
+            var show = LookupShow();
+            show.TVShow.UniqueIDs.TMDbId = 42;
+            show.IsOnline = true;
+            var art = new EmberAPI.MediaContainers.SearchResultsContainer();
+            module.Scraper_TV(ref show, ref art, mods);
+            Check("healthy traversal keeps all season posters", art.SeasonPosters.Select(x => x.Season).SequenceEqual(new[] { 1, 2, 3 }), true);
+            Check("healthy traversal keeps all episode stills", art.EpisodePosters.Select(x => x.Season).SequenceEqual(new[] { 1, 2, 3 }), true);
+            Check("healthy traversal keeps show posters and backdrops", art.MainPosters.Count + art.MainFanarts.Count, 2);
+            var episode = new Database.DBElement(Enums.ContentType.TVEpisode)
+            {
+                TVShow = show.TVShow,
+                TVEpisode = new EmberAPI.MediaContainers.EpisodeDetails { Season = 1, Episode = 2 }
+            };
+            module.Scraper_TV(ref episode, ref art, new Structures.ScrapeModifiers { EpisodePoster = true });
+            Check("standalone episode retains every still", art.EpisodePosters.Count, 2);
+
+            server.ResponseStatus = path => path.Contains("/season/2?") ? "404 Not Found" : null;
+            module.Scraper_TV(ref show, ref art, mods);
+            Check("a missing season leaves earlier and later artwork available", art.SeasonPosters.Select(x => x.Season).SequenceEqual(new[] { 1, 3 }), true);
+            server.ResponseStatus = null;
+
+            server.Clear();
+            server.ResponseDelay = path => path.Contains("/season/2?") ? 2000 : 0;
+            var timer = Stopwatch.StartNew();
+            module.Scraper_TV(ref show, ref art, mods);
+            Check("season deadline keeps already collected season and episode art", art.SeasonPosters.Single().Season + art.EpisodePosters.Single().Season, 2);
+            Check("season deadline also keeps show artwork", art.MainPosters.Count + art.MainFanarts.Count, 2);
+            Check("season traversal budget terminates before the individual deadline", timer.ElapsedMilliseconds < 1000, true);
+            Check("budget prevents dispatch of later seasons", server.Targets.Any(path => path.Contains("/season/3?")), false);
+            Console.WriteLine("400 ms season traversal budget returned in {0} ms.", timer.ElapsedMilliseconds);
+
+            server.Clear();
+            using (var cancel = new CancellationTokenSource())
+            {
+                var manager = new ModulesManager();
+                manager.externalScrapersModules_Image_TV.Add(new ModulesManager._externalScraperModuleClass_Image_TV { ProcessorModule = module });
+                art = new EmberAPI.MediaContainers.SearchResultsContainer();
+                var scrape = Task.Run(() => manager.ScrapeImage_TV(ref show, ref art, mods, false, () => cancel.IsCancellationRequested));
+                Check("second season request is active", SpinWait.SpinUntil(() => server.Targets.Any(path => path.Contains("/season/2?")), 1500), true);
+                timer.Restart();
+                cancel.Cancel();
+                Check("active TV cancellation reaches the coordinator", scrape.GetAwaiter().GetResult(), true);
+                Check("active TV cancellation discards partial candidates", art.MainPosters.Count + art.SeasonPosters.Count, 0);
+                Check("active TV cancellation sends no later requests", server.Targets.Count, 3);
+                Check("active TV cancellation is prompt", timer.ElapsedMilliseconds < 350, true);
+                Console.WriteLine("Active season cancellation returned in {0} ms.", timer.ElapsedMilliseconds);
+            }
+        }
+    }
+#endif
     static TMDB_Data.SpecialSettings Settings()
     {
         return new TMDB_Data.SpecialSettings { APIKey = "fixture", FallBackEng = true, SearchDeviant = true };
@@ -766,6 +971,7 @@ static class TMDbMetadata
         public Func<string, int> ResponseDelay;
         public Func<string, string> ResponseStatus;
         public Func<string, string> TvEpisodeBody;
+        public Func<string, string> ArtworkBody;
         public Func<string, string> ForkyBody;
         public bool DeviantSearch { get; set; }
         public bool MissingEnglishShow;
@@ -823,6 +1029,8 @@ static class TMDbMetadata
         }
         string Body(string path)
         {
+            var artwork = ArtworkBody?.Invoke(path);
+            if (artwork != null) return artwork;
             if (ForkyBody != null && (path.Contains("/tv/95268?") || path.Contains("/tv/323849?") || path.Contains("/find/")))
                 return ForkyBody(path);
             if (TvEpisodeBody != null && path.Contains("/tv/4614")) return TvEpisodeBody(path);

@@ -198,16 +198,25 @@ Public Class ModulesManager
     End Function
 
     Public Function GetMovieTMDbIdByIMDbId(ByRef imdbId As String) As Integer
+        Return GetMovieTMDbIdByIMDbId(imdbId, Nothing)
+    End Function
+
+    Public Function GetMovieTMDbIdByIMDbId(ByRef imdbId As String, cancellationPending As Func(Of Boolean)) As Integer
         Dim iTMDbId As Integer = -1
 
         While Not ModulesLoaded
+            If If(cancellationPending?.Invoke(), False) Then Throw New OperationCanceledException()
             Application.DoEvents()
         End While
 
         If Not String.IsNullOrEmpty(imdbId) Then
             Dim ret As Interfaces.ModuleResult
             For Each _externalScraperModuleClass_Data As _externalScraperModuleClass_Data_Movie In externalScrapersModules_Data_Movie.Where(Function(e) e.ProcessorModule.ModuleName = "TMDB_Data")
-                ret = _externalScraperModuleClass_Data.ProcessorModule.GetTMDbIdByIMDbId(imdbId, iTMDbId)
+                If If(cancellationPending?.Invoke(), False) Then Throw New OperationCanceledException()
+                Dim cancellable = TryCast(_externalScraperModuleClass_Data.ProcessorModule, Interfaces.CancellableMovieIdLookup)
+                ret = If(cancellable IsNot Nothing AndAlso cancellationPending IsNot Nothing,
+                         cancellable.GetTMDbIdByIMDbId(imdbId, iTMDbId, cancellationPending),
+                         _externalScraperModuleClass_Data.ProcessorModule.GetTMDbIdByIMDbId(imdbId, iTMDbId))
                 If ret.breakChain Then Exit For
             Next
         End If

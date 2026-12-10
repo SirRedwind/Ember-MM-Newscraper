@@ -24,6 +24,7 @@ Imports NLog
 Public Class TMDB_Data
     Implements Interfaces.ScraperModule_Data_Movie
     Implements Interfaces.CancellableMovieMetadataProvider
+    Implements Interfaces.CancellableMovieIdLookup
     Implements Interfaces.CancellableTVMetadataProvider
     Implements Interfaces.ScraperModule_Data_MovieSet
     Implements Interfaces.ScraperModule_Data_TV
@@ -599,11 +600,18 @@ Public Class TMDB_Data
     End Function
 
     Function GetTMDbIdByIMDbId(ByVal imdbId As String, ByRef tmdbId As Integer) As Interfaces.ModuleResult Implements Interfaces.ScraperModule_Data_Movie.GetTMDbIdByIMDbId
+        Return GetTMDbIdByIMDbId(imdbId, tmdbId, Nothing)
+    End Function
+
+    Private Function GetTMDbIdByIMDbId(imdbId As String, ByRef tmdbId As Integer,
+                                      cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult Implements Interfaces.CancellableMovieIdLookup.GetTMDbIdByIMDbId
         logger.Trace("[TMDB_Data] [GetTMDBID] [Start]")
         If Not String.IsNullOrEmpty(imdbId) Then
-            If _TMDBAPI_Movie.EnsureAPI(_SpecialSettings_Movie) Then
-                tmdbId = _TMDBAPI_Movie.GetMovieID(imdbId)
-            End If
+            Using _TMDBAPI_Movie.BeginRequests(cancellationPending)
+                If _TMDBAPI_Movie.EnsureAPI(_SpecialSettings_Movie) Then
+                    tmdbId = _TMDBAPI_Movie.GetMovieID(imdbId)
+                End If
+            End Using
         Else
             logger.Trace("[TMDB_Data] [GetTMDBID] [Abort] No IMDB ID to get the TMDB ID")
         End If

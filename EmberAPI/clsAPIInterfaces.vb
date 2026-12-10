@@ -220,6 +220,11 @@ Public Class Interfaces
                                modifiers As Structures.ScrapeModifiers, cancellationPending As Func(Of Boolean)) As ModuleResult
     End Interface
 
+    Public Interface CancellableMovieIdLookup
+        Function GetTMDbIdByIMDbId(imdbId As String, ByRef tmdbId As Integer,
+                                    cancellationPending As Func(Of Boolean)) As ModuleResult
+    End Interface
+
     Public Interface ScraperModule_Image_Movie
 
 #Region "Events"
