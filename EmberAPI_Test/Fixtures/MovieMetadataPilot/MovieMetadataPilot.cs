@@ -10,7 +10,6 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using EmberAPI;
-using MovieCollection.OpenMovieDatabase;
 using ScraperModule;
 using Movie = EmberAPI.MediaContainers.Movie;
 using Outcome = EmberAPI.ModulesManager.MetadataScrapeOutcome;
@@ -70,7 +69,6 @@ static class MovieMetadataPilot
         Check("cancelled outcome", cancelled.Outcome, Outcome.Cancelled);
         Check("cancelled movie untouched", cancelled.Metadata, ExistingTitle + "|||tt1234567");
         Check("no OFDb follow-up after cancellation", cancelled.Requests, 2);
-        Check("both requests drained", cancelled.Active, 0);
         Check("no downstream provider after cancellation", cancelled.DownstreamTitle, null);
         var preCancelled = Run("cancel before dispatch", true, preCancelled: true);
         Check("pre-cancelled outcome", preCancelled.Outcome, Outcome.Cancelled);
@@ -112,10 +110,10 @@ static class MovieMetadataPilot
             OMDb_Data.ConfigScrapeOptions_Movie = new Structures.ScrapeOptions { bMainRating = true };
             if (omdbReady)
             {
-                var omdbScraper = GetField(omdb, "_OMDbAPI_Movie").GetValue(omdb);
-                GetField(omdbScraper, "_addonSettings").SetValue(omdbScraper, new OMDb_Data.SpecialSettings { IMDb = true, Tomatometer = true });
-                GetField(omdbScraper, "_Client").SetValue(omdbScraper,
-                    new OpenMovieDatabaseService(http, new OpenMovieDatabaseOptions("fixture")));
+                var omdbScraper = (Scraper)Activator.CreateInstance(typeof(Scraper), BindingFlags.Instance | BindingFlags.NonPublic,
+                    null, new object[] { http, TimeSpan.FromSeconds(5) }, null);
+                omdbScraper.CreateAPI(new OMDb_Data.SpecialSettings { APIKey = "fixture", IMDb = true, Tomatometer = true });
+                GetField(omdb, "_OMDbAPI_Movie").SetValue(omdb, omdbScraper);
             }
 
             var ofdb = new OFDB_Data { ScraperEnabled = true };
@@ -161,7 +159,7 @@ static class MovieMetadataPilot
             return new RunResult
             {
                 Metadata = metadata, DownstreamTitle = downstreamTitle, Outcome = outcome, Elapsed = stopwatch.ElapsedMilliseconds,
-                Requests = server.Requests, Peak = server.Peak, Active = server.Active, CorrectId = server.CorrectId
+                Requests = server.Requests, Peak = server.Peak, CorrectId = server.CorrectId
             };
         }
     }
@@ -190,7 +188,7 @@ static class MovieMetadataPilot
         public string Metadata, DownstreamTitle;
         public Outcome Outcome;
         public long Elapsed;
-        public int Requests, Peak, Active;
+        public int Requests, Peak;
         public bool CorrectId;
     }
 

@@ -24,7 +24,9 @@ Imports NLog
 Public Class OMDb_Data
     Implements Interfaces.ScraperModule_Data_Movie
     Implements Interfaces.MovieMetadataByIMDbId
+    Implements Interfaces.CancellableMovieMetadataProvider
     Implements Interfaces.ScraperModule_Data_TV
+    Implements Interfaces.CancellableTVMetadataProvider
 
 
 #Region "Fields"
@@ -88,6 +90,8 @@ Public Class OMDb_Data
             _ScraperEnabled_Movie = value
             If _ScraperEnabled_Movie Then
                 _OMDbAPI_Movie.CreateAPI(_SpecialSettings_Movie)
+            Else
+                Scraper.LogSkip(Enums.ContentType.Movie, "provider disabled in profile")
             End If
         End Set
     End Property
@@ -100,6 +104,8 @@ Public Class OMDb_Data
             _ScraperEnabled_TV = value
             If _ScraperEnabled_TV Then
                 _OMDbAPI_TV.CreateAPI(_SpecialSettings_TV)
+            Else
+                Scraper.LogSkip(Enums.ContentType.TV, "provider disabled in profile")
             End If
         End Set
     End Property
@@ -277,43 +283,32 @@ Public Class OMDb_Data
     ''' <returns>Database.DBElement Object (nMovie) which contains the scraped data</returns>
     ''' <remarks></remarks>
     Function Scraper_Movie(ByRef oDBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByRef ScrapeType As Enums.ScrapeType, ByRef ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_Movie Implements Interfaces.ScraperModule_Data_Movie.Scraper_Movie
-        _Logger.Trace("[OMDb_Data] [Scraper_Movie] [Start]")
+        Return ScrapeMovie(oDBElement, ScrapeModifiers, ScrapeType, ScrapeOptions, Nothing)
+    End Function
 
-        If ScrapeModifiers.MainNFO AndAlso Not ScrapeModifiers.DoSearch AndAlso _OMDbAPI_Movie.IsClientCreated Then
-            If oDBElement.Movie.UniqueIDs.IMDbIdSpecified Then
-                Dim fetch = PrepareMovieFetch(oDBElement.Movie.UniqueIDs.IMDbId, oDBElement.Language, ScrapeOptions, Nothing)
-                If fetch IsNot Nothing Then Return fetch()
-            Else
-                _Logger.Trace("[OMDb_Data] [Scraper_Movie] [Abort] Need IMDb ID to get data")
-                Return New Interfaces.ModuleResult_Data_Movie With {.Result = Nothing}
-            End If
-        ElseIf Not _OMDbAPI_Movie.IsClientCreated Then
-            _Logger.Error("[OMDb_Data] [Scraper_Movie] [Abort] Can't create API client (API key missing?)")
+    Private Function ScrapeMovie(ByRef movie As Database.DBElement, ByRef modifiers As Structures.ScrapeModifiers,
+                                 ByRef scrapeType As Enums.ScrapeType, ByRef options As Structures.ScrapeOptions,
+                                 cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_Movie Implements Interfaces.CancellableMovieMetadataProvider.ScrapeMovie
+        If If(cancellationPending?.Invoke(), False) Then Return New Interfaces.ModuleResult_Data_Movie With {.Cancelled = True}
+        If Not modifiers.MainNFO OrElse modifiers.DoSearch Then
+            Scraper.LogSkip(Enums.ContentType.Movie, If(modifiers.DoSearch, "search mode", "main metadata not requested"))
+            Return New Interfaces.ModuleResult_Data_Movie()
         End If
-
-        _Logger.Trace("[OMDb_Data] [Scraper_Movie] [Done]")
-        Return New Interfaces.ModuleResult_Data_Movie()
+        Dim fetch = PrepareMovieFetch(movie.Movie.UniqueIDs.IMDbId, movie.Language, options, cancellationPending)
+        Return If(fetch Is Nothing, New Interfaces.ModuleResult_Data_Movie(), fetch())
     End Function
 
     Private Function PrepareMovieFetch(imdbId As String, language As String, options As Structures.ScrapeOptions,
                                        cancellationPending As Func(Of Boolean)) As Func(Of Interfaces.ModuleResult_Data_Movie) Implements Interfaces.MovieMetadataByIMDbId.PrepareMovieFetch
-        Dim fetchRatings = _OMDbAPI_Movie.PrepareRatingsFetch(imdbId, Enums.ContentType.Movie,
-                                                             Functions.ScrapeOptionsAndAlso(options, ConfigScrapeOptions_Movie))
+        Dim fetchRatings = _OMDbAPI_Movie.PrepareRatingsFetch(imdbId, Enums.ContentType.Movie, options,
+                                                             cancellationPending, ConfigScrapeOptions_Movie.bMainRating)
         If fetchRatings Is Nothing Then Return Nothing
         Return Function()
-                   Try
-                       Dim ratings = fetchRatings()
-                       Dim movie = If(ratings Is Nothing, Nothing, New MediaContainers.Movie With {.Ratings = ratings})
-                       _Logger.Trace("[OMDb_Data] [Scraper_Movie] [Done]")
-                       Return New Interfaces.ModuleResult_Data_Movie With {.Result = movie}
-                   Catch ex As Exception When TypeOf ex Is System.Net.Http.HttpRequestException OrElse
-                                              TypeOf ex Is OperationCanceledException OrElse
-                                              TypeOf ex Is Newtonsoft.Json.JsonException OrElse
-                                              TypeOf ex Is System.IO.IOException
-                       ' Avoid logging authenticated request URLs.
-                       _Logger.Warn("[OMDb_Data] [Scraper_Movie] Retrieval failed: {0}", ex.GetType().Name)
-                       Return New Interfaces.ModuleResult_Data_Movie With {.RetrievalFailed = True}
-                   End Try
+                   Dim result = fetchRatings()
+                   Return New Interfaces.ModuleResult_Data_Movie With {
+                       .Result = If(result.Ratings Is Nothing, Nothing, New MediaContainers.Movie With {.Ratings = result.Ratings}),
+                       .Cancelled = result.Cancelled, .RetrievalFailed = result.Failed
+                   }
                End Function
     End Function
     ''' <summary>
@@ -324,26 +319,37 @@ Public Class OMDb_Data
     ''' <returns>Database.DBElement Object (nMovie) which contains the scraped data</returns>
     ''' <remarks></remarks>
     Function Scraper_TV(ByRef oDBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByRef ScrapeType As Enums.ScrapeType, ByRef ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_TVShow Implements Interfaces.ScraperModule_Data_TV.Scraper_TVShow
-        _Logger.Trace("[OMDb_Data] [Scraper_TV] [Start]")
-        Dim nTVshow As MediaContainers.TVShow = Nothing
-        Dim FilteredOptions As Structures.ScrapeOptions = Functions.ScrapeOptionsAndAlso(ScrapeOptions, ConfigScrapeOptions_TV)
+        Return ScrapeTVShow(oDBElement, ScrapeModifiers, ScrapeType, ScrapeOptions, Nothing)
+    End Function
 
-        If ScrapeModifiers.MainNFO AndAlso Not ScrapeModifiers.DoSearch AndAlso _OMDbAPI_TV.IsClientCreated Then
-            If oDBElement.TVShow.UniqueIDs.IMDbIdSpecified Then
-                Dim nRatings = _OMDbAPI_TV.GetRatingsByImbId(oDBElement.TVShow.UniqueIDs.IMDbId, oDBElement.ContentType, FilteredOptions)
-                If nRatings IsNot Nothing Then
-                    nTVshow = New MediaContainers.TVShow With {.Ratings = nRatings}
-                End If
-            Else
-                _Logger.Trace("[OMDb_Data] [Scraper_TV] [Abort] Need IMDb ID to get data")
-                Return New Interfaces.ModuleResult_Data_TVShow With {.Result = Nothing}
-            End If
-        ElseIf Not _OMDbAPI_TV.IsClientCreated Then
-            _Logger.Error("[OMDb_Data] [Scraper_TV] [Abort] Can't create API client (API key missing?)")
+    Private Function ScrapeTVShow(ByRef show As Database.DBElement, ByRef modifiers As Structures.ScrapeModifiers,
+                                  ByRef scrapeType As Enums.ScrapeType, ByRef options As Structures.ScrapeOptions,
+                                  cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_TVShow Implements Interfaces.CancellableTVMetadataProvider.ScrapeTVShow
+        If If(cancellationPending?.Invoke(), False) Then Return New Interfaces.ModuleResult_Data_TVShow With {.Cancelled = True}
+        If Not modifiers.MainNFO OrElse modifiers.DoSearch Then
+            Scraper.LogSkip(Enums.ContentType.TVShow, If(modifiers.DoSearch, "search mode", "main metadata not requested"))
+            Return New Interfaces.ModuleResult_Data_TVShow()
         End If
+        Dim fetch = _OMDbAPI_TV.PrepareRatingsFetch(show.TVShow.UniqueIDs.IMDbId, show.ContentType, options,
+                                                   cancellationPending, ConfigScrapeOptions_TV.bMainRating)
+        If fetch Is Nothing Then Return New Interfaces.ModuleResult_Data_TVShow()
+        Dim result = fetch()
+        Return New Interfaces.ModuleResult_Data_TVShow With {
+            .Result = If(result.Ratings Is Nothing, Nothing, New MediaContainers.TVShow With {.Ratings = result.Ratings}),
+            .Cancelled = result.Cancelled, .RetrievalFailed = result.Failed
+        }
+    End Function
 
-        _Logger.Trace("[OMDb_Data] [Scraper_TV] [Done]")
-        Return New Interfaces.ModuleResult_Data_TVShow With {.Result = nTVshow}
+    Private Function ScrapeTVEpisode(ByRef episode As Database.DBElement, options As Structures.ScrapeOptions,
+                                     cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_TVEpisode Implements Interfaces.CancellableTVMetadataProvider.ScrapeTVEpisode
+        If If(cancellationPending?.Invoke(), False) Then Return New Interfaces.ModuleResult_Data_TVEpisode With {.Cancelled = True}
+        Return Scraper_TVEpisode(episode, options)
+    End Function
+
+    Private Function ScrapeTVSeason(ByRef season As Database.DBElement, options As Structures.ScrapeOptions,
+                                    cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_TVSeason Implements Interfaces.CancellableTVMetadataProvider.ScrapeTVSeason
+        If If(cancellationPending?.Invoke(), False) Then Return New Interfaces.ModuleResult_Data_TVSeason With {.Cancelled = True}
+        Return Scraper_TVSeason(season, options)
     End Function
 
     Public Function Scraper_TVEpisode(ByRef oDBElement As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_TVEpisode Implements Interfaces.ScraperModule_Data_TV.Scraper_TVEpisode

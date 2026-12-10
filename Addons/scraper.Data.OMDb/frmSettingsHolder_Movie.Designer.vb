@@ -117,6 +117,7 @@ Partial Class frmSettingsHolder_Movie
         Me.txtApiKey.Name = "txtApiKey"
         Me.txtApiKey.Size = New System.Drawing.Size(230, 22)
         Me.txtApiKey.TabIndex = 1
+        Me.txtApiKey.UseSystemPasswordChar = True
         '
         'pbApiKeyInfo
         '

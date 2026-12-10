@@ -1,4 +1,4 @@
-﻿' ################################################################################
+' ################################################################################
 ' #                             EMBER MEDIA MANAGER                              #
 ' ################################################################################
 ' ################################################################################
@@ -19,22 +19,24 @@
 ' ################################################################################
 
 Imports EmberAPI
-Imports MovieCollection
+Imports Newtonsoft.Json
 Imports NLog
+Imports System.Diagnostics
 Imports System.Net.Http
 Imports System.Text.RegularExpressions
+Imports System.Threading
+Imports OMDbMovie = MovieCollection.OpenMovieDatabase.Models.Movie
 
 Public Class Scraper
 
 #Region "Fields"
 
     Shared _Logger As Logger = LogManager.GetCurrentClassLogger()
+    Private Shared ReadOnly SharedClient As New HttpClient(New HttpClientHandler With {.AllowAutoRedirect = False})
 
     Private _addonSettings As OMDb_Data.SpecialSettings
-    Private _Options As OpenMovieDatabase.OpenMovieDatabaseOptions
-
-    Private _Client As OpenMovieDatabase.OpenMovieDatabaseService = Nothing
-    Private _HttpClient As HttpClient = Nothing
+    Private ReadOnly _httpClient As HttpClient
+    Private ReadOnly _requestTimeout As TimeSpan
 
 #End Region 'Fields
 
@@ -42,7 +44,7 @@ Public Class Scraper
 
     Public ReadOnly Property IsClientCreated As Boolean
         Get
-            Return _Client IsNot Nothing
+            Return Not String.IsNullOrWhiteSpace(_addonSettings?.APIKey)
         End Get
     End Property
 
@@ -50,23 +52,17 @@ Public Class Scraper
 
 #Region "Methods"
 
-    Public Sub CreateAPI(ByVal addonSettings As OMDb_Data.SpecialSettings)
-        If Not String.IsNullOrEmpty(addonSettings.APIKey) Then
-            Try
-                _addonSettings = addonSettings
+    Public Sub New()
+        Me.New(SharedClient, TimeSpan.FromSeconds(8))
+    End Sub
 
-                _HttpClient = New HttpClient
-                _Options = New OpenMovieDatabase.OpenMovieDatabaseOptions(addonSettings.APIKey)
-                _Client = New OpenMovieDatabase.OpenMovieDatabaseService(_HttpClient, _Options)
-                _Logger.Trace("[OMDb_Data] [CreateAPI] Client created")
-            Catch ex As Exception
-                _Client = Nothing
-                _Logger.Error(String.Format("[OMDb_Data] [CreateAPI] [Error] {0}", ex.Message))
-            End Try
-        Else
-            _Logger.Error("[OMDb_Data] [CreateAPI] [Error] No API key available")
-            _Client = Nothing
-        End If
+    Friend Sub New(httpClient As HttpClient, requestTimeout As TimeSpan)
+        _httpClient = httpClient
+        _requestTimeout = requestTimeout
+    End Sub
+
+    Public Sub CreateAPI(ByVal addonSettings As OMDb_Data.SpecialSettings)
+        _addonSettings = addonSettings
     End Sub
     ''' <summary>
     '''  Scrape MovieDetails from OMDb
@@ -74,79 +70,150 @@ Public Class Scraper
     ''' <param name="ImdbId">IMDb ID of movie to be scraped</param>
     ''' <returns>True: success, false: no success</returns>
     Public Function GetRatingsByImbId(ByVal ImdbId As String, ByVal contentType As Enums.ContentType, ByVal FilteredOptions As Structures.ScrapeOptions) As MediaContainers.RatingContainer
-        Dim fetch = PrepareRatingsFetch(ImdbId, contentType, FilteredOptions)
-        Return If(fetch Is Nothing, Nothing, fetch())
+        Dim fetch = PrepareRatingsFetch(ImdbId, contentType, FilteredOptions, Nothing)
+        Return fetch?.Invoke().Ratings
     End Function
 
-    Friend Function PrepareRatingsFetch(imdbId As String, contentType As Enums.ContentType, options As Structures.ScrapeOptions) As Func(Of MediaContainers.RatingContainer)
-        Dim client = _Client
-        If client Is Nothing Then Return Nothing
+    Friend Function PrepareRatingsFetch(imdbId As String, contentType As Enums.ContentType, options As Structures.ScrapeOptions,
+                                        cancellationPending As Func(Of Boolean), Optional providerRatingsEnabled As Boolean = True) As Func(Of RatingsResult)
         Dim settings = _addonSettings
-        Dim imdb = settings IsNot Nothing AndAlso settings.IMDb
-        Dim metascore = settings IsNot Nothing AndAlso settings.Metascore
-        Dim tomatometer = settings IsNot Nothing AndAlso settings.Tomatometer
-        Return Function() GetRatings(client, imdbId, contentType, options, imdb, metascore, tomatometer)
+        Dim key = settings?.APIKey
+        If Not options.bMainRating Then
+            LogSkip(contentType, "ratings not requested")
+            Return Nothing
+        End If
+        If Not providerRatingsEnabled OrElse (settings IsNot Nothing AndAlso Not settings.AnyRatingEnabled) Then
+            LogSkip(contentType, "no OMDb rating sources selected")
+            Return Nothing
+        End If
+        If String.IsNullOrWhiteSpace(key) Then
+            LogSkip(contentType, "API key missing")
+            Return Nothing
+        End If
+        If Not Regex.IsMatch(If(imdbId, String.Empty), "\Att[0-9]{7,}\z", RegexOptions.IgnoreCase Or RegexOptions.CultureInvariant) Then
+            LogSkip(contentType, "IMDb ID missing or invalid")
+            Return Nothing
+        End If
+        Dim imdb = settings.IMDb
+        Dim metascore = settings.Metascore
+        Dim tomatometer = settings.Tomatometer
+        Return Function() FetchRatings(key.Trim(), imdbId, contentType, imdb, metascore, tomatometer, cancellationPending)
     End Function
 
-    Private Shared Function GetRatings(client As OpenMovieDatabase.OpenMovieDatabaseService, imdbId As String,
-                                       contentType As Enums.ContentType, options As Structures.ScrapeOptions,
+    Friend Shared Sub LogSkip(contentType As Enums.ContentType, reason As String)
+        _Logger.Trace("[OMDb_Data] [{0}] Skip: {1}", contentType, reason)
+    End Sub
+
+    Friend NotInheritable Class RatingsResult
+        Public Property Ratings As MediaContainers.RatingContainer
+        Public Property Cancelled As Boolean
+        Public Property Failed As Boolean
+    End Class
+
+    Private Function FetchRatings(key As String, imdbId As String, contentType As Enums.ContentType,
+                                  useIMDb As Boolean, useMetascore As Boolean, useTomatometer As Boolean,
+                                  cancellationPending As Func(Of Boolean)) As RatingsResult
+        If If(cancellationPending?.Invoke(), False) Then Return New RatingsResult With {.Cancelled = True}
+        Dim elapsed = Stopwatch.StartNew()
+        Using deadline As New CancellationTokenSource(_requestTimeout)
+            Try
+                Dim pending = FetchDetailsAsync(key, imdbId, deadline.Token)
+                If cancellationPending IsNot Nothing Then
+                    While Task.WaitAny({pending}, 50) = -1
+                        If cancellationPending() Then deadline.Cancel()
+                    End While
+                End If
+                Dim details = pending.GetAwaiter().GetResult()
+                If If(cancellationPending?.Invoke(), False) Then Return New RatingsResult With {.Cancelled = True}
+                If details Is Nothing Then
+                    LogSkip(contentType, "title absent from OMDb")
+                    Return New RatingsResult()
+                End If
+                Dim ratings = MapRatings(details, contentType, useIMDb, useMetascore, useTomatometer)
+                If ratings.Items.Count = 0 Then
+                    LogSkip(contentType, "no usable ratings in OMDb response")
+                    Return New RatingsResult()
+                End If
+                Return New RatingsResult With {.Ratings = ratings}
+            Catch ex As Exception When TypeOf ex Is HttpRequestException OrElse TypeOf ex Is OperationCanceledException OrElse
+                                        TypeOf ex Is JsonException OrElse TypeOf ex Is IO.IOException
+                If If(cancellationPending?.Invoke(), False) Then Return New RatingsResult With {.Cancelled = True}
+                Dim reason = If(deadline.IsCancellationRequested, "request deadline exceeded", ex.GetType().Name)
+                _Logger.Warn("[OMDb_Data] Ratings retrieval failed: {0}", reason)
+                Return New RatingsResult With {.Failed = True}
+            Finally
+                _Logger.Trace("[OMDb_Data] Ratings request elapsedMs={0}", elapsed.ElapsedMilliseconds)
+            End Try
+        End Using
+    End Function
+
+    Private Async Function FetchDetailsAsync(key As String, imdbId As String, token As CancellationToken) As Task(Of OMDbMovie)
+        Dim endpoint = "https://www.omdbapi.com/?i=" & Uri.EscapeDataString(imdbId) & "&apikey=" & Uri.EscapeDataString(key)
+        Using response = Await _httpClient.GetAsync(endpoint, token).ConfigureAwait(False)
+            response.EnsureSuccessStatusCode()
+            Dim json = Await response.Content.ReadAsStringAsync().ConfigureAwait(False)
+            Dim details = JsonConvert.DeserializeObject(Of OMDbMovie)(json)
+            If details Is Nothing Then Throw New JsonSerializationException("Empty OMDb response.")
+            If Not details.IsSuccess Then
+                Select Case details.Error?.Trim().ToLowerInvariant()
+                    Case "movie not found!", "series not found!", "episode not found!"
+                        Return Nothing
+                    Case Else
+                        Throw New HttpRequestException("OMDb rejected the ratings request.")
+                End Select
+            End If
+            If Not String.Equals(details.ImdbId, imdbId, StringComparison.OrdinalIgnoreCase) Then
+                Throw New JsonSerializationException("OMDb returned a different IMDb identity.")
+            End If
+            Return details
+        End Using
+    End Function
+
+    Private Shared Function MapRatings(result As OMDbMovie, contentType As Enums.ContentType,
                                        useIMDb As Boolean, useMetascore As Boolean, useTomatometer As Boolean) As MediaContainers.RatingContainer
-        If String.IsNullOrEmpty(ImdbId) Then Return Nothing
-
-        If Not imdbId.StartsWith("tt", StringComparison.OrdinalIgnoreCase) Then
-            _Logger.Error(String.Format("Can't scrape or movie/tvshow/epissode not found with IMDb ID [0]", ImdbId))
-            Return Nothing
-        End If
-
-        Dim result = Task.Run(Function() client.SearchMovieByImdbIdAsync(imdbId)).GetAwaiter().GetResult()
-        If result Is Nothing OrElse String.IsNullOrEmpty(result.ImdbId) Then
-            _Logger.Error(String.Format("Can't scrape or movie/tvshow/epissode not found with IMDb ID [0]", ImdbId))
-            Return Nothing
-        End If
-
         Dim nRatings As New MediaContainers.RatingContainer(contentType)
 
         'Rating
-        If options.bMainRating Then
-            'IMDb rating
-            If useIMDb AndAlso Result.ImdbRating IsNot Nothing AndAlso Result.ImdbVotes IsNot Nothing Then
-                Dim dblRating As Double
-                Dim iVotes As Integer
-                If Double.TryParse(Result.ImdbRating, Globalization.NumberStyles.AllowDecimalPoint, Globalization.CultureInfo.InvariantCulture, dblRating) AndAlso Integer.TryParse(NumUtils.CleanVotes(Result.ImdbVotes), iVotes) Then
-                    nRatings.Add(New MediaContainers.RatingDetails With {
-                                 .Max = 10,
-                                 .Type = "imdb",
-                                 .Value = dblRating,
-                                 .Votes = iVotes
-                                 })
-                End If
+        'IMDb rating
+        If useIMDb AndAlso Result.ImdbRating IsNot Nothing AndAlso Result.ImdbVotes IsNot Nothing Then
+            Dim dblRating As Double
+            Dim iVotes As Integer
+            If Double.TryParse(Result.ImdbRating, Globalization.NumberStyles.AllowDecimalPoint, Globalization.CultureInfo.InvariantCulture, dblRating) AndAlso
+                dblRating >= 0 AndAlso dblRating <= 10 AndAlso Integer.TryParse(NumUtils.CleanVotes(Result.ImdbVotes), iVotes) Then
+                nRatings.Add(New MediaContainers.RatingDetails With {
+                             .Max = 10,
+                             .Type = "imdb",
+                             .Value = dblRating,
+                             .Votes = iVotes
+                             })
             End If
-            'Metascore
-            If useMetascore AndAlso Result.Metascore IsNot Nothing Then
-                Dim dblRating As Double
-                If Double.TryParse(Result.Metascore, Globalization.NumberStyles.AllowDecimalPoint, Globalization.CultureInfo.InvariantCulture, dblRating) Then
+        End If
+        'Metascore
+        If useMetascore AndAlso Result.Metascore IsNot Nothing Then
+            Dim dblRating As Double
+            If Double.TryParse(Result.Metascore, Globalization.NumberStyles.AllowDecimalPoint, Globalization.CultureInfo.InvariantCulture, dblRating) AndAlso
+                dblRating >= 0 AndAlso dblRating <= 100 Then
+                nRatings.Add(New MediaContainers.RatingDetails With {
+                             .Max = 100,
+                             .Type = "metacritic",
+                             .Value = dblRating
+                             })
+            End If
+        End If
+        'Rotten Tomatoes
+        If useTomatometer AndAlso result.Ratings IsNot Nothing Then
+            For Each rating In result.Ratings
+                If Not String.Equals(rating?.Source, "Rotten Tomatoes", StringComparison.OrdinalIgnoreCase) OrElse String.IsNullOrEmpty(rating.Value) Then Continue For
+                Dim value As Double
+                Dim numericRating = Regex.Match(rating.Value.Trim(), "\A([0-9]+)%\z").Groups(1).Value
+                If Double.TryParse(numericRating, Globalization.NumberStyles.AllowDecimalPoint, Globalization.CultureInfo.InvariantCulture, value) AndAlso value <= 100 Then
                     nRatings.Add(New MediaContainers.RatingDetails With {
                                  .Max = 100,
-                                 .Type = "metacritic",
-                                 .Value = dblRating
+                                 .Type = "tomatometerallcritics",
+                                 .Value = value
                                  })
                 End If
-            End If
-            'Rotten Tomatoes
-            If useTomatometer AndAlso result.Ratings IsNot Nothing Then
-                For Each rating In result.Ratings
-                    If Not String.Equals(rating?.Source, "Rotten Tomatoes", StringComparison.OrdinalIgnoreCase) OrElse String.IsNullOrEmpty(rating.Value) Then Continue For
-                    Dim value As Double
-                    Dim numericRating = Regex.Match(rating.Value, "\d*").Value
-                    If Double.TryParse(numericRating, Globalization.NumberStyles.AllowDecimalPoint, Globalization.CultureInfo.InvariantCulture, value) Then
-                        nRatings.Add(New MediaContainers.RatingDetails With {
-                                     .Max = 100,
-                                     .Type = "tomatometerallcritics",
-                                     .Value = value
-                                     })
-                    End If
-                Next
-            End If
+            Next
         End If
         Return nRatings
     End Function

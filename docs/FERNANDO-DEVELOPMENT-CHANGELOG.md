@@ -4,6 +4,23 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## 1.11.2 x86 OMDb stability checkpoint
+
+- The thirteenth local recovery checkpoint is `fernando-1.11.2-x86-omdb-stability`. Production accepted OMDb ratings for movies and TV shows. The December 9 acceptance log shows two movie requests at 187 and 59 ms and two TV-show requests at 60 and 58 ms. All four combined metadata scrapes reported success.
+- All 1,855 files in `EmberMM - Release - x86 - 1.11.2-omdb-stability` match the standard Release x86 output and accepted deployment by SHA-256. The copy includes the shipped database schema and patches. Live profiles, databases, logs and caches remain outside it.
+- TMDb TV ID `95268` remains open. The production metadata request completed in 41 ms and Ember reported no show result. The TMDb artwork lookup also returned no result for that ID. The combined metadata scrape still reported success.
+
+## December 9 OMDb provider eligibility
+
+- The production log recorded four movie dispatches and zero TV show dispatches to OMDb. An isolated in-memory reproduction with the production settings sent zero requests. The movie provider and key were configured, but IMDb, Metascore and Tomatometer were all off. The TV provider was disabled, its IMDb source was off, and its key slot was empty. Global movie and TV-show ratings were enabled.
+- OMDb now traces why a provider or lookup was skipped, and the movie and TV setup panels mask their API key fields. With the IMDb source enabled in memory, the same key successfully retrieved and merged a live movie rating in 209 ms. Enabling the TV provider and IMDb source and reusing the movie key in memory returned a live TV rating in 63 ms. The profile fixture passed 19 checks, the focused OMDb suite passed 28, and the movie provider pair passed 53. Release x86 rebuilt with 0 errors and 177 existing warnings. [OMDb fixture](../EmberAPI_Test/Fixtures/OMDbMetadata/OMDbMetadata.cs)
+
+## December 9 OMDb metadata reliability
+
+- Movie and TV-show ratings use one HTTPS request per eligible IMDb ID, with a shared HTTP client and an eight-second deadline. Ember skips requests when ratings are disabled, a key is missing or the IMDb ID is invalid. Cancellation reaches active requests, including the opt-in movie provider pair. OMDb misses and titles without usable ratings let later providers proceed. HTTP errors, quota responses, malformed data and mismatched IDs report retrieval failure without logging credentials or request URLs.
+- The focused x86 fixture passed 24 checks. A stalled request hit its 250 ms fixture deadline in 254 ms, and active TV cancellation returned in 62 ms. The existing movie pilot passed 53 checks, including failure fallback, configured merge order and cancellation. [OMDb fixture](../EmberAPI_Test/Fixtures/OMDbMetadata/OMDbMetadata.cs)
+- Read-only live requests through the rebuilt add-on returned three rating sources for a movie in 1,187 ms and one for a TV show in 66 ms. The TV check reused the configured movie key in memory because the TV key slot was empty. Release x86 rebuilt with 0 errors and 177 existing warnings. The standard output has all 1,855 release paths and the same OMDb DLL tested in the fixture.
+
 ## 1.11.2 x86 TMDb episode retrieval checkpoint
 
 - The twelfth local recovery checkpoint is `fernando-1.11.2-x86-tmdb-episodes`. Production accepted the interactive NCIS rescrape. The December 9 log shows 9.44 seconds in the TMDb provider, 650 completed episode requests across multiple worker threads and 25 season requests.
