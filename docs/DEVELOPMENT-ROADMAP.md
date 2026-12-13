@@ -25,6 +25,7 @@ The current local release line is **1.11.2 x86 / .NET Framework 4.8**. The [deve
 - Production accepted TMDb artwork catalog caching. Repeated *Batwoman* scrapes reused five catalogs with zero artwork catalog requests. The eighteenth checkpoint, `fernando-1.11.2-x86-tmdb-artwork-cache`, preserves the verified Release x86 build.
 - Production accepted standalone season retrieval for *Desperate Housewives* Season 3 after confirming the parent TMDb ID. The nineteenth checkpoint, `fernando-1.11.2-x86-tmdb-season-parent-id`, preserves the verified Release x86 build. Locked-parent save behavior was verified in fixtures.
 - Production accepted TVDB show and episode metadata and show, season and episode artwork for *The Witcher*. The twentieth checkpoint, `fernando-1.11.2-x86-tvdb-artwork-reliability`, preserves the verified Release x86 build. DVD and absolute ordering, independent artwork settings and active download cancellation were verified in fixtures.
+- Production accepted TVDB archive reuse for English show and episode artwork and metadata, with 12 cache hits across two series and zero TVDB warnings or errors. The twenty-first checkpoint, `fernando-1.11.2-x86-tvdb-archive-cache`, preserves the verified Release x86 build. Localized and neutral artwork, TTL expiry, isolation, eviction, and retries for incomplete archives were verified in fixtures.
 
 ## Open issues
 
@@ -39,6 +40,5 @@ The current local release line is **1.11.2 x86 / .NET Framework 4.8**. The [deve
 
 ## Deferred
 
-- Deduplicate TVDB archive requests and evaluate short-lived catalog caching in a separate change.
 - Further IMDb modernization, including additional JSON fields, search and episode mapping, and alternate retrieval. Revisit licensed access if IMDb plot or outline becomes a requirement. [IMDb transport investigation](IMDB-SCRAPER-EVOLUTION.md#december-8-transport-follow-up)
 - Resume parallel metadata scraping after the participating providers pass individual reliability and performance validation. Keep the existing OMDb/OFDb pilot opt-in. Use confirmed identities, bounded concurrency, private request state, and configured merge order when evaluating any new pair.

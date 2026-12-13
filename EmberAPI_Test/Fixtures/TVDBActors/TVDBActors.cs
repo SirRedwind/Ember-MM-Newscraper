@@ -242,10 +242,10 @@ static class TVDBActors
         }
     }
 
-    static TVDBImage::ScraperModule.TVDBs.Scraper NewArtworkScraper(string host, int deadlineMs, Func<bool> cancel = null)
+    static TVDBImage::ScraperModule.TVDBs.Scraper NewArtworkScraper(string host, int deadlineMs, Func<bool> cancel = null, string key = "fixture")
     {
         var type = typeof(TVDBImage::ScraperModule.TVDBs.Scraper);
-        var settings = new TVDBImage::ScraperModule.TVDB_Image.SpecialSettings { ApiKey = "fixture" };
+        var settings = new TVDBImage::ScraperModule.TVDB_Image.SpecialSettings { ApiKey = key };
         var scraper = (TVDBImage::ScraperModule.TVDBs.Scraper)Activator.CreateInstance(type, BindingFlags.Instance | BindingFlags.NonPublic,
             null, new object[] { settings, cancel, TimeSpan.FromMilliseconds(deadlineMs) }, null);
         SetField(scraper, "_TVDBMirror", new Mirror { Address = host });
@@ -275,10 +275,10 @@ static class TVDBActors
             Check("neutral fanart remains available", server.Host + "/banners/fanart/neutral.jpg", aired.MainFanarts.Single().URLOriginal);
             var dvd = scraper.GetAllImages_TV(123, modifiers, "de", Enums.EpisodeOrdering.DVD);
             Check("DVD artwork matches the library's integer coordinates", true, dvd.EpisodePosters.All(img => img.Season == 3 && img.Episode == 4));
-            Check("DVD skips specials without DVD coordinates", 2, dvd.EpisodePosters.Count);
+            Check("DVD skips unmapped specials and duplicate candidates", 1, dvd.EpisodePosters.Count);
             var absolute = scraper.GetAllImages_TV(123, modifiers, "de", Enums.EpisodeOrdering.Absolute);
             Check("absolute ordering matches library season one", true, absolute.EpisodePosters.All(img => img.Season == 1 && img.Episode == 18));
-            Check("absolute skips episodes without absolute numbers", 2, absolute.EpisodePosters.Count);
+            Check("absolute skips unmapped episodes and duplicate candidates", 1, absolute.EpisodePosters.Count);
             Check("standalone absolute episode still resolves", 18,
                 scraper.GetImages_TVEpisode(123, 1, 18, Enums.EpisodeOrdering.Absolute, modifiers).EpisodePosters.Single().Episode);
         }
@@ -325,12 +325,158 @@ static class TVDBActors
         Check("TVDB module reports worker cancellation", true, cancelled.Cancelled && cancelled.breakChain);
     }
 
+    static EmberAPI.MediaContainers.SearchResultsContainer ScrapeEpisode(TVDBImage::ScraperModule.TVDBs.Scraper scraper, int id, string language)
+    {
+        var method = scraper.GetType().GetMethod("GetEpisodeArtwork", BindingFlags.Instance | BindingFlags.NonPublic);
+        return (EmberAPI.MediaContainers.SearchResultsContainer)method.Invoke(scraper, new object[] {
+            id, 1, 2, Enums.EpisodeOrdering.Standard,
+            new Structures.ScrapeModifiers { EpisodePoster = true, MainFanart = true }, language
+        });
+    }
+
+    static void TestArchiveCache()
+    {
+        const string neutral = "<Banner><id>43</id><BannerPath>fanart/neutral.jpg</BannerPath><BannerType>fanart</BannerType><BannerType2>1920x1080</BannerType2></Banner>";
+        const string poster = "<Banner><id>44</id><BannerPath>posters/shared.jpg</BannerPath><BannerType>poster</BannerType><Language>en</Language></Banner>";
+        string banners = Banners.Replace("</Banners>", neutral + poster + "</Banners>");
+        var english = MakeArchive(Cast, SeriesXml, banners);
+        var german = MakeArchive(Cast, SeriesXml.Replace("456.jpg", "456-de.jpg"), banners.Replace("<Language>en</Language>", "<Language>de</Language>"), "de");
+        var modifiers = new Structures.ScrapeModifiers { MainBanner = true, MainPoster = true, MainFanart = true, EpisodePoster = true, withEpisodes = true };
+        using (var server = new ArtworkServer(english, german))
+        {
+            var scraper = NewArtworkScraper(server.Host, 1200);
+            var show = scraper.GetAllImages_TV(123, modifiers, "EN");
+            Check("cold English show requests one archive", 1, server.Targets.Count);
+            Check("cold English show has episode artwork", 1, show.EpisodePosters.Count);
+            show.MainFanarts.Clear();
+            var warm = NewArtworkScraper(server.Host, 1200).GetAllImages_TV(123, modifiers, "en");
+            Check("warm English show sends no request", 1, server.Targets.Count);
+            Check("caller mutations do not affect subsequent projections", 1, warm.MainFanarts.Count);
+
+            var localized = scraper.GetAllImages_TV(123, modifiers, "de");
+            Check("localized show only needs missing language", 2, server.Targets.Count);
+            Check("neutral fanart shared by languages appears once", 1, localized.MainFanarts.Count);
+            Check("same poster path with distinct tags stays available", "de,en", string.Join(",", localized.MainPosters.Select(img => img.ShortLang)));
+            Check("distinct localized and English stills survive", 2, localized.EpisodePosters.Count);
+            scraper.GetAllImages_TV(123, modifiers, "de");
+            Check("warm localized show sends no request", 2, server.Targets.Count);
+
+            var stillAndFanart = ScrapeEpisode(scraper, 124, "en");
+            Check("cold episode with fanart requests English once", 3, server.Targets.Count);
+            Check("combined episode scrape retains a still", 1, stillAndFanart.EpisodePosters.Count);
+            Check("combined episode scrape retains fanart", 1, stillAndFanart.MainFanarts.Count);
+            ScrapeEpisode(scraper, 125, "de");
+            var episodeTargets = server.Targets.Where(target => target.Contains("/125/")).ToArray();
+            Check("cold localized episode requests two archives", 2, episodeTargets.Length);
+            Check("only one English archive for localized episode", 1, episodeTargets.Count(target => target.Contains("/en.zip")));
+
+            NewArtworkScraper(server.Host, 1200, key: "another-key").GetAllImages_TV(123, modifiers, "en");
+            Check("different credential has its own request", true, server.Targets.Any(target => target.Contains("/another-key/series/123/")));
+            using (var other = new ArtworkServer(english, german))
+            {
+                NewArtworkScraper(other.Host, 1200).GetAllImages_TV(123, modifiers, "en");
+                Check("different mirror has its own request", 1, other.Targets.Count);
+            }
+
+            int beforeMetadata = server.Targets.Count;
+            var data = new ScraperModule.TVDBs.Scraper(new ScraperModule.TVDB_Data.SpecialSettings { APIKey = "fixture", Language = "en" });
+            SetField(data, "_TVDBMirror", new Mirror { Address = server.Host });
+            var options = new Structures.ScrapeOptions { bMainTitle = true, bMainActors = true, bEpisodeTitle = true };
+            var metadata = data.GetTVShowInfo("123", modifiers, options, false);
+            Check("metadata uses its isolated cache", beforeMetadata + 1, server.Targets.Count);
+            Check("metadata title is retained", "Fixture show", metadata.Title);
+            var episode = data.GetTVEpisodeInfo(123, 1, 2, Enums.EpisodeOrdering.Standard, ref options);
+            Check("episode metadata is retained", "Fixture episode", episode.Title);
+            Check("episode metadata reuses the series archive", beforeMetadata + 1, server.Targets.Count);
+
+            int beforeCancellation = server.Targets.Count;
+            try
+            {
+                NewArtworkScraper(server.Host, 1200, () => true).GetAllImages_TV(123, modifiers, "en");
+                throw new Exception("Warm archive ignored cancellation");
+            }
+            catch (OperationCanceledException)
+            {
+                Check("warm scrape honors cancellation without network activity", beforeCancellation, server.Targets.Count);
+            }
+        }
+
+        using (var server = new ArtworkServer(MakeArchive(Cast, SeriesXml, "<Banners>"), german))
+        {
+            var scraper = NewArtworkScraper(server.Host, 1200);
+            var partial = ScrapeEpisode(scraper, 123, "en");
+            Check("malformed banners leave episode still usable", 1, partial.EpisodePosters.Count);
+            Check("malformed banners give no fanart", 0, partial.MainFanarts.Count);
+            Check("partial combined retrieval needs only one request", 1, server.Targets.Count);
+            server.English = english;
+            Check("repaired banners are fetched on retry", 1, ScrapeEpisode(scraper, 123, "en").MainFanarts.Count);
+            Check("cold malformed result was not cached", 2, server.Targets.Count);
+
+            server.English = MakeArchive(Cast, SeriesXml, null);
+            scraper.GetImages_TVEpisode(124, 1, 2, Enums.EpisodeOrdering.Standard, modifiers);
+            server.English = english;
+            Check("newly requested missing section refreshes a warm archive", 1, ScrapeEpisode(scraper, 124, "en").MainFanarts.Count);
+            Check("warm archive with missing banners triggered one refresh", 4, server.Targets.Count);
+
+            server.FailGerman = true;
+            Check("localized HTTP failure retains English still", 1, scraper.GetAllImages_TV(123, modifiers, "de").EpisodePosters.Count);
+            server.FailGerman = false;
+            Check("failed localized response is retryable", 2, scraper.GetAllImages_TV(123, modifiers, "de").EpisodePosters.Count);
+            Check("localized failure and retry each made a request", 6, server.Targets.Count);
+
+            server.English = MakeArchive(Cast, SeriesXml, null);
+            scraper.GetImages_TVEpisode(125, 1, 2, Enums.EpisodeOrdering.Standard, modifiers);
+            server.English = MakeArchive(Cast, "<Data>", banners);
+            var recovered = ScrapeEpisode(scraper, 125, "en");
+            Check("partial refresh preserves the previously valid still", 1, recovered.EpisodePosters.Count);
+            Check("partial refresh supplies its newly valid fanart", 1, recovered.MainFanarts.Count);
+            server.English = english;
+            ScrapeEpisode(scraper, 125, "en");
+            Check("a partial refresh remains retryable", 9, server.Targets.Count);
+
+            var data = new ScraperModule.TVDBs.Scraper(new ScraperModule.TVDB_Data.SpecialSettings { APIKey = "fixture", Language = "en" });
+            SetField(data, "_TVDBMirror", new Mirror { Address = server.Host });
+            var options = new Structures.ScrapeOptions { bMainTitle = true, bMainActors = true };
+            server.English = MakeArchive("<Actors>", SeriesXml, banners);
+            Check("malformed cast leaves the metadata title usable", "Fixture show", data.GetTVShowInfo("123", modifiers, options, false).Title);
+            server.English = english;
+            data.GetTVShowInfo("123", modifiers, options, false);
+            data.GetTVShowInfo("123", modifiers, options, false);
+            Check("metadata retries malformed cast and reuses the repaired archive", 11, server.Targets.Count);
+        }
+
+        using (var server = new ArtworkServer(english, german))
+        {
+            var archive = typeof(TVDBImage::ScraperModule.TVDBs.Scraper).Assembly.GetType("ScraperModule.TVDBs.TVDBSeriesArchive");
+            var download = archive.GetMethod("Download", BindingFlags.Static | BindingFlags.NonPublic);
+            var args = new object[] { 123, "en", "fixture", new Mirror { Address = server.Host }, NLog.LogManager.GetCurrentClassLogger(),
+                true, false, true, CancellationToken.None, TimeSpan.FromSeconds(2), TimeSpan.FromMilliseconds(800) };
+            Action read = () => ((Task)download.Invoke(null, args)).GetAwaiter().GetResult();
+            read();
+            read();
+            Check("archive within TTL is reused", 1, server.Targets.Count);
+            Thread.Sleep(950);
+            read();
+            Check("expired archive requires a fresh request", 2, server.Targets.Count);
+
+            var scraper = NewArtworkScraper(server.Host, 1200);
+            for (int id = 200; id <= 232; id++) scraper.GetAllImages_TV(id, modifiers, "en");
+            int filled = server.Targets.Count;
+            scraper.GetAllImages_TV(232, modifiers, "en");
+            Check("newest archive survives the cache bound", filled, server.Targets.Count);
+            scraper.GetAllImages_TV(200, modifiers, "en");
+            Check("oldest archive is evicted at the cache bound", filled + 1, server.Targets.Count);
+        }
+        Console.WriteLine("Loopback request counts: cold English show 1, cold English episode with fanart 1, cold localized episode with fanart 2, warm scrapes 0.");
+    }
+
     sealed class ArtworkServer : IDisposable
     {
         readonly TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
         readonly Thread accept;
-        readonly byte[] english, german;
-        public bool StallGerman, FailGerman;
+        readonly byte[] german;
+        public volatile byte[] English;
+        public volatile bool StallGerman, FailGerman;
         public readonly ManualResetEventSlim StallStarted = new ManualResetEventSlim();
         public readonly ManualResetEventSlim StallClosed = new ManualResetEventSlim();
         public readonly ConcurrentQueue<string> Targets = new ConcurrentQueue<string>();
@@ -338,7 +484,7 @@ static class TVDBActors
 
         public ArtworkServer(byte[] english, byte[] german)
         {
-            this.english = english;
+            English = english;
             this.german = german;
             listener.Start();
             accept = new Thread(Accept) { IsBackground = true };
@@ -368,7 +514,7 @@ static class TVDBActors
                     for (var header = reader.ReadLine(); !string.IsNullOrEmpty(header); header = reader.ReadLine()) { }
                     Targets.Enqueue(target);
                     bool localized = target.Contains("/de.zip ");
-                    var body = localized ? german : english;
+                    var body = localized ? german : English;
                     bool failed = localized && FailGerman;
                     var headers = Encoding.ASCII.GetBytes("HTTP/1.1 " + (failed ? "503 Unavailable" : "200 OK") +
                         "\r\nContent-Length: " + (failed ? 0 : body.Length) + "\r\nConnection: close\r\n\r\n");
@@ -452,6 +598,12 @@ static class TVDBActors
         {
             TestArtworkReliability();
             Console.WriteLine("Passed " + checks + " TVDB artwork reliability assertions.");
+            return;
+        }
+        if (args.Length > 0 && args[0] == "--archive-cache")
+        {
+            TestArchiveCache();
+            Console.WriteLine("Passed " + checks + " TVDB archive cache assertions.");
             return;
         }
         string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fixture-" + Guid.NewGuid());

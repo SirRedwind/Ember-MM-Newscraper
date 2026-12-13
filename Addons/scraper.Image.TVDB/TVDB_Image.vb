@@ -225,10 +225,8 @@ Public Class TVDB_Image
         Select Case DBTV.ContentType
             Case Enums.ContentType.TVEpisode
                 If DBTV.TVShow.UniqueIDs.TVDbIdSpecified Then
-                    ImagesContainer = _scraper.GetImages_TVEpisode(DBTV.TVShow.UniqueIDs.TVDbId, DBTV.TVEpisode.Season, DBTV.TVEpisode.Episode, DBTV.Ordering, FilteredModifiers)
-                    If FilteredModifiers.MainFanart Then
-                        ImagesContainer.MainFanarts = _scraper.GetAllImages_TV(DBTV.TVShow.UniqueIDs.TVDbId, FilteredModifiers, DBTV.Language_Main, DBTV.Ordering).MainFanarts
-                    End If
+                    ImagesContainer = _scraper.GetEpisodeArtwork(DBTV.TVShow.UniqueIDs.TVDbId, DBTV.TVEpisode.Season, DBTV.TVEpisode.Episode,
+                                                                DBTV.Ordering, FilteredModifiers, DBTV.Language_Main)
                 Else
                     logger.Trace(String.Concat("[TVDB_Image] [Scraper] [Abort] No TVDB ID exist to search: ", DBTV.TVEpisode.Title))
                 End If

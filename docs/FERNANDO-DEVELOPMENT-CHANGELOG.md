@@ -4,6 +4,19 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## 1.11.2 x86 TVDB archive cache checkpoint
+
+- Production accepted TVDB archive caching on December 13. Two series completed cold and repeat show metadata and artwork scrapes, followed by four standalone episode metadata and artwork runs. The log records 12 English archive hits, six each for metadata and artwork, and zero TVDB warnings or errors. Warm TVDB artwork retrieval took 0–15 ms, compared with 53–64 ms for the two cold show retrievals.
+- The production log records English archives and combined-provider picker counts. Localized and neutral candidate preservation, TTL expiry, cache isolation and eviction, malformed-archive retries, and exact HTTP request reductions were verified in fixtures. Artwork deadline and active download cancellation coverage also comes from fixtures.
+- The twenty-first local recovery checkpoint is `fernando-1.11.2-x86-tvdb-archive-cache`. All 1,855 files in `EmberMM - Release - x86 - 1.11.2-tvdb-archive-cache` match the accepted production deployment and standard Release x86 output by SHA-256. The portable copy excludes live profile data.
+
+## December 13 TVDB archive request reuse
+
+- English show and season artwork use one archive. Standalone episode stills and fanart share the English archive. Other languages retain their localized and English lookups, and overlap is removed by URL, language tag and episode coordinates within each artwork category.
+- Artwork and metadata each cache ZIPs in memory for five minutes, with 32 archives and 32 MiB per add-on. The request URL scopes each entry to its mirror, API credential, series and language. Every read builds fresh model instances. Missing or malformed requested sections trigger a fresh request and remain retryable. Usable sections survive a partial refresh. The existing eight-second archive deadline and active artwork cancellation remain in effect.
+- Loopback measurements against checkpoint 20 and the new build showed requests dropping from 2 to 1 for a cold English show, 3 to 1 for a cold English episode with fanart, 3 to 2 for a cold localized episode with fanart, and 2 to 0 for a warm English show. The x86 fixture passed 41 cache, 27 artwork reliability and 170 archive and metadata assertions. The live HTTPS check for *The Big Bang Theory* returned show and episode metadata, 55 show posters, 205 season posters, 123 fanart candidates and one standalone episode still. [TVDB fixture](../EmberAPI_Test/Fixtures/TVDBActors/TVDBActors.cs)
+- The standard Release x86 build finished with zero warnings and errors. SHA-256 verification covered all 1,855 files, with six binaries matched directly to the tested fixture and only the two TVDB add-on DLLs differing from checkpoint 20.
+
 ## 1.11.2 x86 TVDB artwork reliability checkpoint
 
 - Production accepted normal TVDB retrieval on December 13 for *The Witcher*. Whole-show, standalone season and standalone episode artwork took 129, 47 and 29 ms, respectively. Show and episode metadata completed, and TVDB logged zero warnings and errors.

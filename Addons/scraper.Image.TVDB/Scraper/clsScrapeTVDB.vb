@@ -56,49 +56,70 @@ Namespace TVDBs
 
         Public Function GetAllImages_TV(tvdbId As Integer, filteredModifiers As Structures.ScrapeModifiers, language As String,
                                         ordering As Enums.EpisodeOrdering) As MediaContainers.SearchResultsContainer
-            'get images for the content language
-            Dim alImagesContainer = GetImages_TV(tvdbId, filteredModifiers, language, ordering)
-            'get images english tagged images
-            Dim lstEnglishImages = GetImages_TV(tvdbId, filteredModifiers, "en", ordering)
-            alImagesContainer.EpisodePosters.AddRange(lstEnglishImages.EpisodePosters)
-            alImagesContainer.MainBanners.AddRange(lstEnglishImages.MainBanners)
-            alImagesContainer.MainFanarts.AddRange(lstEnglishImages.MainFanarts)
-            alImagesContainer.MainPosters.AddRange(lstEnglishImages.MainPosters)
-            alImagesContainer.SeasonBanners.AddRange(lstEnglishImages.SeasonBanners)
-            alImagesContainer.SeasonPosters.AddRange(lstEnglishImages.SeasonPosters)
-            Return alImagesContainer
+            ThrowIfCancelled()
+            Dim includeBanners = filteredModifiers.MainBanner OrElse filteredModifiers.MainFanart OrElse
+                filteredModifiers.MainPoster OrElse filteredModifiers.MainKeyart OrElse filteredModifiers.SeasonBanner OrElse filteredModifiers.SeasonPoster
+            If Not (filteredModifiers.EpisodePoster OrElse includeBanners) Then Return New MediaContainers.SearchResultsContainer
+
+            Dim localized As MediaContainers.SearchResultsContainer = Nothing
+            If HasLocalizedArchive(language) Then
+                localized = ProjectImages(GetFullSeriesById(tvdbId, language, filteredModifiers.EpisodePoster, includeBanners), filteredModifiers, ordering)
+            End If
+            Dim english = ProjectImages(GetFullSeriesById(tvdbId, "en", filteredModifiers.EpisodePoster, includeBanners), filteredModifiers, ordering)
+            If localized Is Nothing Then Return english
+
+            MergeFallback(localized.EpisodePosters, english.EpisodePosters)
+            MergeFallback(localized.MainBanners, english.MainBanners)
+            MergeFallback(localized.MainFanarts, english.MainFanarts)
+            MergeFallback(localized.MainPosters, english.MainPosters)
+            MergeFallback(localized.SeasonBanners, english.SeasonBanners)
+            MergeFallback(localized.SeasonPosters, english.SeasonPosters)
+            Return localized
         End Function
+
+        Private Shared Function HasLocalizedArchive(language As String) As Boolean
+            Return Not String.IsNullOrWhiteSpace(language) AndAlso Not String.Equals(language, "en", StringComparison.OrdinalIgnoreCase)
+        End Function
+
+        Private Sub MergeFallback(preferred As List(Of MediaContainers.Image), fallback As List(Of MediaContainers.Image))
+            Dim seen As New HashSet(Of (Url As String, Language As String, Season As Integer, Episode As Integer))(
+                preferred.Select(Function(image) (image.URLOriginal, image.ShortLang, image.Season, image.Episode)))
+            For Each image In fallback
+                ThrowIfCancelled()
+                If seen.Add((image.URLOriginal, image.ShortLang, image.Season, image.Episode)) Then preferred.Add(image)
+            Next
+        End Sub
+
         Private Function GetFullSeriesById(ByVal tvdbId As Integer, ByVal language As String,
                                             ByVal includeEpisodes As Boolean, ByVal includeBanners As Boolean) As TVDBSeriesArchive
             ThrowIfCancelled()
-            Using cancellation As New CancellationTokenSource()
-                Dim token = cancellation.Token
-                Dim pending = Task.Run(Function() TVDBSeriesArchive.Download(tvdbId, language, _ApiKey, _TVDBMirror, _Logger,
-                                                                           includeEpisodes, False, includeBanners, token, _requestTimeout))
-                While Task.WaitAny({pending}, 50) = -1
-                    If If(_cancellationPending?.Invoke(), False) Then cancellation.Cancel()
-                End While
-                ThrowIfCancelled()
-                Return pending.GetAwaiter().GetResult()
-            End Using
+            Try
+                Using cancellation As New CancellationTokenSource()
+                    Dim token = cancellation.Token
+                    Dim pending = Task.Run(Function() TVDBSeriesArchive.Download(tvdbId, language, _ApiKey, _TVDBMirror, _Logger,
+                                                                               includeEpisodes, False, includeBanners, token, _requestTimeout))
+                    While Task.WaitAny({pending}, 50) = -1
+                        If If(_cancellationPending?.Invoke(), False) Then cancellation.Cancel()
+                    End While
+                    ThrowIfCancelled()
+                    Return pending.GetAwaiter().GetResult()
+                End Using
+            Catch ex As Exception When Not TypeOf ex Is OperationCanceledException
+                _Logger.Warn("TVDB artwork archive for series {0}, language {1}, failed ({2}).", tvdbId, language, ex.GetType().Name)
+                Return Nothing
+            End Try
         End Function
 
         Private Sub ThrowIfCancelled()
             If If(_cancellationPending?.Invoke(), False) Then Throw New OperationCanceledException()
         End Sub
 
-        Private Function GetImages_TV(tvdbId As Integer, filteredModifiers As Structures.ScrapeModifiers, language As String,
+        Private Function ProjectImages(results As TVDBSeriesArchive, filteredModifiers As Structures.ScrapeModifiers,
                                       ordering As Enums.EpisodeOrdering) As MediaContainers.SearchResultsContainer
             Dim alImagesContainer As New MediaContainers.SearchResultsContainer
+            If results Is Nothing Then Return alImagesContainer
 
             Try
-                Dim includeEpisodes = filteredModifiers.EpisodePoster
-                Dim Results = GetFullSeriesById(tvdbId, language, includeEpisodes, True)
-                If Results Is Nothing Then
-                    _Logger.Warn(String.Format("[TVDB_Image] [GetImages_TV] [Abort] No result for TVDB ID {0}", tvdbId))
-                    Return alImagesContainer
-                End If
-
                 'EpisodePoster
                 If filteredModifiers.EpisodePoster Then
                     For Each tEpisode As TVDB.Model.Episode In Results.Episodes.Where(Function(f) Not String.IsNullOrEmpty(f.PictureFilename))
@@ -232,17 +253,36 @@ Namespace TVDBs
         End Function
 
         Public Function GetImages_TVEpisode(ByVal tvdbId As Integer, ByVal iSeason As Integer, ByVal iEpisode As Integer, ByVal tEpisodeOrdering As Enums.EpisodeOrdering, ByVal filteredModifiers As Structures.ScrapeModifiers) As MediaContainers.SearchResultsContainer
+            Return GetEpisodeArtwork(tvdbId, iSeason, iEpisode, tEpisodeOrdering,
+                                     New Structures.ScrapeModifiers With {.EpisodePoster = filteredModifiers.EpisodePoster}, "en")
+        End Function
+
+        Friend Function GetEpisodeArtwork(tvdbId As Integer, iSeason As Integer, iEpisode As Integer, ordering As Enums.EpisodeOrdering,
+                                          modifiers As Structures.ScrapeModifiers, language As String) As MediaContainers.SearchResultsContainer
+            ThrowIfCancelled()
+            If Not (modifiers.EpisodePoster OrElse modifiers.MainFanart) Then Return New MediaContainers.SearchResultsContainer
+
+            Dim english = GetFullSeriesById(tvdbId, "en", modifiers.EpisodePoster, modifiers.MainFanart)
+            Dim images = ProjectEpisodeImages(If(modifiers.EpisodePoster, english, Nothing), iSeason, iEpisode, ordering)
+            If modifiers.MainFanart Then
+                Dim fanartOnly As New Structures.ScrapeModifiers With {.MainFanart = True}
+                Dim englishFanart = ProjectImages(english, fanartOnly, ordering).MainFanarts
+                If HasLocalizedArchive(language) Then
+                    images.MainFanarts = ProjectImages(GetFullSeriesById(tvdbId, language, False, True), fanartOnly, ordering).MainFanarts
+                    MergeFallback(images.MainFanarts, englishFanart)
+                Else
+                    images.MainFanarts = englishFanart
+                End If
+            End If
+            Return images
+        End Function
+
+        Private Function ProjectEpisodeImages(results As TVDBSeriesArchive, iSeason As Integer, iEpisode As Integer,
+                                              tEpisodeOrdering As Enums.EpisodeOrdering) As MediaContainers.SearchResultsContainer
             Dim alImagesContainer As New MediaContainers.SearchResultsContainer
+            If results Is Nothing Then Return alImagesContainer
 
             Try
-                If Not filteredModifiers.EpisodePoster Then Return alImagesContainer
-
-                Dim Results = GetFullSeriesById(tvdbId, "en", True, False)
-                If Results Is Nothing Then
-                    _Logger.Warn(String.Format("[TVDB_Image] [GetImages_TVEpisode] [Abort] No result for TVDB ID {0}", tvdbId))
-                    Return alImagesContainer
-                End If
-
                 'EpisodePoster
                 Dim ieEpisodes As IEnumerable(Of TVDB.Model.Episode) = Nothing
                 Select Case tEpisodeOrdering
