@@ -35,6 +35,11 @@ Public Class clsAPITMDB
     Shared logger As Logger = LogManager.GetCurrentClassLogger()
 
     Private _client As TMDbLib.Client.TMDbClient
+    Private Const MaxCachedCatalogs As Integer = 128
+    Private ReadOnly _catalogLifetime As TimeSpan
+    Private ReadOnly _catalogs As New Dictionary(Of (Client As TMDbClient, Language As String, Operation As String, Id As Integer,
+                                                      Season As Integer, Episode As Integer, Methods As Integer),
+                                                    (Expires As DateTime, Catalog As Object))
 
 #End Region 'Fields
 
@@ -50,13 +55,19 @@ Public Class clsAPITMDB
 
     Public Sub New()
         Me.New(Function(key) New TMDbClient(key, serializer:=New TvFindSerializer()),
-               TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(30))
+               TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(5))
     End Sub
 
     Friend Sub New(createClient As Func(Of String, TMDbClient), requestTimeout As TimeSpan, seasonBudget As TimeSpan)
+        Me.New(createClient, requestTimeout, seasonBudget, TimeSpan.Zero)
+    End Sub
+
+    Friend Sub New(createClient As Func(Of String, TMDbClient), requestTimeout As TimeSpan, seasonBudget As TimeSpan,
+                   catalogLifetime As TimeSpan)
         _createClient = createClient
         _requestTimeout = requestTimeout
         _seasonBudget = seasonBudget
+        _catalogLifetime = catalogLifetime
     End Sub
 
     Public Function CreateAPI(specialSettings As TMDB_Image.AddonSettings) As Task
@@ -168,6 +179,45 @@ Public Class clsAPITMDB
         End Using
     End Function
 
+    Private Function ReadCatalog(Of T As Class)(client As TMDbClient, operation As String, id As Integer,
+                                                request As Func(Of CancellationToken, Task(Of T)), hasArtwork As Func(Of T, Boolean),
+                                                cancellationPending As Func(Of Boolean), Optional traversalToken As CancellationToken = Nothing,
+                                                Optional seasonNumber As Integer = -1, Optional episodeNumber As Integer = -1,
+                                                Optional methods As Integer = 0) As T
+        If _catalogLifetime = TimeSpan.Zero Then Return ResolveRequest(request, operation, cancellationPending, traversalToken)
+
+        ThrowIfCancelled(cancellationPending)
+        If traversalToken.IsCancellationRequested Then Return Nothing
+        ' A client instance belongs to one configured credential and endpoint.
+        Dim key = (client, client.DefaultLanguage, operation, id, seasonNumber, episodeNumber, methods)
+        SyncLock _catalogs
+            Dim cached As (Expires As DateTime, Catalog As Object) = Nothing
+            If _catalogs.TryGetValue(key, cached) Then
+                If cached.Expires > DateTime.UtcNow Then
+                    logger.Trace("[TMDB_Image] Artwork catalog cache hit: {0}", operation)
+                    Return DirectCast(cached.Catalog, T)
+                End If
+                _catalogs.Remove(key)
+            End If
+        End SyncLock
+
+        Dim result = ResolveRequest(request, operation, cancellationPending, traversalToken)
+        ThrowIfCancelled(cancellationPending)
+        If result IsNot Nothing AndAlso Not traversalToken.IsCancellationRequested AndAlso hasArtwork(result) Then
+            SyncLock _catalogs
+                If _catalogs.Count >= MaxCachedCatalogs AndAlso Not _catalogs.ContainsKey(key) Then
+                    _catalogs.Remove(_catalogs.OrderBy(Function(entry) entry.Value.Expires).First().Key)
+                End If
+                _catalogs(key) = (DateTime.UtcNow.Add(_catalogLifetime), result)
+            End SyncLock
+        End If
+        Return result
+    End Function
+
+    Private Shared Function HasImageCatalog(catalog As TMDbLib.Objects.General.Images) As Boolean
+        Return If(catalog?.Posters?.Count, 0) > 0 OrElse If(catalog?.Backdrops?.Count, 0) > 0
+    End Function
+
     Public Function GetImages_Movie_MovieSet(tmdbId As Integer, filteredModifiers As Structures.ScrapeModifiers, contentType As Enums.ContentType,
                                              Optional cancellationPending As Func(Of Boolean) = Nothing) As MediaContainers.SearchResultsContainer
         Dim alImagesContainer As New MediaContainers.SearchResultsContainer
@@ -176,11 +226,13 @@ Public Class clsAPITMDB
         Try
             Dim Results As TMDbLib.Objects.General.Images = Nothing
             If contentType = Enums.ContentType.Movie Then
-                Results = ResolveRequest(Function(token) client.GetMovieImagesAsync(tmdbId, cancellationToken:=token),
-                                         "Get movie images", cancellationPending)
+                Results = ReadCatalog(client, "Get movie images", tmdbId,
+                                      Function(token) client.GetMovieImagesAsync(tmdbId, cancellationToken:=token),
+                                      Function(catalog) HasImageCatalog(catalog), cancellationPending)
             ElseIf contentType = Enums.ContentType.MovieSet Then
-                Results = ResolveRequest(Function(token) client.GetCollectionImagesAsync(tmdbId, cancellationToken:=token),
-                                         "Get collection images", cancellationPending)
+                Results = ReadCatalog(client, "Get collection images", tmdbId,
+                                      Function(token) client.GetCollectionImagesAsync(tmdbId, cancellationToken:=token),
+                                      Function(catalog) HasImageCatalog(catalog), cancellationPending)
             End If
 
             If Results Is Nothing Then
@@ -260,8 +312,10 @@ Public Class clsAPITMDB
             End If
 
             Dim methods = If(includeShowImages, TvShowMethods.Images, TvShowMethods.Undefined)
-            Dim Result = ResolveRequest(Function(token) TvShowLookup.GetAsync(client, tmdbID, methods, identity, token),
-                                        "Get show images and resolve TV ID", cancellationPending)
+            Dim Result = ReadCatalog(client, "Get show images and resolve TV ID", tmdbID,
+                                     Function(token) TvShowLookup.GetAsync(client, tmdbID, methods, identity, token),
+                                     Function(show) show.Id = tmdbID AndAlso If(includeShowImages, HasImageCatalog(show.Images), If(show.Seasons?.Count, 0) > 0),
+                                     cancellationPending, methods:=CInt(methods))
             If Result Is Nothing Then
                 logger.Warn(String.Format("[TMDB_Image] [GetImages_TVShow] [Abort] No result for TMDB ID {0}", tmdbID))
                 Return alImagesContainer
@@ -337,8 +391,11 @@ Public Class clsAPITMDB
                                  images As MediaContainers.SearchResultsContainer, cancellationPending As Func(Of Boolean),
                                  Optional traversalToken As CancellationToken = Nothing)
         Dim methods = If(modifiers.SeasonPoster, TvSeasonMethods.Images, TvSeasonMethods.Undefined)
-        Dim season = ResolveRequest(Function(token) client.GetTvSeasonAsync(tmdbId, seasonNumber, methods, cancellationToken:=token),
-                                    "Get season artwork", cancellationPending, traversalToken)
+        Dim season = ReadCatalog(client, "Get season artwork", tmdbId,
+                                 Function(token) client.GetTvSeasonAsync(tmdbId, seasonNumber, methods, cancellationToken:=token),
+                                 Function(catalog) If(modifiers.SeasonPoster, If(catalog.Images?.Posters?.Count, 0) > 0,
+                                                     If(catalog.Episodes?.Any(Function(episode) Not String.IsNullOrEmpty(episode?.StillPath)), False)),
+                                 cancellationPending, traversalToken, seasonNumber:=seasonNumber, methods:=CInt(methods))
         If season Is Nothing Then
             logger.Warn("[TMDB_Image] No result for TMDB ID {0}, season {1}", tmdbId, seasonNumber)
             Return
@@ -389,8 +446,10 @@ Public Class clsAPITMDB
                 Return alImagesContainer
             End If
 
-            Dim Results = ResolveRequest(Function(token) client.GetTvEpisodeImagesAsync(tmdbID, iSeason, iEpisode, cancellationToken:=token),
-                                         "Get episode stills", cancellationPending)
+            Dim Results = ReadCatalog(client, "Get episode stills", tmdbID,
+                                      Function(token) client.GetTvEpisodeImagesAsync(tmdbID, iSeason, iEpisode, cancellationToken:=token),
+                                      Function(catalog) If(catalog.Stills?.Count, 0) > 0, cancellationPending,
+                                      seasonNumber:=iSeason, episodeNumber:=iEpisode)
 
             If Results Is Nothing Then
                 logger.Warn(String.Format("[TMDB_Image] [GetImages_TVEpisode] [Abort] No result for TMDB ID {0}, S{1}E{2}", tmdbID, iSeason, iEpisode))

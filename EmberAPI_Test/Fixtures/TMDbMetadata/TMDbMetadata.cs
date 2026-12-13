@@ -36,6 +36,12 @@ static class TMDbMetadata
         ThreadPool.SetMinThreads(12, 12);
         Check("x86", Environment.Is64BitProcess, false);
 #if !BASELINE
+        if (args.Contains("--artwork-cache"))
+        {
+            VerifyArtworkCache();
+            Console.WriteLine("Passed {0} TMDb artwork cache assertions.", assertions);
+            return;
+        }
         if (args.Contains("--artwork-requests") || args.Contains("--artwork-requests-baseline"))
         {
             VerifyArtworkRequests(args.Contains("--artwork-requests-baseline"));
@@ -200,7 +206,7 @@ static class TMDbMetadata
             SetSettings(metadata, "_SpecialSettings_TV");
             typeof(TMDB_Data).GetField("_TMDBAPI_TV", Private).SetValue(metadata, scraper);
             metadata.ScraperEnabled_TV = true;
-            var artwork = ConfiguredArtwork(server, baseline);
+            var artwork = ConfiguredArtwork(server, baseline, catalogMs: 300000);
             var imageModule = new TMDB_Image();
             SetArtworkSettings(imageModule, "TV", artwork);
             var options = new Structures.ScrapeOptions { bMainTitle = true };
@@ -221,6 +227,17 @@ static class TMDbMetadata
             Check("artwork request count", server.Targets.Count, baseline ? 1 : 4);
             Check("artwork poster from the replacement", images.MainPosters.FirstOrDefault()?.URLThumb, baseline ? null : "https://images.example/w185/forky.jpg");
             if (baseline) return;
+
+            server.Clear();
+            imageModule.Scraper_TV(ref item, ref images, mods);
+            Check("verified replacement ID can be scraped directly", server.Targets.Count, 1);
+            server.Clear();
+            imageModule.Scraper_TV(ref item, ref images, mods);
+            Check("healthy replacement ID uses its own cached catalog", server.Targets.Count, 0);
+            item = Forky();
+            imageModule.Scraper_TV(ref item, ref images, mods);
+            Check("old ID still runs identity recovery with the replacement catalog cached", server.Targets.Count, 4);
+            Check("repeated recovery still assigns the verified replacement", item.TVShow.UniqueIDs.TMDbId, 323849);
 
             var manager = new ModulesManager();
             manager.externalScrapersModules_Data_TV.Add(new ModulesManager._externalScraperModuleClass_Data_TV { ProcessorModule = metadata });
@@ -739,7 +756,7 @@ static class TMDbMetadata
         typeof(TMDB_Data).GetField(field, Private).SetValue(module, Settings());
     }
 
-    static clsAPITMDB ConfiguredArtwork(Server server, bool baseline)
+    static clsAPITMDB ConfiguredArtwork(Server server, bool baseline, int? catalogMs = null)
     {
         if (baseline)
         {
@@ -750,16 +767,17 @@ static class TMDbMetadata
             return artwork;
         }
 
-        var configured = NewArtwork(server, 2000, 5000);
+        var configured = NewArtwork(server, 2000, 5000, catalogMs);
         configured.CreateAPI(new TMDB_Image.AddonSettings { APIKey = "fixture" }).GetAwaiter().GetResult();
         return configured;
     }
 
-    static clsAPITMDB NewArtwork(Server server, int requestMs, int traversalMs)
+    static clsAPITMDB NewArtwork(Server server, int requestMs, int traversalMs, int? catalogMs = null)
     {
         Func<string, TMDbClient> create = key => LookupClient(typeof(clsAPITMDB), key, server);
-        return (clsAPITMDB)Activator.CreateInstance(typeof(clsAPITMDB), Private, null,
-            new object[] { create, TimeSpan.FromMilliseconds(requestMs), TimeSpan.FromMilliseconds(traversalMs) }, null);
+        var args = new object[] { create, TimeSpan.FromMilliseconds(requestMs), TimeSpan.FromMilliseconds(traversalMs) };
+        if (catalogMs.HasValue) args = args.Concat(new object[] { TimeSpan.FromMilliseconds(catalogMs.Value) }).ToArray();
+        return (clsAPITMDB)Activator.CreateInstance(typeof(clsAPITMDB), Private, null, args, null);
     }
 
     static void SetArtworkSettings(TMDB_Image module, string mediaType, clsAPITMDB artwork, string key = "fixture")
@@ -770,6 +788,138 @@ static class TMDbMetadata
     }
 
 #if !BASELINE
+    static void VerifyArtworkCache()
+    {
+        const string catalog = "{\"id\":42,\"posters\":[{\"file_path\":\"/en.jpg\",\"iso_639_1\":\"en\"},{\"file_path\":\"/neutral.jpg\"}],\"backdrops\":[{\"file_path\":\"/fanart.jpg\"}]}";
+        const string stills = "{\"id\":43,\"stills\":[{\"file_path\":\"/still1.jpg\"},{\"file_path\":\"/still2.jpg\"}]}";
+        var poster = new Structures.ScrapeModifiers { MainPoster = true };
+        var backdrop = new Structures.ScrapeModifiers { MainFanart = true };
+        var episodeMods = new Structures.ScrapeModifiers { MainFanart = true, EpisodePoster = true };
+        using (var server = new Server())
+        {
+            bool empty = false;
+            server.ArtworkBody = path =>
+            {
+                if (path.Contains("/episode/")) return stills;
+                if (path.Contains("/season/"))
+                    return "{\"episodes\":[{\"season_number\":1,\"episode_number\":2,\"still_path\":\"/still1.jpg\"}]" +
+                        (path.Contains("append_to_response=images") ? ",\"images\":" + catalog : "") + "}";
+                if (path.Contains("/tv/42?"))
+                    return "{\"id\":42,\"seasons\":[{\"season_number\":1},{\"season_number\":2}]" +
+                        (path.Contains("append_to_response=images") ? ",\"images\":" +
+                            (path.Contains("language=de-DE") ? catalog.Replace("/fanart.jpg", "/de.jpg") : catalog) : "") + "}";
+                if (path.Contains("/images?")) return empty ? "{\"posters\":[],\"backdrops\":[]}" : catalog;
+                return null;
+            };
+
+            var settings = new TMDB_Image.AddonSettings { APIKey = "fixture" };
+            var cold = NewArtwork(server, 1200, 5000);
+            cold.CreateAPI(settings).GetAwaiter().GetResult();
+            server.Clear();
+            cold.GetImages_Movie_MovieSet(42, poster, Enums.ContentType.Movie);
+            cold.GetImages_Movie_MovieSet(42, backdrop, Enums.ContentType.Movie);
+            Check("two cold movie projections send two requests", server.Targets.Count, 2);
+
+            var cached = NewArtwork(server, 1200, 5000, 300000);
+            cached.CreateAPI(settings).GetAwaiter().GetResult();
+            server.Clear();
+            var first = cached.GetImages_Movie_MovieSet(42, poster, Enums.ContentType.Movie);
+            Check("movie catalog retains localized and neutral posters", first.MainPosters.Select(x => x.ShortLang).SequenceEqual(new[] { "en", "" }), true);
+            first.MainPosters[0].URLThumb = "changed";
+            first.MainPosters.Clear();
+            Check("cached movie projects fresh candidates", cached.GetImages_Movie_MovieSet(42, poster, Enums.ContentType.Movie).MainPosters.First().URLThumb,
+                "https://images.example/w185/en.jpg");
+            Check("cached movie has backdrop candidates after a poster-only lookup", cached.GetImages_Movie_MovieSet(42, backdrop, Enums.ContentType.Movie).MainFanarts.Count, 1);
+            Check("repeated movie projections send one request", server.Targets.Count, 1);
+            cached.GetImages_Movie_MovieSet(42, poster, Enums.ContentType.MovieSet);
+            Check("a collection with the same numeric ID uses its own catalog", server.Targets.Count(path => path.Contains("/collection/42/images?")), 1);
+            cached.GetImages_Movie_MovieSet(42, poster, Enums.ContentType.MovieSet);
+            Check("collection catalog is reused", server.Targets.Count, 2);
+
+            var module = new TMDB_Image();
+            SetArtworkSettings(module, "TV", cached);
+            TMDB_Image.ConfigModifier_TV = new Structures.ScrapeModifiers { MainFanart = true, EpisodePoster = true, SeasonPoster = true };
+            var show = LookupShow();
+            show.TVShow.UniqueIDs.TMDbId = 42;
+            var episode = new Database.DBElement(Enums.ContentType.TVEpisode)
+                { TVShow = show.TVShow, TVEpisode = new EmberAPI.MediaContainers.EpisodeDetails { Season = 1, Episode = 2 } };
+            var firstEpisode = MeasureArtwork(module, server, episode, episodeMods, "Cold episode and show catalogs", 2);
+            Check("full episode still catalog is retained", firstEpisode.EpisodePosters.Count, 2);
+            episode.TVEpisode.Episode = 3;
+            MeasureArtwork(module, server, episode, episodeMods, "Another episode using cached show fanart", 1);
+            episode.TVEpisode.Season = 2;
+            Check("same episode number in another season uses its own still catalog",
+                MeasureArtwork(module, server, episode, episodeMods, "Episode in another season", 1).EpisodePosters.All(x => x.Season == 2), true);
+            var warmEpisode = MeasureArtwork(module, server, episode, episodeMods, "Repeated episode and show catalogs", 0);
+            Check("repeated episode keeps both stills and fanart", warmEpisode.EpisodePosters.Count + warmEpisode.MainFanarts.Count, 3);
+
+            var client = (TMDbClient)typeof(clsAPITMDB).GetField("_client", Private).GetValue(cached);
+            client.DefaultLanguage = "de-DE";
+            var localized = MeasureArtwork(module, server, episode, backdrop, "Show catalog in another language", 1);
+            Check("new language reaches the upstream query", server.Targets.Single().Contains("language=de-DE"), true);
+            Check("new language uses its own response", localized.MainFanarts.Single().URLThumb, "https://images.example/w300/de.jpg");
+            MeasureArtwork(module, server, episode, backdrop, "Repeated show catalog in the same language", 0);
+
+            var season = new Database.DBElement(Enums.ContentType.TVSeason)
+                { TVShow = show.TVShow, TVSeason = new EmberAPI.MediaContainers.SeasonDetails { Season = 1 } };
+            var seasonPoster = new Structures.ScrapeModifiers { SeasonPoster = true };
+            MeasureArtwork(module, server, season, seasonPoster, "Cold season catalog", 1);
+            Check("season catalog is reused", MeasureArtwork(module, server, season, seasonPoster, "Repeated season catalog", 0).SeasonPosters.Count, 2);
+            MeasureArtwork(module, server, season, new Structures.ScrapeModifiers { EpisodePoster = true }, "Season details without the images append", 1);
+            MeasureArtwork(module, server, season, seasonPoster, "Season images remain separately cached", 0);
+
+            cached.CreateAPI(new TMDB_Image.AddonSettings { APIKey = "fixture-new" }).GetAwaiter().GetResult();
+            server.Clear();
+            cached.GetImages_Movie_MovieSet(42, poster, Enums.ContentType.Movie);
+            Check("a credential change fetches a fresh catalog", server.Targets.Single().Contains("api_key=fixture-new"), true);
+            empty = true;
+            Check("empty catalog has no artwork", cached.GetImages_Movie_MovieSet(70, poster, Enums.ContentType.Movie).MainPosters.Count, 0);
+            empty = false;
+            Check("empty catalog can be retried", cached.GetImages_Movie_MovieSet(70, poster, Enums.ContentType.Movie).MainPosters.Count, 2);
+            server.ResponseStatus = path => path.Contains("/movie/72/images?") ? "503 Service Unavailable" : null;
+            Check("catalog HTTP failure has no artwork", cached.GetImages_Movie_MovieSet(72, poster, Enums.ContentType.Movie).MainPosters.Count, 0);
+            server.ResponseStatus = null;
+            Check("failed catalog can be retried", cached.GetImages_Movie_MovieSet(72, poster, Enums.ContentType.Movie).MainPosters.Count, 2);
+
+            server.Clear();
+            server.ResponseDelay = path => path.Contains("/movie/71/images?") ? 1500 : 0;
+            using (var cancel = new CancellationTokenSource())
+            {
+                var pending = Task.Run(() => cached.GetImages_Movie_MovieSet(71, poster, Enums.ContentType.Movie, () => cancel.IsCancellationRequested));
+                Check("cold request is active", server.Started.Wait(1500), true);
+                cancel.Cancel();
+                try { pending.GetAwaiter().GetResult(); throw new Exception("Cancellation did not propagate."); }
+                catch (OperationCanceledException) { Check("active catalog request cancels", true, true); }
+                server.ResponseDelay = null;
+                Check("cancelled catalog is retried", cached.GetImages_Movie_MovieSet(71, poster, Enums.ContentType.Movie).MainPosters.Count, 2);
+                Check("cancel and retry each issued one request", server.Targets.Count, 2);
+                try
+                {
+                    cached.GetImages_Movie_MovieSet(71, poster, Enums.ContentType.Movie, () => true);
+                    throw new Exception("Warm cache ignored cancellation.");
+                }
+                catch (OperationCanceledException) { Check("warm cache respects cancellation", server.Targets.Count, 2); }
+            }
+
+            var shortLived = NewArtwork(server, 1200, 5000, 300);
+            shortLived.CreateAPI(settings).GetAwaiter().GetResult();
+            server.Clear();
+            shortLived.GetImages_Movie_MovieSet(42, poster, Enums.ContentType.Movie);
+            shortLived.GetImages_Movie_MovieSet(42, poster, Enums.ContentType.Movie);
+            Check("entry is reused within its lifetime", server.Targets.Count, 1);
+            Thread.Sleep(400);
+            shortLived.GetImages_Movie_MovieSet(42, poster, Enums.ContentType.Movie);
+            Check("entry is fetched again after expiration", server.Targets.Count, 2);
+
+            server.Clear();
+            for (int id = 1000; id <= 1128; id++) cached.GetImages_Movie_MovieSet(id, poster, Enums.ContentType.Movie);
+            cached.GetImages_Movie_MovieSet(1128, poster, Enums.ContentType.Movie);
+            Check("newest catalog survives capacity eviction", server.Targets.Count, 129);
+            cached.GetImages_Movie_MovieSet(1000, poster, Enums.ContentType.Movie);
+            Check("oldest catalog is fetched after exceeding 128 entries", server.Targets.Count, 130);
+        }
+    }
+
     static void VerifyArtworkRequests(bool baseline)
     {
         const string catalog = "{\"id\":42,\"posters\":[{\"file_path\":\"/poster.jpg\"}],\"backdrops\":[{\"file_path\":\"/fanart.jpg\"}]}";
@@ -917,6 +1067,7 @@ static class TMDbMetadata
             releaseConfiguration.Set();
             module.Scraper_Movie(ref movie, ref art, mods);
             Check("foreground scrape uses pending configuration", server.Targets.Count(path => path.Contains("/configuration?")), 1);
+            Check("foreground scrape received both artwork categories", art.MainPosters.Count + art.MainFanarts.Count, 2);
             Check("movie poster survives initialization wait", art.MainPosters.Single().URLThumb, "https://images.example/w185/poster.jpg");
             Check("movie backdrop survives initialization wait", art.MainFanarts.Single().URLOriginal, "https://images.example/original/fanart.jpg");
 

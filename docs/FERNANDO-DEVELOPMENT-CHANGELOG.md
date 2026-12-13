@@ -4,6 +4,17 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## 1.11.2 x86 TMDb artwork cache checkpoint
+
+- Production accepted the artwork cache on December 12. The initial *Batwoman* show and episode scrapes fetched five catalogs in 40–48 ms each. The repeated scrapes reused all five catalogs and issued zero artwork catalog requests. The session logged zero errors.
+- The eighteenth local recovery checkpoint is `fernando-1.11.2-x86-tmdb-artwork-cache`. All 1,855 files in `EmberMM - Release - x86 - 1.11.2-tmdb-artwork-cache` match the standard Release and production deployment by SHA-256. The portable copy excludes live profiles, databases, logs and caches.
+
+## December 12 TMDb artwork catalog caching
+
+- TMDb keeps successful artwork catalogs in memory for five minutes, with up to 128 entries per artwork scraper instance. Keys distinguish client credentials, language, media and request shape. Each scrape builds fresh candidates. Empty and failed requests remain retryable, and stale show IDs still use the existing identity checks.
+- In the x86 fixture, two movie projections fell from two requests to one. A different episode of the same show reused show fanart and made one request for stills. Repeating the same episode or season made zero requests. The fixture also verified expiration, capacity eviction, retry after HTTP failure or cancellation, distinct language responses and stale-ID recovery with a warm replacement catalog.
+- Release x86 built with zero errors and warnings. The standard output retains all 1,855 expected files. The rebuilt TMDb artwork DLL was the only file that changed from checkpoint 17 and matches the tested DLL by SHA-256. [TMDb fixture](../EmberAPI_Test/Fixtures/TMDbMetadata/TMDbMetadata.cs)
+
 ## 1.11.2 x86 TMDb artwork request optimization checkpoint
 
 - Production accepted the optimization on December 12. The log recorded 12 completed TMDb artwork operations in 40–58 ms. Each of two successful standalone season scrapes used two requests, and each of two standalone episode scrapes used one. The session also logged a separate HTTP 404 from the image downloader.
