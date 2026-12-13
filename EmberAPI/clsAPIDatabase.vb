@@ -4627,6 +4627,7 @@ Public Class Database
 
                     'UniqueIDs
                     Set_UniqueIDsForItem(dbElement.ID, dbElement.ContentType, dbElement.TVSeason.UniqueIDs)
+                    SaveResolvedSeasonParentTMDbId(dbElement)
                 End If
 
                 If sqlTransaction IsNot Nothing Then sqlTransaction.Commit()
@@ -4639,6 +4640,23 @@ Public Class Database
 
         Return dbElement
     End Function
+
+    Private Sub SaveResolvedSeasonParentTMDbId(season As DBElement)
+        Dim parentId = season.ResolvedSeasonParentTMDbId
+        If parentId <= 0 OrElse If(season.TVShow?.UniqueIDs?.TMDbId, -1) <> parentId Then Return
+        Dim storedIds = Get_UniqueIDsForItem(season.ShowID, Enums.ContentType.TVShow)
+        If storedIds.Items.Any(Function(entry) String.Equals(entry.Type, "tmdb", StringComparison.OrdinalIgnoreCase)) Then Return
+
+        Using command As SQLiteCommand = _myvideosDBConn.CreateCommand()
+            command.CommandText = "UPDATE tvshow SET strTMDB=@id WHERE idShow=@show AND [Lock]=0 AND COALESCE(CAST(strTMDB AS INTEGER),0)<=0;"
+            command.Parameters.AddWithValue("@id", parentId.ToString(Globalization.CultureInfo.InvariantCulture))
+            command.Parameters.AddWithValue("@show", season.ShowID)
+            If command.ExecuteNonQuery() = 0 Then Return
+        End Using
+        storedIds.TMDbId = parentId
+        Add_UniqueID(season.ShowID, "tvshow", storedIds.Items.First(Function(entry) entry.Type = "tmdb"))
+    End Sub
+
     ''' <summary>
     ''' Saves all show information from a Database.DBElement object to the database
     ''' </summary>
@@ -6058,6 +6076,8 @@ Public Class Database
 #End Region 'Constructors
 
 #Region "Properties"
+
+        Friend Property ResolvedSeasonParentTMDbId As Integer
 
         Public Property ActorThumbs() As New List(Of String)
 

@@ -1037,7 +1037,7 @@ Public Class Scraper
         Dim fallback = EnglishFallback(Function(token) _clientE.GetTvSeasonAsync(showId, seasonNumber, cancellationToken:=token), "GetTVSeason (English fallback)")
         Dim Result As TMDbLib.Objects.TvShows.TvSeason = ResolveRequest(Function(token) _client.GetTvSeasonAsync(showId, seasonNumber, TMDbLib.Objects.TvShows.TvSeasonMethods.ExternalIds, cancellationToken:=token), String.Format("GetInfo_TVSeason: tmdbID={0}, Season={1}, Language={2}", showId, seasonNumber, If(_client IsNot Nothing, _client.DefaultLanguage, String.Empty)))
 
-        If Result Is Nothing OrElse Result.Id Is Nothing Then
+        If Result Is Nothing OrElse Result.Id Is Nothing OrElse Result.Id <= 0 OrElse Result.SeasonNumber <> seasonNumber Then
             _Logger.Error(String.Format("Can't scrape or season not found: tmdbID={0}, Season={1}", showId, seasonNumber))
             Return Nothing
         End If
@@ -1084,6 +1084,12 @@ Public Class Scraper
         End If
 
         Return nTVSeason
+    End Function
+
+    Friend Function ResolveTVSeasonParent(identity As MediaContainers.UniqueidContainer) As Integer
+        Dim show = ResolveRequest(Function(token) TvShowLookup.FindVerifiedAsync(_client, -1, TvShowMethods.Undefined, identity, token),
+                                  "Identify parent show for standalone season")
+        Return If(show?.Id, -1)
     End Function
     ''' <summary>
     '''  Scrape TV Show details from TMDB

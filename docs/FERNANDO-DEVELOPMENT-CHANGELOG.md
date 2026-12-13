@@ -4,6 +4,19 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## 1.11.2 x86 TMDb standalone season parent ID checkpoint
+
+- Production accepted retrieval on December 13. The show picker identified *Desperate Housewives* as TMDb ID `693`. Season 3 metadata took 76 ms. The season and show artwork requests took 136 ms and 50 ms, and the picker reported 22 season posters and 124 fanart candidates. The session logged zero warnings and errors.
+- The user cancelled at the artwork picker before a save. Locked-parent protection on save, persistence for unlocked parents, and protection of existing parent IDs were verified in SQLite fixtures.
+- The nineteenth local recovery checkpoint is `fernando-1.11.2-x86-tmdb-season-parent-id`. All 1,855 files in `EmberMM - Release - x86 - 1.11.2-tmdb-season-parent-id` match the standard Release x86 output and accepted production deployment by SHA-256. The portable copy excludes live profiles, databases, logs and caches.
+
+## December 12 standalone TV season parent identification
+
+- A read-only copy of the production library confirmed that *Desperate Housewives* had no stored TMDb, TVDb or IMDb ID and that its parent show was locked. The accepted cache checkpoint reproduced the title-only Season 3 metadata abort without an HTTP request. It also reproduced the same behavior when only an IMDb ID was available.
+- Standalone season scrapes verify any stored TVDb or IMDb cross-references before using a parent TMDb ID. For a title-only match, an interactive scrape opens the existing TMDb show picker and requires explicit selection. Skipping the picker, ambiguous IDs and mismatched season results leave the next provider available. An unattended scrape never assigns an ID from a title alone.
+- A successful scrape passes the confirmed parent ID to the artwork step. If the user saves the season, Ember fills the parent's missing TMDb ID only when the parent is unlocked and the database still has no TMDb ID. A locked parent can use the confirmed ID for the current scrape and keeps its stored metadata.
+- The x86 fixture passed five checkpoint reproduction and 40 updated checks, including provider fallback, title-only confirmation, cancellation, SQLite persistence, lock protection and preservation of an existing parent ID. Release x86 built with zero errors and seven existing warnings. [TMDb fixture](../EmberAPI_Test/Fixtures/TMDbMetadata/TMDbMetadata.cs)
+
 ## 1.11.2 x86 TMDb artwork cache checkpoint
 
 - Production accepted the artwork cache on December 12. The initial *Batwoman* show and episode scrapes fetched five catalogs in 40–48 ms each. The repeated scrapes reused all five catalogs and issued zero artwork catalog requests. The session logged zero errors.

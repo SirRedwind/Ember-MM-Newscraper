@@ -35,7 +35,18 @@ static class TMDbMetadata
         WebRequest.DefaultWebProxy = null;
         ThreadPool.SetMinThreads(12, 12);
         Check("x86", Environment.Is64BitProcess, false);
+#if SEASON_PARENT_BASELINE
+        VerifyMissingSeasonParentBaseline();
+        Console.WriteLine("Passed {0} TMDb parent season baseline assertions.", assertions);
+        return;
+#else
 #if !BASELINE
+        if (args.Contains("--season-parent"))
+        {
+            VerifySeasonParent();
+            Console.WriteLine("Passed {0} TMDb parent season assertions.", assertions);
+            return;
+        }
         if (args.Contains("--artwork-cache"))
         {
             VerifyArtworkCache();
@@ -93,7 +104,210 @@ static class TMDbMetadata
         }
 #endif
         Console.WriteLine("Passed {0} {1} TMDb assertions.", assertions, baseline ? "baseline" : "focused");
+#endif
     }
+
+    static Database.DBElement MissingSeasonParent()
+    {
+        return new Database.DBElement(Enums.ContentType.TVSeason)
+        {
+            IsOnline = true,
+            Language = "en-US",
+            TVShow = new EmberAPI.MediaContainers.TVShow { Title = "Desperate Housewives" },
+            TVSeason = new EmberAPI.MediaContainers.SeasonDetails { Season = 3 }
+        };
+    }
+
+#if SEASON_PARENT_BASELINE
+    static void VerifyMissingSeasonParentBaseline()
+    {
+        using (var server = new Server())
+        {
+            var module = new TMDB_Data();
+            SetSettings(module, "_SpecialSettings_TV");
+            typeof(TMDB_Data).GetField("_TMDBAPI_TV", Private).SetValue(module, Configured(server));
+            server.Clear();
+            var season = MissingSeasonParent();
+            Check("checkpoint aborts the title-only season", module.Scraper_TVSeason(ref season, new Structures.ScrapeOptions()).Result, null);
+            season.TVShow.UniqueIDs.IMDbId = "tt7654321";
+            Check("checkpoint also skips an available IMDb ID", module.Scraper_TVSeason(ref season, new Structures.ScrapeOptions()).Result, null);
+            Check("checkpoint sends no lookup or season request", server.Targets.Count, 0);
+        }
+    }
+#endif
+
+#if !BASELINE && !SEASON_PARENT_BASELINE
+    sealed class SeasonProvider : TMDB_Data, Interfaces.InteractiveTVSeasonMetadataProvider
+    {
+        public Func<Database.DBElement, int> SelectParent;
+        public Interfaces.ModuleResult_Data_TVSeason ScrapeTVSeasonWithIdentification(ref Database.DBElement season, Structures.ScrapeOptions options, Func<bool> cancelled)
+        {
+            var args = new object[] { season, options, cancelled, SelectParent };
+            var method = typeof(TMDB_Data).GetMethod("ScrapeTVSeason", Private, null, new[]
+                { typeof(Database.DBElement).MakeByRefType(), typeof(Structures.ScrapeOptions), typeof(Func<bool>), typeof(Func<Database.DBElement, int>) }, null);
+            var result = (Interfaces.ModuleResult_Data_TVSeason)method.Invoke(this, args);
+            season = (Database.DBElement)args[0];
+            return result;
+        }
+    }
+
+    sealed class SeasonFallback : TMDB_Data, Interfaces.ScraperModule_Data_TV, Interfaces.InteractiveTVSeasonMetadataProvider
+    {
+        public int Calls;
+        public int SeenParentId;
+        public new Interfaces.ModuleResult_Data_TVSeason Scraper_TVSeason(ref Database.DBElement season, Structures.ScrapeOptions options)
+        {
+            Calls++;
+            SeenParentId = season.TVShow.UniqueIDs.TMDbId;
+            return new Interfaces.ModuleResult_Data_TVSeason { Result = new EmberAPI.MediaContainers.SeasonDetails { Season = 3 } };
+        }
+
+        public Interfaces.ModuleResult_Data_TVSeason ScrapeTVSeasonWithIdentification(ref Database.DBElement season, Structures.ScrapeOptions options, Func<bool> cancelled)
+        {
+            return Scraper_TVSeason(ref season, options);
+        }
+    }
+
+    static void VerifySeasonParent()
+    {
+        using (var server = new Server())
+        {
+            const string seasonBody = "{\"id\":503,\"season_number\":3,\"name\":\"Fixture Season Three\",\"external_ids\":{\"tvdb_id\":913}}";
+            server.FindBody = "{\"tv_results\":[{\"id\":42}],\"tv_episode_results\":[{\"id\":11,\"media_type\":\"tv_episode\"}]}";
+            server.ArtworkBody = path => path.Contains("/tv/42/season/3?") ? seasonBody : null;
+            var module = new SeasonProvider();
+            SetSettings(module, "_SpecialSettings_TV");
+            typeof(TMDB_Data).GetField("_TMDBAPI_TV", Private).SetValue(module, Configured(server));
+            module.ScraperEnabled_TV = true;
+            var fallback = new SeasonFallback();
+            // Register the fallback through its legacy entry point without starting its real TMDb client.
+            var enabledField = typeof(TMDB_Data).GetField("_ScraperEnabled_TV", Private);
+            enabledField.SetValue(fallback, true);
+            var manager = new ModulesManager();
+            manager.externalScrapersModules_Data_TV.Add(new ModulesManager._externalScraperModuleClass_Data_TV { ProcessorModule = module, ModuleOrder = 1 });
+            manager.externalScrapersModules_Data_TV.Add(new ModulesManager._externalScraperModuleClass_Data_TV { ProcessorModule = fallback, ModuleOrder = 2 });
+            var options = new Structures.ScrapeOptions { bSeasonTitle = true };
+            TMDB_Data.ConfigScrapeOptions_TV = options;
+            Master.eSettings.TVScraperSeasonTitle = true;
+
+            var season = MissingSeasonParent();
+            server.Clear();
+            Check("unattended title-only scrape continues to fallback", manager.ScrapeData_TVSeason(ref season, options, false), false);
+            Check("unattended scrape does not guess a title", server.Targets.Count, 0);
+            Check("unattended scrape leaves parent unidentified", season.TVShow.UniqueIDs.TMDbId, -1);
+            Check("fallback provider was called", fallback.Calls, 1);
+
+            season = MissingSeasonParent();
+            season.TVShow.UniqueIDs.IMDbId = "tt7654321";
+            server.Clear();
+            Check("IMDb-only parent resolves through the normal coordinator", manager.ScrapeData_TVSeason(ref season, options, false), false);
+            Check("IMDb lookup uses the supplied external ID", server.Targets.First().Contains("/find/tt7654321"), true);
+            Check("resolved show identity reaches the following provider", fallback.SeenParentId, 42);
+            Check("confirmed parent reaches the original season for artwork", season.TVShow.UniqueIDs.TMDbId, 42);
+            Check("season metadata belongs to the resolved show", season.TVSeason.UniqueIDs.TMDbId, 503);
+            Check("parent resolution makes lookup, verification and season requests", server.Targets.Count, 3);
+            server.Clear();
+            Check("known parent still uses direct season retrieval", manager.ScrapeData_TVSeason(ref season, options, false), false);
+            Check("known parent adds no verification requests", server.Targets.Count, 1);
+
+            season = MissingSeasonParent();
+            season.TVShow.UniqueIDs.TVDbId = 912;
+            server.Clear();
+            Check("TVDb-only parent can still resolve", manager.ScrapeData_TVSeason(ref season, options, false), false);
+            Check("TVDb identity reaches season", season.TVShow.UniqueIDs.TMDbId, 42);
+
+            season = MissingSeasonParent();
+            season.TVShow.UniqueIDs.IMDbId = "tt7654321";
+            server.FindBody = "{\"tv_results\":[{\"id\":42},{\"id\":44}]}";
+            server.Clear();
+            Check("ambiguous lookup continues to the fallback provider", manager.ScrapeData_TVSeason(ref season, options, false), false);
+            Check("ambiguous matches are never picked", season.TVShow.UniqueIDs.TMDbId, -1);
+            Check("ambiguity sends no show or season request", server.Targets.Count, 1);
+
+            season = MissingSeasonParent();
+            season.TVShow.UniqueIDs.IMDbId = "tt1111111";
+            server.FindBody = "{\"tv_results\":[{\"id\":42}]}";
+            server.Clear();
+            Check("contradictory external ID keeps fallback available", manager.ScrapeData_TVSeason(ref season, options, false), false);
+            Check("contradictory verification sends no season request", server.Targets.Count, 2);
+            Check("contradictory verification preserves the missing ID", season.TVShow.UniqueIDs.TMDbId, -1);
+
+            season = MissingSeasonParent();
+            module.SelectParent = item => item.TVShow.Title == "Desperate Housewives" ? 42 : -1;
+            server.Clear();
+            Check("interactive title-only season continues after explicit selection", manager.ScrapeData_TVSeason(ref season, options, false, null, true), false);
+            Check("explicit choice fetches the requested season directly", server.Targets.Count, 1);
+            Check("confirmed choice reaches subsequent artwork", season.TVShow.UniqueIDs.TMDbId, 42);
+            Check("season metadata was merged", season.TVSeason.Title, "Fixture Season Three");
+
+            VerifySeasonParentSave(ref season);
+
+            season = MissingSeasonParent();
+            module.SelectParent = _ => -1;
+            server.Clear();
+            int previousCalls = fallback.Calls;
+            Check("skipping the identification dialog preserves fallback", manager.ScrapeData_TVSeason(ref season, options, false, null, true), false);
+            Check("skip continued to the next provider", fallback.Calls, previousCalls + 1);
+            Check("skip sends no season request", server.Targets.Count, 0);
+
+            season = MissingSeasonParent();
+            module.SelectParent = _ => 42;
+            server.ArtworkBody = path => path.Contains("/tv/42/season/3?") ? seasonBody.Replace("\"season_number\":3", "\"season_number\":2") : null;
+            Check("mismatched season response leaves fallback available", manager.ScrapeData_TVSeason(ref season, options, false, null, true), false);
+            Check("mismatched season never publishes a parent ID", season.TVShow.UniqueIDs.TMDbId, -1);
+
+            module.SelectParent = _ => throw new OperationCanceledException();
+            previousCalls = fallback.Calls;
+            Check("cancel stops the scrape", manager.ScrapeData_TVSeason(ref season, options, false, null, true), true);
+            Check("cancel does not dispatch fallback", fallback.Calls, previousCalls);
+        }
+    }
+
+    static void VerifySeasonParentSave(ref Database.DBElement season)
+    {
+        Master.SettingsPath = Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "SeasonParentFixture",
+            Guid.NewGuid().ToString("N"))).FullName;
+        Master.DB.Connect_MyVideos();
+        try
+        {
+            var show = new Database.DBElement(Enums.ContentType.TVShow)
+            {
+                Language = "en-US", ShowPath = Master.SettingsPath,
+                TVShow = new EmberAPI.MediaContainers.TVShow { Title = "Desperate Housewives" }
+            };
+            show.TVShow.UniqueIDs.IMDbId = "tt7654321";
+            Master.DB.Save_TVShow(ref show, false, false, false, false);
+            season.ShowID = show.ID;
+            Check("parent ID is absent before saving the accepted season", Master.DB.Load_TVShow(show.ID, false, false).TVShow.UniqueIDs.TMDbId, -1);
+            using (var sqlite = new System.Data.SQLite.SQLiteConnection("Data Source=" + Path.Combine(Master.SettingsPath, "MyVideos48.emm")))
+            {
+                sqlite.Open();
+                using (var cmd = sqlite.CreateCommand())
+                {
+                    cmd.CommandText = "UPDATE tvshow SET [Lock]=1 WHERE idShow=" + show.ID;
+                    cmd.ExecuteNonQuery();
+                    Master.DB.Save_TVSeason(ref season, false, false, false);
+                    Check("a season save does not change a locked parent", Master.DB.Load_TVShow(show.ID, false, false).TVShow.UniqueIDs.TMDbId, -1);
+                    cmd.CommandText = "UPDATE tvshow SET [Lock]=0 WHERE idShow=" + show.ID;
+                    cmd.ExecuteNonQuery();
+                }
+            }
+            Master.DB.Save_TVSeason(ref season, false, false, false);
+            var saved = Master.DB.Load_TVSeason(season.ID, true, false);
+            Check("accepted season save persists the resolved parent", saved.TVShow.UniqueIDs.TMDbId, 42);
+            Check("season save preserves other parent identifiers", saved.TVShow.UniqueIDs.IMDbId, "tt7654321");
+            Check("season ID remains separate from the parent ID", saved.TVSeason.UniqueIDs.TMDbId, 503);
+            Master.DB.Save_TVSeason(ref season, false, false, false);
+            Check("repeated save writes no duplicate parent ID", Master.DB.Load_TVShow(show.ID, false, false).TVShow.UniqueIDs.Items.Count(x => x.Type == "tmdb"), 1);
+            show = Master.DB.Load_TVShow(show.ID, false, false);
+            show.TVShow.UniqueIDs.TMDbId = 99;
+            Master.DB.Save_TVShow(ref show, false, false, false, false);
+            Master.DB.Save_TVSeason(ref season, false, false, false);
+            Check("a stale season save cannot replace the stored parent ID", Master.DB.Load_TVShow(show.ID, false, false).TVShow.UniqueIDs.TMDbId, 99);
+        }
+        finally { Master.DB.Close_MyVideos(); }
+    }
+#endif
 
     static void VerifyTvDbLookup(bool baseline)
     {

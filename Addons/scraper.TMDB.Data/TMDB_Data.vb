@@ -26,6 +26,7 @@ Public Class TMDB_Data
     Implements Interfaces.CancellableMovieMetadataProvider
     Implements Interfaces.CancellableMovieIdLookup
     Implements Interfaces.CancellableTVMetadataProvider
+    Implements Interfaces.InteractiveTVSeasonMetadataProvider
     Implements Interfaces.ScraperModule_Data_MovieSet
     Implements Interfaces.ScraperModule_Data_TV
 
@@ -943,9 +944,19 @@ Public Class TMDB_Data
 
     Private Function ScrapeTVSeason(ByRef oDBElement As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions,
                                      cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_TVSeason Implements Interfaces.CancellableTVMetadataProvider.ScrapeTVSeason
+        Return ScrapeTVSeason(oDBElement, ScrapeOptions, cancellationPending, Nothing)
+    End Function
+
+    Private Function ScrapeTVSeasonWithIdentification(ByRef season As Database.DBElement, options As Structures.ScrapeOptions,
+                                                       cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_TVSeason Implements Interfaces.InteractiveTVSeasonMetadataProvider.ScrapeTVSeasonWithIdentification
+        Return ScrapeTVSeason(season, options, cancellationPending, AddressOf SelectTVSeasonParent)
+    End Function
+
+    Friend Function ScrapeTVSeason(ByRef oDBElement As Database.DBElement, scrapeOptions As Structures.ScrapeOptions,
+                                    cancellationPending As Func(Of Boolean), selectParent As Func(Of Database.DBElement, Integer)) As Interfaces.ModuleResult_Data_TVSeason
         Using _TMDBAPI_TV.BeginRequests(cancellationPending)
             Try
-                Dim value = ScrapeTVSeasonCore(oDBElement, ScrapeOptions)
+                Dim value = ScrapeTVSeasonCore(oDBElement, scrapeOptions, selectParent)
                 _TMDBAPI_TV.ThrowIfCancelled()
                 Return value
             Catch ex As OperationCanceledException
@@ -954,37 +965,47 @@ Public Class TMDB_Data
         End Using
     End Function
 
-    Private Function ScrapeTVSeasonCore(ByRef oDBElement As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_TVSeason
+    Private Function ScrapeTVSeasonCore(ByRef oDBElement As Database.DBElement, scrapeOptions As Structures.ScrapeOptions,
+                                        selectParent As Func(Of Database.DBElement, Integer)) As Interfaces.ModuleResult_Data_TVSeason
         logger.Trace("[TMDB_Data] [Scraper_TVSeason] [Start]")
+        If oDBElement.TVShow Is Nothing OrElse Not If(oDBElement.TVSeason?.SeasonSpecified, False) Then Return New Interfaces.ModuleResult_Data_TVSeason()
         If Not _TMDBAPI_TV.EnsureAPI(_SpecialSettings_TV) Then Return New Interfaces.ModuleResult_Data_TVSeason()
-        Dim nTVSeason As New MediaContainers.SeasonDetails
-        Dim FilteredOptions As Structures.ScrapeOptions = Functions.ScrapeOptionsAndAlso(ScrapeOptions, ConfigScrapeOptions_TV)
-
         _TMDBAPI_TV.DefaultLanguage = oDBElement.Language
+        Dim identity = oDBElement.TVShow.UniqueIDs
+        Dim showId = identity.TMDbId
+        Dim needsParentId = showId <= 0
 
-        If Not oDBElement.TVShow.UniqueIDs.TMDbIdSpecified AndAlso oDBElement.TVShow.UniqueIDs.TVDbIdSpecified Then
-            oDBElement.TVShow.UniqueIDs.TMDbId = _TMDBAPI_TV.GetTMDBbyTVDB(oDBElement.TVShow.UniqueIDs.TVDbId)
+        If needsParentId Then
+            If identity.TVDbIdSpecified OrElse identity.IMDbIdSpecified Then
+                showId = _TMDBAPI_TV.ResolveTVSeasonParent(identity)
+            ElseIf selectParent IsNot Nothing AndAlso oDBElement.TVShow.TitleSpecified Then
+                showId = selectParent(oDBElement)
+            End If
+        End If
+        If showId <= 0 Then
+            logger.Trace("[TMDB_Data] [Scraper_TVSeason] [Skip] No verified parent TMDb ID")
+            Return New Interfaces.ModuleResult_Data_TVSeason()
         End If
 
-        If oDBElement.TVShow.UniqueIDs.TMDbIdSpecified Then
-            If oDBElement.TVSeason.SeasonSpecified Then
-                nTVSeason = _TMDBAPI_TV.GetInfo_TVSeason(oDBElement.TVShow.UniqueIDs.TMDbId, oDBElement.TVSeason.Season, FilteredOptions)
-            Else
-                logger.Trace(String.Format("[TMDB_Data] [Scraper_TVSeason] [Abort] Season is not specified"))
-                Return New Interfaces.ModuleResult_Data_TVSeason With {.Result = Nothing}
-            End If
-            'if still no search result -> exit
-            If nTVSeason Is Nothing Then
-                logger.Trace(String.Format("[TMDB_Data] [Scraper_TVSeason] [Abort] No search result found"))
-                Return New Interfaces.ModuleResult_Data_TVSeason With {.Result = Nothing}
-            End If
-        Else
-            logger.Trace(String.Format("[TMDB_Data] [Scraper_TVSeason] [Abort] No TV Show TMDB ID available"))
-            Return New Interfaces.ModuleResult_Data_TVSeason With {.Result = Nothing}
-        End If
+        Dim filteredOptions = Functions.ScrapeOptionsAndAlso(scrapeOptions, ConfigScrapeOptions_TV)
+        Dim season = _TMDBAPI_TV.GetInfo_TVSeason(showId, oDBElement.TVSeason.Season, filteredOptions)
+        If season Is Nothing Then Return New Interfaces.ModuleResult_Data_TVSeason()
 
         logger.Trace("[TMDB_Data] [Scraper_TVSeason] [Done]")
-        Return New Interfaces.ModuleResult_Data_TVSeason With {.Result = nTVSeason}
+        Return New Interfaces.ModuleResult_Data_TVSeason With {.Result = season, .ResolvedParentTMDbId = If(needsParentId, showId, 0)}
+    End Function
+
+    Private Function SelectTVSeasonParent(season As Database.DBElement) As Integer
+        Using dialog As New dlgTMDBSearchResults_TV(_SpecialSettings_TV, _TMDBAPI_TV)
+            Select Case dialog.ShowDialog(season.TVShow.Title, season.ShowPath, New Structures.ScrapeOptions())
+                Case DialogResult.OK
+                    Return If(dialog.Result?.UniqueIDs?.TMDbId, -1)
+                Case DialogResult.Ignore
+                    Return -1
+                Case Else
+                    Throw New OperationCanceledException()
+            End Select
+        End Using
     End Function
 
     Public Sub ScraperOrderChanged_Movie() Implements Interfaces.ScraperModule_Data_Movie.ScraperOrderChanged

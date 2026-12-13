@@ -16,6 +16,11 @@ Friend NotInheritable Class TvShowLookup
         If identity Is Nothing OrElse tmdbId <= 0 Then Return show
         If show IsNot Nothing Then Return If(show.Id = tmdbId, show, Nothing)
 
+        Return Await FindVerifiedAsync(client, tmdbId, methods, identity, token).ConfigureAwait(False)
+    End Function
+
+    Friend Shared Async Function FindVerifiedAsync(client As TMDbClient, excludedId As Integer, methods As TvShowMethods,
+                                                    identity As MediaContainers.UniqueidContainer, token As CancellationToken) As Task(Of TvShow)
         Dim imdbId = identity.IMDbId
         Dim tvdbId = If(identity.TVDbId > 0, identity.TVDbId.ToString(CultureInfo.InvariantCulture), String.Empty)
         Dim candidates As New HashSet(Of Integer)
@@ -25,7 +30,7 @@ Friend NotInheritable Class TvShowLookup
         If imdbId.Length > 0 Then
             candidates.UnionWith(Await FindSeriesIdsAsync(client, FindExternalSource.Imdb, imdbId, token).ConfigureAwait(False))
         End If
-        If candidates.Count <> 1 OrElse candidates.Contains(tmdbId) Then Return Nothing
+        If candidates.Count <> 1 OrElse candidates.Contains(excludedId) Then Return Nothing
 
         Dim replacementId = candidates.Single()
         Dim replacement = Await client.GetTvShowAsync(replacementId, methods Or TvShowMethods.ExternalIds, cancellationToken:=token).ConfigureAwait(False)

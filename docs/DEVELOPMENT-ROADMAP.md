@@ -23,10 +23,10 @@ The current local release line is **1.11.2 x86 / .NET Framework 4.8**. The [deve
 - Production accepted TMDb artwork reliability for movies, a TV show, standalone episodes and a standalone season. The sixteenth checkpoint, `fernando-1.11.2-x86-tmdb-artwork-reliability`, preserves the verified Release x86 build with shared initialization, request deadlines, cancellation and a season traversal budget.
 - Production accepted the TMDb artwork request optimization. Two standalone season scrapes each used two requests, and two standalone episode scrapes each used one. The seventeenth checkpoint, `fernando-1.11.2-x86-tmdb-artwork-optimization`, preserves the verified Release x86 build.
 - Production accepted TMDb artwork catalog caching. Repeated *Batwoman* scrapes reused five catalogs with zero artwork catalog requests. The eighteenth checkpoint, `fernando-1.11.2-x86-tmdb-artwork-cache`, preserves the verified Release x86 build.
+- Production accepted standalone season retrieval for *Desperate Housewives* Season 3 after confirming the parent TMDb ID. The nineteenth checkpoint, `fernando-1.11.2-x86-tmdb-season-parent-id`, preserves the verified Release x86 build. Locked-parent save behavior was verified in fixtures.
 
 ## Open issues
 
-- Investigate why *Desperate Housewives* Season 3 had no parent TMDb ID. The metadata chain returned no results and cancelled before artwork retrieval.
 - IMDb can return an empty HTTP 202 AWS WAF challenge. Ember reports terminal retrieval failures and continues when another provider is enabled. Successful live IMDb extraction and production IMDb TV workflows remain unverified, including the earlier KISStory and Get Smart S01E08/S01E09 cases.
 - Artwork download errors, including TVDB actor-image HTTP 403, remain open. NAS permissions were corrected in production. Handling failed filesystem writes remains a separate reliability task.
 - Review the remaining build warnings and dormant Kodi listener concerns in focused changes. Keep x86 as the validated deployment until native dependencies and modules are verified for any alternative architecture.

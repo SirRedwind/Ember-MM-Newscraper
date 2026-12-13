@@ -220,6 +220,11 @@ Public Class Interfaces
                                modifiers As Structures.ScrapeModifiers, cancellationPending As Func(Of Boolean)) As ModuleResult
     End Interface
 
+    Public Interface InteractiveTVSeasonMetadataProvider
+        Function ScrapeTVSeasonWithIdentification(ByRef season As Database.DBElement, options As Structures.ScrapeOptions,
+                                                   cancellationPending As Func(Of Boolean)) As ModuleResult_Data_TVSeason
+    End Interface
+
     Public Interface CancellableMovieIdLookup
         Function GetTMDbIdByIMDbId(imdbId As String, ByRef tmdbId As Integer,
                                     cancellationPending As Func(Of Boolean)) As ModuleResult
@@ -539,6 +544,7 @@ Public Class Interfaces
         Public Cancelled As Boolean
 
         Public Result As MediaContainers.SeasonDetails
+        Public ResolvedParentTMDbId As Integer
 
 #End Region 'Fields
 

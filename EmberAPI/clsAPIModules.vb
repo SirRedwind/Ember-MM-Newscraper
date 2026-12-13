@@ -1294,6 +1294,11 @@ Public Class ModulesManager
 
     Public Function ScrapeData_TVSeason(ByRef DBElement As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal showMessage As Boolean,
                                        cancellationPending As Func(Of Boolean)) As Boolean
+        Return ScrapeData_TVSeason(DBElement, ScrapeOptions, showMessage, cancellationPending, False)
+    End Function
+
+    Public Function ScrapeData_TVSeason(ByRef DBElement As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal showMessage As Boolean,
+                                       cancellationPending As Func(Of Boolean), allowParentSelection As Boolean) As Boolean
         logger.Trace(String.Format("[ModulesManager] [ScrapeData_TVSeason] [Start] {0}: Season {1}", DBElement.TVShow.Title, DBElement.TVSeason.Season))
         If DBElement.IsOnline OrElse FileUtils.Common.CheckOnlineStatus_TVShow(DBElement, showMessage) Then
             Dim modules As IEnumerable(Of _externalScraperModuleClass_Data_TV) = externalScrapersModules_Data_TV.Where(Function(e) e.ProcessorModule.ScraperEnabled).OrderBy(Function(e) e.ModuleOrder)
@@ -1306,6 +1311,7 @@ Public Class ModulesManager
 
             'create a clone of DBTV
             Dim oSeason As Database.DBElement = CType(DBElement.CloneDeep, Database.DBElement)
+            Dim resolvedParentId As Integer
 
             If (modules.Count() <= 0) Then
                 logger.Warn("[ModulesManager] [ScrapeData_TVSeason] [Abort] No scrapers enabled")
@@ -1317,17 +1323,26 @@ Public Class ModulesManager
                     Try
                         Dim provider = _externalScraperModule.ProcessorModule
                         Dim cancellable = TryCast(provider, Interfaces.CancellableTVMetadataProvider)
-                        ret = If(cancellable IsNot Nothing AndAlso cancellationPending IsNot Nothing,
-                                 cancellable.ScrapeTVSeason(oSeason, ScrapeOptions, cancellationPending),
-                                 provider.Scraper_TVSeason(oSeason, ScrapeOptions))
+                        Dim interactive = TryCast(provider, Interfaces.InteractiveTVSeasonMetadataProvider)
+                        If allowParentSelection AndAlso interactive IsNot Nothing Then
+                            ret = interactive.ScrapeTVSeasonWithIdentification(oSeason, ScrapeOptions, cancellationPending)
+                        Else
+                            ret = If(cancellable IsNot Nothing AndAlso cancellationPending IsNot Nothing,
+                                     cancellable.ScrapeTVSeason(oSeason, ScrapeOptions, cancellationPending),
+                                     provider.Scraper_TVSeason(oSeason, ScrapeOptions))
+                        End If
                     Finally
                         RemoveHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_TV
                     End Try
 
-                    If ret.Cancelled Then Return ret.Cancelled
+                    If ret.Cancelled OrElse If(cancellationPending?.Invoke(), False) Then Return True
 
                     If ret.Result IsNot Nothing Then
                         ScrapedList.Add(ret.Result)
+                        If ret.ResolvedParentTMDbId > 0 AndAlso oSeason.TVShow.UniqueIDs.TMDbId <= 0 Then
+                            resolvedParentId = ret.ResolvedParentTMDbId
+                            oSeason.TVShow.UniqueIDs.TMDbId = resolvedParentId
+                        End If
 
                         'set new informations for following scrapers
                         If ret.Result.UniqueIDsSpecified Then
@@ -1339,6 +1354,10 @@ Public Class ModulesManager
 
                 'Merge scraperresults considering global datascraper settings
                 DBElement = NFO.MergeDataScraperResults_TVSeason(DBElement, ScrapedList, ScrapeOptions)
+                If resolvedParentId > 0 AndAlso DBElement.TVShow.UniqueIDs.TMDbId <= 0 Then
+                    DBElement.TVShow.UniqueIDs.TMDbId = resolvedParentId
+                    DBElement.ResolvedSeasonParentTMDbId = resolvedParentId
+                End If
             End If
 
             If ScrapedList.Count > 0 Then
