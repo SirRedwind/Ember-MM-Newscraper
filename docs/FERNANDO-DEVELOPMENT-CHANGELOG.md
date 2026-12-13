@@ -4,6 +4,19 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## 1.11.2 x86 TVDB artwork reliability checkpoint
+
+- Production accepted normal TVDB retrieval on December 13 for *The Witcher*. Whole-show, standalone season and standalone episode artwork took 129, 47 and 29 ms, respectively. Show and episode metadata completed, and TVDB logged zero warnings and errors.
+- The user cancelled at the artwork picker after retrieval. DVD and absolute artwork ordering, independent poster and fanart settings, archive deadlines and active download cancellation were verified in fixtures.
+- The twentieth local recovery checkpoint is `fernando-1.11.2-x86-tvdb-artwork-reliability`. All 1,855 files in `EmberMM - Release - x86 - 1.11.2-tvdb-artwork-reliability` match the standard Release x86 output and accepted production deployment by SHA-256. The portable copy excludes live profiles, databases, logs and caches.
+
+## December 13 TVDB artwork reliability and episode ordering
+
+- TVDB artwork and metadata now use an eight-second deadline per series archive. Artwork worker cancellation closes the active transfer and stops language fallback. A timed-out or failed localized archive still allows English fallback and later artwork providers. Archive parsing continues to recover usable XML sections independently.
+- Poster and fanart preferences now load and save independently. Whole-show episode artwork uses aired, DVD or absolute coordinates consistent with Ember's metadata merge. Aired Specials, localized banners, English fallback and neutral artwork remain available. Request deduplication and catalog caching are deferred.
+- The x86 loopback fixture passed 27 new artwork checks and all 170 existing TVDB archive and metadata checks. A stalled localized body closed at the 350 ms fixture deadline and English fallback completed in 368 ms total. Active cancellation closed the transfer in 63 ms. A live HTTPS archive check for *The Big Bang Theory* retrieved show and episode metadata, 110 show poster candidates, 410 season poster candidates, 246 fanart candidates and one standalone episode still. [TVDB fixture](../EmberAPI_Test/Fixtures/TVDBActors/TVDBActors.cs)
+- Release x86 built with zero warnings and errors.
+
 ## 1.11.2 x86 TMDb standalone season parent ID checkpoint
 
 - Production accepted retrieval on December 13. The show picker identified *Desperate Housewives* as TMDb ID `693`. Season 3 metadata took 76 ms. The season and show artwork requests took 136 ms and 50 ms, and the picker reported 22 season posters and 124 fanart candidates. The session logged zero warnings and errors.

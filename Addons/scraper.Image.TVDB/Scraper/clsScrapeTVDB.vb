@@ -20,6 +20,7 @@
 
 Imports EmberAPI
 Imports NLog
+Imports System.Threading
 
 Namespace TVDBs
 
@@ -29,9 +30,9 @@ Namespace TVDBs
 
         Shared _Logger As Logger = LogManager.GetCurrentClassLogger()
 
-        Friend WithEvents bwTVDB As New ComponentModel.BackgroundWorker
-
         Private ReadOnly _ApiKey As String
+        Private ReadOnly _cancellationPending As Func(Of Boolean)
+        Private ReadOnly _requestTimeout As TimeSpan
         Private _TVDBMirror As TVDB.Model.Mirror
 
 #End Region 'Fields
@@ -39,16 +40,26 @@ Namespace TVDBs
 #Region "Methods"
 
         Public Sub New(ByVal SpecialSettings As TVDB_Image.SpecialSettings)
+            Me.New(SpecialSettings, Nothing, TVDBSeriesArchive.DefaultTimeout)
+        End Sub
+
+        Friend Sub New(specialSettings As TVDB_Image.SpecialSettings, cancellationPending As Func(Of Boolean), requestTimeout As TimeSpan)
             _ApiKey = SpecialSettings.ApiKey
+            _cancellationPending = cancellationPending
+            _requestTimeout = requestTimeout
             _TVDBMirror = New TVDB.Model.Mirror With {.Address = "http://thetvdb.com", .ContainsBannerFile = True, .ContainsXmlFile = True, .ContainsZipFile = False}
         End Sub
 
         Public Function GetAllImages_TV(ByVal tvdbId As Integer, ByVal filteredModifiers As Structures.ScrapeModifiers, ByVal language As String) As MediaContainers.SearchResultsContainer
+            Return GetAllImages_TV(tvdbId, filteredModifiers, language, Enums.EpisodeOrdering.Standard)
+        End Function
+
+        Public Function GetAllImages_TV(tvdbId As Integer, filteredModifiers As Structures.ScrapeModifiers, language As String,
+                                        ordering As Enums.EpisodeOrdering) As MediaContainers.SearchResultsContainer
             'get images for the content language
-            Dim alImagesContainer As New MediaContainers.SearchResultsContainer
-            alImagesContainer = GetImages_TV(tvdbId, filteredModifiers, language)
+            Dim alImagesContainer = GetImages_TV(tvdbId, filteredModifiers, language, ordering)
             'get images english tagged images
-            Dim lstEnglishImages = GetImages_TV(tvdbId, filteredModifiers, "en")
+            Dim lstEnglishImages = GetImages_TV(tvdbId, filteredModifiers, "en", ordering)
             alImagesContainer.EpisodePosters.AddRange(lstEnglishImages.EpisodePosters)
             alImagesContainer.MainBanners.AddRange(lstEnglishImages.MainBanners)
             alImagesContainer.MainFanarts.AddRange(lstEnglishImages.MainFanarts)
@@ -58,33 +69,58 @@ Namespace TVDBs
             Return alImagesContainer
         End Function
         Private Function GetFullSeriesById(ByVal tvdbId As Integer, ByVal language As String,
-                                           ByVal includeEpisodes As Boolean, ByVal includeBanners As Boolean) As Task(Of TVDBSeriesArchive)
-            Return TVDBSeriesArchive.Download(tvdbId, language, _ApiKey, _TVDBMirror, _Logger,
-                                              includeSeries:=includeEpisodes, includeActors:=False, includeBanners:=includeBanners)
+                                            ByVal includeEpisodes As Boolean, ByVal includeBanners As Boolean) As TVDBSeriesArchive
+            ThrowIfCancelled()
+            Using cancellation As New CancellationTokenSource()
+                Dim token = cancellation.Token
+                Dim pending = Task.Run(Function() TVDBSeriesArchive.Download(tvdbId, language, _ApiKey, _TVDBMirror, _Logger,
+                                                                           includeEpisodes, False, includeBanners, token, _requestTimeout))
+                While Task.WaitAny({pending}, 50) = -1
+                    If If(_cancellationPending?.Invoke(), False) Then cancellation.Cancel()
+                End While
+                ThrowIfCancelled()
+                Return pending.GetAwaiter().GetResult()
+            End Using
         End Function
 
-        Private Function GetImages_TV(ByVal tvdbId As Integer, ByVal filteredModifiers As Structures.ScrapeModifiers, ByVal language As String) As MediaContainers.SearchResultsContainer
+        Private Sub ThrowIfCancelled()
+            If If(_cancellationPending?.Invoke(), False) Then Throw New OperationCanceledException()
+        End Sub
+
+        Private Function GetImages_TV(tvdbId As Integer, filteredModifiers As Structures.ScrapeModifiers, language As String,
+                                      ordering As Enums.EpisodeOrdering) As MediaContainers.SearchResultsContainer
             Dim alImagesContainer As New MediaContainers.SearchResultsContainer
 
             Try
                 Dim includeEpisodes = filteredModifiers.EpisodePoster
-                Dim Results = Task.Run(Function() GetFullSeriesById(tvdbId, language, includeEpisodes, True)).Result
+                Dim Results = GetFullSeriesById(tvdbId, language, includeEpisodes, True)
                 If Results Is Nothing Then
                     _Logger.Warn(String.Format("[TVDB_Image] [GetImages_TV] [Abort] No result for TVDB ID {0}", tvdbId))
                     Return alImagesContainer
                 End If
 
-                If bwTVDB.CancellationPending Then Return alImagesContainer
-
                 'EpisodePoster
                 If filteredModifiers.EpisodePoster Then
                     For Each tEpisode As TVDB.Model.Episode In Results.Episodes.Where(Function(f) Not String.IsNullOrEmpty(f.PictureFilename))
+                        ThrowIfCancelled()
+                        Dim seasonNumber = tEpisode.SeasonNumber
+                        Dim episodeNumber = tEpisode.Number
+                        Select Case ordering
+                            Case Enums.EpisodeOrdering.DVD
+                                If Not (tEpisode.DVDEpisodeNumber >= 0 AndAlso tEpisode.DVDEpisodeNumber <= Integer.MaxValue) Then Continue For
+                                seasonNumber = tEpisode.DVDSeason
+                                episodeNumber = CInt(tEpisode.DVDEpisodeNumber)
+                            Case Enums.EpisodeOrdering.Absolute
+                                seasonNumber = 1
+                                episodeNumber = tEpisode.AbsoluteNumber
+                        End Select
+                        If seasonNumber < 0 OrElse episodeNumber < 0 Then Continue For
                         Dim img As New MediaContainers.Image With {
-                            .Episode = tEpisode.Number,
+                            .Episode = episodeNumber,
                             .Height = CStr(tEpisode.ThumbHeight),
                             .LongLang = If(tEpisode.Language IsNot Nothing, Localization.Languages.Get_Name_By_Alpha2(tEpisode.Language), String.Empty),
                             .Scraper = "TVDB",
-                            .Season = tEpisode.SeasonNumber,
+                            .Season = seasonNumber,
                             .ShortLang = If(tEpisode.Language IsNot Nothing, tEpisode.Language, String.Empty),
                             .URLOriginal = String.Concat(_TVDBMirror.Address, "/banners/", tEpisode.PictureFilename),
                             .URLThumb = If(Not String.IsNullOrEmpty(tEpisode.PictureFilename), String.Concat(_TVDBMirror.Address, "/banners/_cache/", tEpisode.PictureFilename), String.Empty),
@@ -188,7 +224,7 @@ Namespace TVDBs
                     Next
                 End If
 
-            Catch ex As Exception
+            Catch ex As Exception When Not TypeOf ex Is OperationCanceledException
                 _Logger.Error(ex, New StackFrame().GetMethod().Name)
             End Try
 
@@ -201,13 +237,11 @@ Namespace TVDBs
             Try
                 If Not filteredModifiers.EpisodePoster Then Return alImagesContainer
 
-                Dim Results = Task.Run(Function() GetFullSeriesById(tvdbId, "en", True, False)).Result
+                Dim Results = GetFullSeriesById(tvdbId, "en", True, False)
                 If Results Is Nothing Then
                     _Logger.Warn(String.Format("[TVDB_Image] [GetImages_TVEpisode] [Abort] No result for TVDB ID {0}", tvdbId))
                     Return alImagesContainer
                 End If
-
-                If bwTVDB.CancellationPending Then Return alImagesContainer
 
                 'EpisodePoster
                 Dim ieEpisodes As IEnumerable(Of TVDB.Model.Episode) = Nothing
@@ -222,6 +256,7 @@ Namespace TVDBs
 
                 If ieEpisodes IsNot Nothing Then
                     For Each tEpisode As TVDB.Model.Episode In ieEpisodes.Where(Function(f) Not String.IsNullOrEmpty(f.PictureFilename))
+                        ThrowIfCancelled()
                         Dim img As New MediaContainers.Image With {
                             .Episode = iEpisode,
                             .Height = CStr(tEpisode.ThumbHeight),
@@ -237,7 +272,7 @@ Namespace TVDBs
                     Next
                 End If
 
-            Catch ex As Exception
+            Catch ex As Exception When Not TypeOf ex Is OperationCanceledException
                 _Logger.Error(ex, New StackFrame().GetMethod().Name)
             End Try
 

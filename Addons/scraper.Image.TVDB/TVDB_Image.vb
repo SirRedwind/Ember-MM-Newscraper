@@ -24,6 +24,7 @@ Imports ScraperModule.TVDBs
 
 Public Class TVDB_Image
     Implements Interfaces.ScraperModule_Image_TV
+    Implements Interfaces.CancellableArtworkProvider
 
 #Region "Fields"
 
@@ -158,7 +159,7 @@ Public Class TVDB_Image
         ConfigModifier.MainFanart = AdvancedSettings.GetBooleanSetting("DoShowFanart", True)
         ConfigModifier.MainPoster = AdvancedSettings.GetBooleanSetting("DoShowPoster", True)
         ConfigModifier.MainExtrafanarts = ConfigModifier.MainFanart
-        ConfigModifier.MainFanart = ConfigModifier.MainPoster
+        ConfigModifier.MainKeyart = ConfigModifier.MainPoster
 
         strPrivateAPIKey = AdvancedSettings.GetSetting("ApiKey", "")
         _SpecialSettings.ApiKey = If(String.IsNullOrEmpty(strPrivateAPIKey), "353783CE455412FD", strPrivateAPIKey)
@@ -185,7 +186,7 @@ Public Class TVDB_Image
         ConfigModifier.MainFanart = _setup.chkScrapeShowFanart.Checked
         ConfigModifier.MainPoster = _setup.chkScrapeShowPoster.Checked
         ConfigModifier.MainExtrafanarts = ConfigModifier.MainFanart
-        ConfigModifier.MainFanart = ConfigModifier.MainPoster
+        ConfigModifier.MainKeyart = ConfigModifier.MainPoster
         SaveSettings()
         If DoDispose Then
             RemoveHandler _setup.SetupScraperChanged, AddressOf Handle_SetupScraperChanged
@@ -196,10 +197,28 @@ Public Class TVDB_Image
     End Sub
 
     Function Scraper(ByRef DBTV As Database.DBElement, ByRef ImagesContainer As MediaContainers.SearchResultsContainer, ByVal ScrapeModifiers As Structures.ScrapeModifiers) As Interfaces.ModuleResult Implements Interfaces.ScraperModule_Image_TV.Scraper
+        Return ScrapeArtwork(DBTV, ImagesContainer, ScrapeModifiers, Nothing)
+    End Function
+
+    Private Function ScrapeArtwork(ByRef item As Database.DBElement, ByRef images As MediaContainers.SearchResultsContainer,
+                                    modifiers As Structures.ScrapeModifiers, cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult Implements Interfaces.CancellableArtworkProvider.ScrapeArtwork
+        Try
+            If If(cancellationPending?.Invoke(), False) Then Throw New OperationCanceledException()
+            ScrapeTV(item, images, modifiers, cancellationPending)
+            If If(cancellationPending?.Invoke(), False) Then Throw New OperationCanceledException()
+            Return New Interfaces.ModuleResult()
+        Catch ex As OperationCanceledException
+            images = New MediaContainers.SearchResultsContainer()
+            Return New Interfaces.ModuleResult With {.Cancelled = True, .breakChain = True}
+        End Try
+    End Function
+
+    Private Sub ScrapeTV(ByRef DBTV As Database.DBElement, ByRef ImagesContainer As MediaContainers.SearchResultsContainer,
+                         ScrapeModifiers As Structures.ScrapeModifiers, cancellationPending As Func(Of Boolean))
         logger.Trace("[TVDB_Image] [Scraper] [Start]")
 
         LoadSettings()
-        Dim _scraper As New Scraper(_SpecialSettings)
+        Dim _scraper As New Scraper(_SpecialSettings, cancellationPending, TVDBSeriesArchive.DefaultTimeout)
 
         Dim FilteredModifiers As Structures.ScrapeModifiers = Functions.ScrapeModifiersAndAlso(ScrapeModifiers, ConfigModifier)
 
@@ -208,20 +227,20 @@ Public Class TVDB_Image
                 If DBTV.TVShow.UniqueIDs.TVDbIdSpecified Then
                     ImagesContainer = _scraper.GetImages_TVEpisode(DBTV.TVShow.UniqueIDs.TVDbId, DBTV.TVEpisode.Season, DBTV.TVEpisode.Episode, DBTV.Ordering, FilteredModifiers)
                     If FilteredModifiers.MainFanart Then
-                        ImagesContainer.MainFanarts = _scraper.GetAllImages_TV(DBTV.TVShow.UniqueIDs.TVDbId, FilteredModifiers, DBTV.Language_Main).MainFanarts
+                        ImagesContainer.MainFanarts = _scraper.GetAllImages_TV(DBTV.TVShow.UniqueIDs.TVDbId, FilteredModifiers, DBTV.Language_Main, DBTV.Ordering).MainFanarts
                     End If
                 Else
                     logger.Trace(String.Concat("[TVDB_Image] [Scraper] [Abort] No TVDB ID exist to search: ", DBTV.TVEpisode.Title))
                 End If
             Case Enums.ContentType.TVSeason
                 If DBTV.TVShow.UniqueIDs.TVDbIdSpecified Then
-                    ImagesContainer = _scraper.GetAllImages_TV(DBTV.TVShow.UniqueIDs.TVDbId, FilteredModifiers, DBTV.Language_Main)
+                    ImagesContainer = _scraper.GetAllImages_TV(DBTV.TVShow.UniqueIDs.TVDbId, FilteredModifiers, DBTV.Language_Main, DBTV.Ordering)
                 Else
                     logger.Trace(String.Concat("[TVDB_Image] [Scraper] [Abort] No TVDB ID exist to search: ", DBTV.TVSeason.Title))
                 End If
             Case Enums.ContentType.TVShow
                 If DBTV.TVShow.UniqueIDs.TVDbIdSpecified Then
-                    ImagesContainer = _scraper.GetAllImages_TV(DBTV.TVShow.UniqueIDs.TVDbId, FilteredModifiers, DBTV.Language_Main)
+                    ImagesContainer = _scraper.GetAllImages_TV(DBTV.TVShow.UniqueIDs.TVDbId, FilteredModifiers, DBTV.Language_Main, DBTV.Ordering)
                 Else
                     logger.Trace(String.Concat("[TVDB_Image] [Scraper] [Abort] No TVDB ID exist to search: ", DBTV.TVShow.Title))
                 End If
@@ -229,8 +248,7 @@ Public Class TVDB_Image
         End Select
 
         logger.Trace("[TVDB_Image] [Scraper] [Done]")
-        Return New Interfaces.ModuleResult With {.breakChain = False}
-    End Function
+    End Sub
 
     Public Sub ScraperOrderChanged() Implements EmberAPI.Interfaces.ScraperModule_Image_TV.ScraperOrderChanged
         _setup.orderChanged()

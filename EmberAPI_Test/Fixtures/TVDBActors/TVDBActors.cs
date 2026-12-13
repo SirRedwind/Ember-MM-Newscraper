@@ -1,13 +1,18 @@
 extern alias TVDBImage;
 
 using System;
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
 using EmberAPI;
 using TVDB.Model;
 
@@ -38,7 +43,7 @@ static class TVDBActors
             writer.Write(xml);
     }
 
-    static byte[] MakeArchive(string actors, string series, string banners)
+    static byte[] MakeArchive(string actors, string series, string banners, string language = "en")
     {
         using (var bytes = new MemoryStream())
         {
@@ -46,7 +51,7 @@ static class TVDBActors
             {
                 if (actors != null) AddFile(zip, "actors.xml", actors);
                 if (banners != null) AddFile(zip, "banners.xml", banners);
-                if (series != null) AddFile(zip, "en.xml", series);
+                if (series != null) AddFile(zip, language + ".xml", series);
             }
             return bytes.ToArray();
         }
@@ -207,10 +212,248 @@ static class TVDBActors
         }
     }
 
+    static void TestArtworkSettings(bool baseline)
+    {
+        Master.SettingsPath = Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "settings-" + Guid.NewGuid())).FullName;
+        var module = new TVDBImage::ScraperModule.TVDB_Image();
+        using (var settings = new AdvancedSettings())
+        {
+            settings.SetBooleanSetting("DoShowPoster", false, "scraper.Image.TVDB");
+            settings.SetBooleanSetting("DoShowFanart", true, "scraper.Image.TVDB");
+        }
+        module.Init("scraper.Image.TVDB");
+        Check("fanart option loads independently", !baseline, TVDBImage::ScraperModule.TVDB_Image.ConfigModifier.MainFanart);
+        Check("disabled poster option stays disabled", false, TVDBImage::ScraperModule.TVDB_Image.ConfigModifier.MainPoster);
+        if (baseline) return;
+
+        using (var setup = new TVDBImage::ScraperModule.frmSettingsHolder())
+        {
+            SetField(module, "_setup", setup);
+            var checkboxes = setup.GetType();
+            const BindingFlags controls = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+            ((CheckBox)checkboxes.GetProperty("chkScrapeShowPoster", controls).GetValue(setup)).Checked = true;
+            ((CheckBox)checkboxes.GetProperty("chkScrapeShowFanart", controls).GetValue(setup)).Checked = false;
+            module.SaveSetupScraper(false);
+            AdvancedSettings.Start();
+            module.LoadSettings();
+            Check("poster option survives saving", true, TVDBImage::ScraperModule.TVDB_Image.ConfigModifier.MainPoster);
+            Check("fanart stays off after saving with posters on", false, TVDBImage::ScraperModule.TVDB_Image.ConfigModifier.MainFanart);
+            Check("poster preference controls keyart", true, TVDBImage::ScraperModule.TVDB_Image.ConfigModifier.MainKeyart);
+        }
+    }
+
+    static TVDBImage::ScraperModule.TVDBs.Scraper NewArtworkScraper(string host, int deadlineMs, Func<bool> cancel = null)
+    {
+        var type = typeof(TVDBImage::ScraperModule.TVDBs.Scraper);
+        var settings = new TVDBImage::ScraperModule.TVDB_Image.SpecialSettings { ApiKey = "fixture" };
+        var scraper = (TVDBImage::ScraperModule.TVDBs.Scraper)Activator.CreateInstance(type, BindingFlags.Instance | BindingFlags.NonPublic,
+            null, new object[] { settings, cancel, TimeSpan.FromMilliseconds(deadlineMs) }, null);
+        SetField(scraper, "_TVDBMirror", new Mirror { Address = host });
+        return scraper;
+    }
+
+    static void TestArtworkReliability()
+    {
+        TestArtworkSettings(false);
+        string numbered = SeriesXml.Replace("<EpisodeNumber>2</EpisodeNumber>",
+            "<EpisodeNumber>2</EpisodeNumber><DVD_season>3</DVD_season><DVD_episodenumber>4.2</DVD_episodenumber><absolute_number>18</absolute_number>");
+        string specials = "<Episode><id>457</id><SeasonNumber>0</SeasonNumber><EpisodeNumber>1</EpisodeNumber><filename>episodes/special.jpg</filename></Episode>";
+        string series = numbered.Replace("</Data>", specials + "</Data>");
+        string neutral = "<Banner><id>43</id><BannerPath>fanart/neutral.jpg</BannerPath><BannerType>fanart</BannerType><BannerType2>1920x1080</BannerType2></Banner>";
+        string de = Banners.Replace("graphical/123.jpg", "graphical/de.jpg").Replace("<Language>en</Language>", "<Language>de</Language>");
+        byte[] english = MakeArchive(Cast, series, Banners.Replace("</Banners>", neutral + "</Banners>"));
+        byte[] german = MakeArchive(Cast, series, de, "de");
+        var modifiers = new Structures.ScrapeModifiers { EpisodePoster = true, MainBanner = true, MainFanart = true };
+        using (var server = new ArtworkServer(english, german))
+        {
+            var scraper = NewArtworkScraper(server.Host, 1200);
+            var aired = scraper.GetAllImages_TV(123, modifiers, "de", Enums.EpisodeOrdering.Standard);
+            Check("aired episode maps to S01E02", true, aired.EpisodePosters.Any(img => img.Season == 1 && img.Episode == 2));
+            Check("aired ordering keeps specials", true, aired.EpisodePosters.Any(img => img.Season == 0 && img.Episode == 1));
+            Check("localized banner remains available", true, aired.MainBanners.Any(img => img.ShortLang == "de"));
+            Check("English banner remains available", true, aired.MainBanners.Any(img => img.ShortLang == "en"));
+            Check("neutral fanart remains available", server.Host + "/banners/fanart/neutral.jpg", aired.MainFanarts.Single().URLOriginal);
+            var dvd = scraper.GetAllImages_TV(123, modifiers, "de", Enums.EpisodeOrdering.DVD);
+            Check("DVD artwork matches the library's integer coordinates", true, dvd.EpisodePosters.All(img => img.Season == 3 && img.Episode == 4));
+            Check("DVD skips specials without DVD coordinates", 2, dvd.EpisodePosters.Count);
+            var absolute = scraper.GetAllImages_TV(123, modifiers, "de", Enums.EpisodeOrdering.Absolute);
+            Check("absolute ordering matches library season one", true, absolute.EpisodePosters.All(img => img.Season == 1 && img.Episode == 18));
+            Check("absolute skips episodes without absolute numbers", 2, absolute.EpisodePosters.Count);
+            Check("standalone absolute episode still resolves", 18,
+                scraper.GetImages_TVEpisode(123, 1, 18, Enums.EpisodeOrdering.Absolute, modifiers).EpisodePosters.Single().Episode);
+        }
+
+        using (var server = new ArtworkServer(english, german) { StallGerman = true })
+        {
+            var timer = Stopwatch.StartNew();
+            var images = NewArtworkScraper(server.Host, 350).GetAllImages_TV(123, modifiers, "de");
+            Check("body stall hits the retrieval deadline", true, timer.ElapsedMilliseconds >= 250 && timer.ElapsedMilliseconds < 1800);
+            Check("timed-out archive connection closes", true, server.StallClosed.Wait(1500));
+            Check("English fallback remains available after timeout", "en", images.MainBanners.Single().ShortLang);
+            Check("neutral fanart survives the localized timeout", 1, images.MainFanarts.Count);
+            Console.WriteLine("350 ms artwork deadline plus English fallback returned in {0} ms.", timer.ElapsedMilliseconds);
+        }
+
+        using (var server = new ArtworkServer(english, german) { StallGerman = true })
+        using (var cancel = new CancellationTokenSource())
+        {
+            var scraper = NewArtworkScraper(server.Host, 4000, () => cancel.IsCancellationRequested);
+            var pending = Task.Run(() => scraper.GetAllImages_TV(123, modifiers, "de"));
+            Check("localized archive body is active", true, server.StallStarted.Wait(1500));
+            var timer = Stopwatch.StartNew();
+            cancel.Cancel();
+            try { pending.GetAwaiter().GetResult(); throw new Exception("Artwork cancellation did not propagate"); }
+            catch (OperationCanceledException) { Check("active artwork returns promptly", true, timer.ElapsedMilliseconds < 600); }
+            Check("user cancellation closes the active connection", true, server.StallClosed.Wait(1500));
+            Check("cancellation sends no English fallback request", 1, server.Targets.Count);
+            Console.WriteLine("Active artwork cancellation returned in {0} ms.", timer.ElapsedMilliseconds);
+        }
+
+        using (var server = new ArtworkServer(english, german) { FailGerman = true })
+        {
+            var artwork = NewArtworkScraper(server.Host, 1200).GetAllImages_TV(123, modifiers, "de");
+            Check("localized HTTP failure still yields English artwork", "en", artwork.MainBanners.Single().ShortLang);
+            var data = new ScraperModule.TVDBs.Scraper(new ScraperModule.TVDB_Data.SpecialSettings { APIKey = "fixture", Language = "de" });
+            SetField(data, "_TVDBMirror", new Mirror { Address = server.Host });
+            Check("metadata HTTP failure returns a provider miss", null, data.GetTVShowInfo("123", modifiers, new Structures.ScrapeOptions(), false));
+        }
+
+        var provider = (Interfaces.CancellableArtworkProvider)new TVDBImage::ScraperModule.TVDB_Image();
+        var item = new Database.DBElement(Enums.ContentType.TVShow);
+        var candidates = new EmberAPI.MediaContainers.SearchResultsContainer();
+        var cancelled = provider.ScrapeArtwork(ref item, ref candidates, modifiers, () => true);
+        Check("TVDB module reports worker cancellation", true, cancelled.Cancelled && cancelled.breakChain);
+    }
+
+    sealed class ArtworkServer : IDisposable
+    {
+        readonly TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
+        readonly Thread accept;
+        readonly byte[] english, german;
+        public bool StallGerman, FailGerman;
+        public readonly ManualResetEventSlim StallStarted = new ManualResetEventSlim();
+        public readonly ManualResetEventSlim StallClosed = new ManualResetEventSlim();
+        public readonly ConcurrentQueue<string> Targets = new ConcurrentQueue<string>();
+        public string Host { get { return "http://127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port; } }
+
+        public ArtworkServer(byte[] english, byte[] german)
+        {
+            this.english = english;
+            this.german = german;
+            listener.Start();
+            accept = new Thread(Accept) { IsBackground = true };
+            accept.Start();
+        }
+
+        void Accept()
+        {
+            while (true)
+            {
+                TcpClient client;
+                try { client = listener.AcceptTcpClient(); }
+                catch (SocketException) { return; }
+                ThreadPool.QueueUserWorkItem(_ => Respond(client));
+            }
+        }
+
+        void Respond(TcpClient client)
+        {
+            using (client)
+            using (var stream = client.GetStream())
+            using (var reader = new StreamReader(stream, Encoding.ASCII))
+            {
+                try
+                {
+                    string target = reader.ReadLine();
+                    for (var header = reader.ReadLine(); !string.IsNullOrEmpty(header); header = reader.ReadLine()) { }
+                    Targets.Enqueue(target);
+                    bool localized = target.Contains("/de.zip ");
+                    var body = localized ? german : english;
+                    bool failed = localized && FailGerman;
+                    var headers = Encoding.ASCII.GetBytes("HTTP/1.1 " + (failed ? "503 Unavailable" : "200 OK") +
+                        "\r\nContent-Length: " + (failed ? 0 : body.Length) + "\r\nConnection: close\r\n\r\n");
+                    stream.Write(headers, 0, headers.Length);
+                    if (failed) return;
+                    if (localized && StallGerman)
+                    {
+                        stream.WriteByte(body[0]);
+                        StallStarted.Set();
+                        stream.ReadTimeout = 3000;
+                        try { if (stream.ReadByte() == -1) StallClosed.Set(); }
+                        catch (IOException ex) when (ex.InnerException is SocketException &&
+                            ((SocketException)ex.InnerException).SocketErrorCode == SocketError.ConnectionReset) { StallClosed.Set(); }
+                        return;
+                    }
+                    stream.Write(body, 0, body.Length);
+                }
+                catch (IOException) { }
+            }
+        }
+
+        public void Dispose()
+        {
+            listener.Stop();
+            accept.Join();
+        }
+    }
+
+    static void VerifyLive()
+    {
+        const int seriesId = 80379;
+        ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+        var logging = new NLog.Config.LoggingConfiguration();
+        var console = new NLog.Targets.ConsoleTarget { Layout = "${message}" };
+        logging.AddRule(NLog.LogLevel.Warn, NLog.LogLevel.Error, console);
+        NLog.LogManager.Configuration = logging;
+
+        var imageModule = new TVDBImage::ScraperModule.TVDB_Image();
+        imageModule.Init("scraper.Image.TVDB");
+        var dataModule = new ScraperModule.TVDB_Data();
+        dataModule.Init("scraper.Data.TVDB");
+        const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+        var image = new TVDBImage::ScraperModule.TVDBs.Scraper((TVDBImage::ScraperModule.TVDB_Image.SpecialSettings)
+            imageModule.GetType().GetField("_SpecialSettings", fields).GetValue(imageModule));
+        var settings = (ScraperModule.TVDB_Data.SpecialSettings)dataModule.GetType().GetField("_SpecialSettings", fields).GetValue(dataModule);
+        settings.Language = "en";
+        var data = new ScraperModule.TVDBs.Scraper(settings);
+        var mirror = new Mirror { Address = "https://thetvdb.com", ContainsBannerFile = true, ContainsXmlFile = true };
+        SetField(image, "_TVDBMirror", mirror);
+        SetField(data, "_TVDBMirror", mirror);
+
+        var options = new Structures.ScrapeOptions { bMainTitle = true, bMainActors = true, bEpisodeTitle = true };
+        var modifiers = new Structures.ScrapeModifiers { withEpisodes = true, MainPoster = true, MainFanart = true, SeasonPoster = true, EpisodePoster = true };
+        var show = data.GetTVShowInfo(seriesId.ToString(), modifiers, options, false);
+        var episode = data.GetTVEpisodeInfo(seriesId, 1, 2, Enums.EpisodeOrdering.Standard, ref options);
+        var artwork = image.GetAllImages_TV(seriesId, modifiers, "en");
+        var still = image.GetImages_TVEpisode(seriesId, 1, 2, Enums.EpisodeOrdering.Standard, modifiers);
+        bool metadata = show?.UniqueIDs.TVDbId == seriesId && show.KnownEpisodes.Count > 0 && episode?.UniqueIDs.TVDbId > 0;
+        Console.WriteLine("Live series and episode metadata verified: {0}; show posters: {1}; season posters: {2}; fanart: {3}; standalone stills: {4}.",
+            metadata, artwork.MainPosters.Count, artwork.SeasonPosters.Count, artwork.MainFanarts.Count, still.EpisodePosters.Count);
+        if (!metadata || artwork.MainPosters.Count == 0 || still.EpisodePosters.Count == 0) Environment.ExitCode = 2;
+    }
+
+    [STAThread]
     static void Main(string[] args)
     {
         Check("x86 process", false, Environment.Is64BitProcess);
+        if (args.Length > 0 && args[0] == "--live")
+        {
+            VerifyLive();
+            return;
+        }
         WebRequest.DefaultWebProxy = null;
+        if (args.Length > 0 && args[0] == "--artwork-settings-baseline")
+        {
+            TestArtworkSettings(true);
+            Console.WriteLine("Reproduced the TVDB fanart settings defect in " + checks + " assertions.");
+            return;
+        }
+        if (args.Length > 0 && args[0] == "--artwork-reliability")
+        {
+            TestArtworkReliability();
+            Console.WriteLine("Passed " + checks + " TVDB artwork reliability assertions.");
+            return;
+        }
         string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fixture-" + Guid.NewGuid());
         Reproduce(Path.Combine(path, "repro"));
         ReproduceCombined(Path.Combine(path, "combined"), args.Length == 2 && args[0] == "--repro-only" ? args[1] : null);
