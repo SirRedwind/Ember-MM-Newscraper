@@ -238,7 +238,8 @@ Public Class clsAPITMDB
 
     Friend Function GetImages_TVShow(ByVal tmdbID As Integer, ByVal FilteredModifiers As Structures.ScrapeModifiers,
                                     ByVal identity As MediaContainers.UniqueidContainer,
-                                    Optional cancellationPending As Func(Of Boolean) = Nothing) As MediaContainers.SearchResultsContainer
+                                    Optional cancellationPending As Func(Of Boolean) = Nothing,
+                                    Optional standaloneSeason As Integer? = Nothing) As MediaContainers.SearchResultsContainer
         Dim alImagesContainer As New MediaContainers.SearchResultsContainer
         Dim client = _client
 
@@ -248,7 +249,18 @@ Public Class clsAPITMDB
                 Return alImagesContainer
             End If
 
-            Dim Result = ResolveRequest(Function(token) TvShowLookup.GetAsync(client, tmdbID, TvShowMethods.Images, identity, token),
+            Dim includeShowImages = FilteredModifiers.MainFanart OrElse FilteredModifiers.MainPoster OrElse FilteredModifiers.MainKeyart
+            Dim includeSeasonArtwork = FilteredModifiers.SeasonPoster OrElse FilteredModifiers.EpisodePoster
+            If standaloneSeason.HasValue Then
+                ' All Seasons uses the show artwork fallback. TMDb season zero is Specials.
+                If standaloneSeason.Value >= 0 AndAlso includeSeasonArtwork Then
+                    AddSeasonArtwork(client, tmdbID, standaloneSeason.Value, FilteredModifiers, alImagesContainer, cancellationPending)
+                End If
+                If Not includeShowImages Then Return alImagesContainer
+            End If
+
+            Dim methods = If(includeShowImages, TvShowMethods.Images, TvShowMethods.Undefined)
+            Dim Result = ResolveRequest(Function(token) TvShowLookup.GetAsync(client, tmdbID, methods, identity, token),
                                         "Get show images and resolve TV ID", cancellationPending)
             If Result Is Nothing Then
                 logger.Warn(String.Format("[TMDB_Image] [GetImages_TVShow] [Abort] No result for TMDB ID {0}", tmdbID))
@@ -302,58 +314,13 @@ Public Class clsAPITMDB
             End If
 
             'SeasonPoster
-            If (FilteredModifiers.SeasonPoster OrElse FilteredModifiers.EpisodePoster) AndAlso Result.Seasons IsNot Nothing Then
+            If Not standaloneSeason.HasValue AndAlso includeSeasonArtwork AndAlso Result.Seasons IsNot Nothing Then
                 Using traversal As New CancellationTokenSource(_seasonBudget)
                     For Each tSeason In Result.Seasons
                         ThrowIfCancelled(cancellationPending)
                         If traversal.IsCancellationRequested Then Exit For
                         If tSeason Is Nothing Then Continue For
-                        Dim Result_Season = ResolveRequest(Function(token) client.GetTvSeasonAsync(tmdbID, tSeason.SeasonNumber, TvSeasonMethods.Images, cancellationToken:=token),
-                                                           "Get season artwork", cancellationPending, traversal.Token)
-                        If Result_Season Is Nothing Then
-                            logger.Warn(String.Format("[TMDB_Image] [GetImages_TVShow] No result for TMDB ID {0}, season {1}", tmdbID, tSeason.SeasonNumber))
-                            Continue For
-                        End If
-
-                        'SeasonPoster
-                        If FilteredModifiers.SeasonPoster AndAlso Result_Season.Images IsNot Nothing AndAlso Result_Season.Images.Posters IsNot Nothing Then
-                            For Each tImage In Result_Season.Images.Posters
-                                If tImage Is Nothing Then Continue For
-                                Dim newImage As New MediaContainers.Image With {
-                                    .Height = tImage.Height.ToString,
-                                    .Likes = 0,
-                                    .LongLang = If(String.IsNullOrEmpty(tImage.Iso_639_1), String.Empty, Localization.Languages.Get_Name_By_Alpha2(tImage.Iso_639_1)),
-                                    .Scraper = "TMDB",
-                                    .Season = tSeason.SeasonNumber,
-                                    .ShortLang = If(String.IsNullOrEmpty(tImage.Iso_639_1), String.Empty, tImage.Iso_639_1),
-                                    .URLOriginal = client.Config.Images.BaseUrl & "original" & tImage.FilePath,
-                                    .URLThumb = client.Config.Images.BaseUrl & "w185" & tImage.FilePath,
-                                    .VoteAverage = tImage.VoteAverage.ToString,
-                                    .VoteCount = tImage.VoteCount,
-                                    .Width = tImage.Width.ToString
-                                }
-                                alImagesContainer.SeasonPosters.Add(newImage)
-                            Next
-                        End If
-
-                        If FilteredModifiers.EpisodePoster AndAlso Result_Season.Episodes IsNot Nothing Then
-                            For Each tEpisode In Result_Season.Episodes
-                                If tEpisode Is Nothing Then Continue For
-
-                                'EpisodePoster
-                                If FilteredModifiers.EpisodePoster AndAlso tEpisode.StillPath IsNot Nothing Then
-
-                                    Dim newImage As New MediaContainers.Image With {
-                                        .Episode = tEpisode.EpisodeNumber,
-                                        .Scraper = "TMDB",
-                                        .Season = tEpisode.SeasonNumber,
-                                        .URLOriginal = client.Config.Images.BaseUrl & "original" & tEpisode.StillPath,
-                                        .URLThumb = client.Config.Images.BaseUrl & "w185" & tEpisode.StillPath
-                                    }
-                                    alImagesContainer.EpisodePosters.Add(newImage)
-                                End If
-                            Next
-                        End If
+                        AddSeasonArtwork(client, tmdbID, tSeason.SeasonNumber, FilteredModifiers, alImagesContainer, cancellationPending, traversal.Token)
                     Next
                     If traversal.IsCancellationRequested Then logger.Warn("[TMDB_Image] Season artwork budget exceeded for TMDb ID {0}", tmdbID)
                 End Using
@@ -366,9 +333,54 @@ Public Class clsAPITMDB
         Return alImagesContainer
     End Function
 
+    Private Sub AddSeasonArtwork(client As TMDbClient, tmdbId As Integer, seasonNumber As Integer, modifiers As Structures.ScrapeModifiers,
+                                 images As MediaContainers.SearchResultsContainer, cancellationPending As Func(Of Boolean),
+                                 Optional traversalToken As CancellationToken = Nothing)
+        Dim methods = If(modifiers.SeasonPoster, TvSeasonMethods.Images, TvSeasonMethods.Undefined)
+        Dim season = ResolveRequest(Function(token) client.GetTvSeasonAsync(tmdbId, seasonNumber, methods, cancellationToken:=token),
+                                    "Get season artwork", cancellationPending, traversalToken)
+        If season Is Nothing Then
+            logger.Warn("[TMDB_Image] No result for TMDB ID {0}, season {1}", tmdbId, seasonNumber)
+            Return
+        End If
+
+        If modifiers.SeasonPoster AndAlso season.Images?.Posters IsNot Nothing Then
+            For Each image In season.Images.Posters
+                If image Is Nothing Then Continue For
+                images.SeasonPosters.Add(New MediaContainers.Image With {
+                    .Height = image.Height.ToString,
+                    .Likes = 0,
+                    .LongLang = If(String.IsNullOrEmpty(image.Iso_639_1), String.Empty, Localization.Languages.Get_Name_By_Alpha2(image.Iso_639_1)),
+                    .Scraper = "TMDB",
+                    .Season = seasonNumber,
+                    .ShortLang = If(String.IsNullOrEmpty(image.Iso_639_1), String.Empty, image.Iso_639_1),
+                    .URLOriginal = client.Config.Images.BaseUrl & "original" & image.FilePath,
+                    .URLThumb = client.Config.Images.BaseUrl & "w185" & image.FilePath,
+                    .VoteAverage = image.VoteAverage.ToString,
+                    .VoteCount = image.VoteCount,
+                    .Width = image.Width.ToString
+                })
+            Next
+        End If
+
+        If modifiers.EpisodePoster AndAlso season.Episodes IsNot Nothing Then
+            For Each episode In season.Episodes
+                If episode?.StillPath Is Nothing Then Continue For
+                images.EpisodePosters.Add(New MediaContainers.Image With {
+                    .Episode = episode.EpisodeNumber,
+                    .Scraper = "TMDB",
+                    .Season = episode.SeasonNumber,
+                    .URLOriginal = client.Config.Images.BaseUrl & "original" & episode.StillPath,
+                    .URLThumb = client.Config.Images.BaseUrl & "w185" & episode.StillPath
+                })
+            Next
+        End If
+    End Sub
+
     Public Function GetImages_TVEpisode(tmdbID As Integer, iSeason As Integer, iEpisode As Integer, FilteredModifiers As Structures.ScrapeModifiers,
                                          Optional cancellationPending As Func(Of Boolean) = Nothing) As MediaContainers.SearchResultsContainer
         Dim alImagesContainer As New MediaContainers.SearchResultsContainer
+        If Not FilteredModifiers.EpisodePoster Then Return alImagesContainer
         Dim client = _client
 
         Try
@@ -386,7 +398,7 @@ Public Class clsAPITMDB
             End If
 
             'EpisodePoster
-            If FilteredModifiers.EpisodePoster AndAlso Results.Stills IsNot Nothing Then
+            If Results.Stills IsNot Nothing Then
                 For Each tImage In Results.Stills
                     If tImage Is Nothing Then Continue For
                     Dim newImage As New MediaContainers.Image With {

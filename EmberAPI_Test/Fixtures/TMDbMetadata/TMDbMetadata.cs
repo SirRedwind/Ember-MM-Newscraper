@@ -36,6 +36,12 @@ static class TMDbMetadata
         ThreadPool.SetMinThreads(12, 12);
         Check("x86", Environment.Is64BitProcess, false);
 #if !BASELINE
+        if (args.Contains("--artwork-requests") || args.Contains("--artwork-requests-baseline"))
+        {
+            VerifyArtworkRequests(args.Contains("--artwork-requests-baseline"));
+            Console.WriteLine("Passed {0} TMDb artwork request assertions.", assertions);
+            return;
+        }
         if (args.Contains("--artwork"))
         {
             VerifyArtwork();
@@ -764,6 +770,107 @@ static class TMDbMetadata
     }
 
 #if !BASELINE
+    static void VerifyArtworkRequests(bool baseline)
+    {
+        const string catalog = "{\"id\":42,\"posters\":[{\"file_path\":\"/poster.jpg\"}],\"backdrops\":[{\"file_path\":\"/fanart.jpg\"}]}";
+        const string stills = "{\"id\":43,\"stills\":[{\"file_path\":\"/still1.jpg\"},{\"file_path\":\"/still2.jpg\"}]}";
+        using (var server = new Server { Delay = 20 })
+        {
+            server.ArtworkBody = path =>
+            {
+                if (path.Contains("/episode/2/images?")) return stills;
+                if (path.Contains("/season/"))
+                {
+                    int number = int.Parse(path.Split(new[] { "/season/" }, StringSplitOptions.None)[1].Split('?')[0]);
+                    string images = path.Contains("append_to_response=images") ? ",\"images\":" + catalog : "";
+                    return "{\"episodes\":[{\"season_number\":" + number +
+                        ",\"episode_number\":2,\"still_path\":\"/still1.jpg\"}]" + images + "}";
+                }
+                if (!path.Contains("/tv/42?")) return null;
+                string seasons = string.Join(",", Enumerable.Range(0, 13).Select(n => "{\"season_number\":" + n + "}"));
+                return "{\"id\":42,\"seasons\":[" + seasons + "]" +
+                    (path.Contains("append_to_response=images") ? ",\"images\":" + catalog : "") + "}";
+            };
+            var module = new TMDB_Image();
+            var artwork = NewArtwork(server, 2000, 5000);
+            SetArtworkSettings(module, "TV", artwork);
+            artwork.CreateAPI(new TMDB_Image.AddonSettings { APIKey = "fixture" }).GetAwaiter().GetResult();
+            TMDB_Image.ConfigModifier_TV = new Structures.ScrapeModifiers
+                { MainPoster = true, MainFanart = true, SeasonPoster = true, EpisodePoster = true };
+            var show = LookupShow();
+            show.TVShow.UniqueIDs.TMDbId = 42;
+            var season = new Database.DBElement(Enums.ContentType.TVSeason)
+                { TVShow = show.TVShow, TVSeason = new EmberAPI.MediaContainers.SeasonDetails { Season = 6 } };
+            var episode = new Database.DBElement(Enums.ContentType.TVEpisode)
+                { TVShow = show.TVShow, TVEpisode = new EmberAPI.MediaContainers.EpisodeDetails { Season = 6, Episode = 2 } };
+
+            var art = MeasureArtwork(module, server, season, new Structures.ScrapeModifiers { SeasonPoster = true },
+                "Standalone season posters", baseline ? 14 : 1);
+            Check("selected season poster URL", art.SeasonPosters.Single(x => x.Season == 6).URLThumb, "https://images.example/w185/poster.jpg");
+            if (!baseline) Check("only the selected season is present", art.SeasonPosters.Count, 1);
+
+            var seasonMods = new Structures.ScrapeModifiers { SeasonPoster = true, MainFanart = true };
+            season.TVSeason.Season = 0;
+            art = MeasureArtwork(module, server, season, seasonMods, "Specials posters and show fanart", baseline ? 14 : 2);
+            Check("specials poster remains available", art.SeasonPosters.Any(x => x.Season == 0), true);
+            Check("season show backdrop fallback", art.MainFanarts.Single().URLThumb, "https://images.example/w300/fanart.jpg");
+            if (!baseline) Check("specials traversal only visits season zero", art.SeasonPosters.Single().Season, 0);
+
+            season.TVSeason.Season = -1;
+            art = MeasureArtwork(module, server, season, new Structures.ScrapeModifiers { MainPoster = true, SeasonPoster = true },
+                "All Seasons poster fallback", baseline ? 14 : 1);
+            Check("All Seasons still has show poster fallback", art.MainPosters.Single().URLThumb, "https://images.example/w185/poster.jpg");
+            if (!baseline) Check("All Seasons did not traverse regular seasons", art.SeasonPosters.Count, 0);
+
+            art = MeasureArtwork(module, server, episode, new Structures.ScrapeModifiers { MainFanart = true },
+                "Standalone episode fanart only", baseline ? 2 : 1);
+            Check("episode backdrop fallback", art.MainFanarts.Single().URLThumb, "https://images.example/w300/fanart.jpg");
+            Check("fanart-only scrape adds no episode stills", art.EpisodePosters.Count, 0);
+            art = MeasureArtwork(module, server, episode, new Structures.ScrapeModifiers { MainFanart = true, EpisodePoster = true },
+                "Standalone episode stills and fanart", baseline ? 15 : 2);
+            Check("episode still catalog retains both choices", art.EpisodePosters.Select(x => x.URLThumb).SequenceEqual(
+                new[] { "https://images.example/w185/still1.jpg", "https://images.example/w185/still2.jpg" }), true);
+            Check("combined episode scrape retains show fanart", art.MainFanarts.Count, 1);
+
+            art = MeasureArtwork(module, server, show, new Structures.ScrapeModifiers { EpisodePoster = true },
+                "Whole-show episode stills", 14);
+            Check("whole-show stills keep every season in order", art.EpisodePosters.Select(x => x.Season).SequenceEqual(Enumerable.Range(0, 13)), true);
+            Check("only append image catalogs when needed", server.Targets.Count(path => path.Contains("append_to_response=images")), baseline ? 14 : 0);
+            if (baseline) return;
+
+            season.TVSeason.Season = 6;
+            server.ResponseStatus = path => path.Contains("/season/6?") ? "404 Not Found" : null;
+            art = MeasureArtwork(module, server, season, seasonMods, "Missing selected season with show fanart", 2);
+            Check("missing selected season leaves show fanart available", art.SeasonPosters.Count == 0 && art.MainFanarts.Count == 1, true);
+            server.ResponseStatus = null;
+
+            server.Clear();
+            server.ResponseDelay = path => path.Contains("/season/6?") ? 1500 : 0;
+            using (var cancel = new CancellationTokenSource())
+            {
+                var provider = (Interfaces.CancellableArtworkProvider)module;
+                var scrape = Task.Run(() => provider.ScrapeArtwork(ref season, ref art, seasonMods, () => cancel.IsCancellationRequested));
+                Check("selected season request is active", server.Started.Wait(1500), true);
+                cancel.Cancel();
+                Check("selected season cancellation propagates", scrape.GetAwaiter().GetResult().Cancelled, true);
+                Check("cancellation prevents the later show request", server.Targets.Count, 1);
+                Check("cancelled season publishes no artwork", art.SeasonPosters.Count + art.MainFanarts.Count, 0);
+            }
+        }
+    }
+
+    static EmberAPI.MediaContainers.SearchResultsContainer MeasureArtwork(TMDB_Image module, Server server, Database.DBElement item,
+        Structures.ScrapeModifiers modifiers, string label, int expectedRequests)
+    {
+        server.Clear();
+        var art = new EmberAPI.MediaContainers.SearchResultsContainer();
+        var timer = Stopwatch.StartNew();
+        module.Scraper_TV(ref item, ref art, modifiers);
+        Check(label + " request count", server.Targets.Count, expectedRequests);
+        Console.WriteLine("{0}: {1} requests in {2} ms.", label, server.Targets.Count, timer.ElapsedMilliseconds);
+        return art;
+    }
+
     static void VerifyArtwork()
     {
         const string Catalog = "{\"id\":42,\"posters\":[{\"file_path\":\"/poster.jpg\"}],\"backdrops\":[{\"file_path\":\"/fanart.jpg\"}]}";

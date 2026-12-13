@@ -438,14 +438,16 @@ Public Class TMDB_Image
                 If DBTV.TVShow.UniqueIDs.TMDbIdSpecified Then
                     ImagesContainer = _TMDBAPI_TV.GetImages_TVEpisode(DBTV.TVShow.UniqueIDs.TMDbId, DBTV.TVEpisode.Season, DBTV.TVEpisode.Episode, FilteredModifiers, cancellationPending)
                     If FilteredModifiers.MainFanart Then
-                        ImagesContainer.MainFanarts = _TMDBAPI_TV.GetImages_TVShow(DBTV.TVShow.UniqueIDs.TMDbId, FilteredModifiers, Nothing, cancellationPending).MainFanarts
+                        Dim showArtwork As New Structures.ScrapeModifiers With {.MainFanart = True}
+                        ImagesContainer.MainFanarts = _TMDBAPI_TV.GetImages_TVShow(DBTV.TVShow.UniqueIDs.TMDbId, showArtwork, Nothing, cancellationPending).MainFanarts
                     End If
                 Else
                     logger.Trace(String.Concat("[TMDB_Image] [Scraper_TV] [Abort] No TMDB ID exist to search: ", DBTV.TVEpisode.Title))
                 End If
             Case Enums.ContentType.TVSeason
                 If DBTV.TVShow.UniqueIDs.TMDbIdSpecified Then
-                    ImagesContainer = _TMDBAPI_TV.GetImages_TVShow(DBTV.TVShow.UniqueIDs.TMDbId, FilteredModifiers, Nothing, cancellationPending)
+                    ImagesContainer = _TMDBAPI_TV.GetImages_TVShow(DBTV.TVShow.UniqueIDs.TMDbId, FilteredModifiers, Nothing, cancellationPending,
+                                                                  standaloneSeason:=DBTV.TVSeason.Season)
                 Else
                     logger.Trace(String.Concat("[TMDB_Image] [Scraper_TV] [Abort] No TVDB ID exist to search: ", DBTV.TVSeason.Title))
                 End If

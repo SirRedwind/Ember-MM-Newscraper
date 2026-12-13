@@ -4,6 +4,18 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## 1.11.2 x86 TMDb artwork request optimization checkpoint
+
+- Production accepted the optimization on December 12. The log recorded 12 completed TMDb artwork operations in 40–58 ms. Each of two successful standalone season scrapes used two requests, and each of two standalone episode scrapes used one. The session also logged a separate HTTP 404 from the image downloader.
+- At 22:59:18, the *Desperate Housewives* Season 3 metadata scrape reported `No TV Show TMDB ID available`. The provider chain returned no results and the worker cancelled before artwork retrieval. The reason the parent show's TMDb ID was unavailable remains open. [Season metadata guard](../Addons/scraper.TMDB.Data/TMDB_Data.vb#L982)
+- The seventeenth local recovery checkpoint is `fernando-1.11.2-x86-tmdb-artwork-optimization`. All 1,855 files in `EmberMM - Release - x86 - 1.11.2-tmdb-artwork-optimization` match the standard Release x86 output and the accepted production deployment by SHA-256. The copy includes the shipped schema and patches and excludes live profiles, databases, logs and caches.
+
+## December 12 TMDb artwork request optimization
+
+- A standalone season fetches its own artwork and requests show artwork only when needed. Specials use season zero. The All Seasons entry uses the show artwork fallback. Standalone episodes request the full still catalog only when episode posters are enabled and fetch show fanart without traversing seasons.
+- With 13 seasons and a 20 ms loopback delay, standalone season posters dropped from 14 requests in 496 ms to one in 49 ms. Standalone episode stills plus show fanart dropped from 15 requests in 473 ms to two in 60 ms. Whole-show episode stills kept the same 14 requests and omitted 14 unused image catalog appends.
+- The request fixture passed 17 baseline and 26 updated checks. The existing artwork reliability fixture passed all 37 checks. Release x86 built with zero errors and 177 existing warnings. Measurements came from isolated fixtures. [TMDb fixture](../EmberAPI_Test/Fixtures/TMDbMetadata/TMDbMetadata.cs)
+
 ## 1.11.2 x86 TMDb artwork reliability checkpoint
 
 - Production accepted TMDb artwork on December 10. Three artwork clients initialized on each of two launches. Four movie scrapes, one TV show scrape and two standalone episode scrapes logged 20 completed artwork operations in 43–64 ms. A standalone Season 6 scrape for *The Big Bang Theory* logged another 14 completed operations in 49–89 ms.
