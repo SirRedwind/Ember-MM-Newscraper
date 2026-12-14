@@ -498,19 +498,31 @@ Public Class Scraper
         If FilteredOptions.bMainCertifications Then methods = methods Or TMDbLib.Objects.Movies.MovieMethods.Releases
         If FilteredOptions.bMainTrailer Then methods = methods Or TMDbLib.Objects.Movies.MovieMethods.Videos
 
+        Dim client As TMDbLib.Client.TMDbClient
+        Dim englishClient As TMDbLib.Client.TMDbClient
+        Dim apiKey As String
+        SyncLock _initializationLock
+            client = _client
+            englishClient = _clientE
+            apiKey = _addonSettings.APIKey
+        End SyncLock
+        Dim language = client.DefaultLanguage
+        Dim requestCountry = client.DefaultCountry
         Dim result As TMDbLib.Objects.Movies.Movie
         Dim tmdbId As Integer
         If tmdbIdOrImdbId.StartsWith("tt", StringComparison.OrdinalIgnoreCase) Then
-            result = ResolveRequest(Function(token) _client.GetMovieAsync(tmdbIdOrImdbId, methods, cancellationToken:=token), "GetMovie")
+            result = ResolveRequest(Function(token) client.GetMovieAsync(tmdbIdOrImdbId, language, requestCountry, methods, token), "GetMovie")
         ElseIf Integer.TryParse(tmdbIdOrImdbId, tmdbId) Then
-            result = ResolveRequest(Function(token) _client.GetMovieAsync(tmdbId, methods, cancellationToken:=token), "GetMovie")
+            result = ResolveRequest(Function(token) client.GetMovieAsync(tmdbId, language, requestCountry, methods, token), "GetMovie")
         Else
             Return Nothing
         End If
         If result Is Nothing OrElse result.Id <= 0 Then Return Nothing
 
+        Dim englishLanguage = englishClient?.DefaultLanguage
+        Dim englishCountry = englishClient?.DefaultCountry
         Dim fallbackMethods = methods And TMDbLib.Objects.Movies.MovieMethods.Videos
-        Dim fallback = EnglishFallback(Function(token) _clientE.GetMovieAsync(result.Id, fallbackMethods, cancellationToken:=token),
+        Dim fallback = EnglishFallback(Function(token) englishClient.GetMovieAsync(result.Id, englishLanguage, englishCountry, fallbackMethods, token),
                                        "GetMovie (English fallback)")
         Dim nMovie As New MediaContainers.Movie With {.Scrapersource = "TMDB"}
 
@@ -712,11 +724,15 @@ Public Class Scraper
 
         'Trailer
         If FilteredOptions.bMainTrailer Then
+            ThrowIfCancelled()
+            If tmdbId <= 0 OrElse tmdbId = result.Id Then ShareTrailerCatalog(result, apiKey, language, requestCountry)
             Dim nTrailers As New List(Of TMDbLib.Objects.General.Video)
             If If(Result.Videos?.Results?.Count, 0) > 0 Then
                 nTrailers = Result.Videos.Results
-            ElseIf fallback.Value IsNot Nothing AndAlso If(fallback.Value.Videos?.Results?.Count, 0) > 0 Then
-                nTrailers = fallback.Value.Videos.Results
+            Else
+                Dim english = fallback.Value
+                If english?.Id = result.Id Then ShareTrailerCatalog(english, apiKey, englishLanguage, englishCountry)
+                If If(english?.Videos?.Results?.Count, 0) > 0 Then nTrailers = english.Videos.Results
             End If
 
             Dim nTrailer = nTrailers.FirstOrDefault(Function(aTrailer) aTrailer IsNot Nothing AndAlso
@@ -737,6 +753,13 @@ Public Class Scraper
 
         Return nMovie
     End Function
+
+    Private Shared Sub ShareTrailerCatalog(movie As TMDbLib.Objects.Movies.Movie, apiKey As String, language As String, country As String)
+        Dim videos = movie.Videos?.Results
+        If Not String.IsNullOrEmpty(country) OrElse videos Is Nothing OrElse videos.Any(Function(video) video Is Nothing) Then Return
+        TMDbTrailerCatalog.Store(apiKey, movie.Id, language,
+            videos.Select(Function(video) New TMDbTrailerCatalog.Video(video.Site, video.Key, video.Iso_639_1, video.Type)))
+    End Sub
 
     Public Function GetInfo_Movieset(ByVal tmdbId As Integer, ByVal filteredOptions As Structures.ScrapeOptions, ByVal getPoster As Boolean) As MediaContainers.Movieset
         If tmdbId = -1 Then Return Nothing

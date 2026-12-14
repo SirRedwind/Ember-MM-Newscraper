@@ -39,6 +39,7 @@ Public Class dlgMediaFileSelect
     Private _NoDownload As Boolean
     Private _PreferredVideoResolution As Enums.VideoResolution = Enums.VideoResolution.Any
     Private _MediaType As Enums.ModifierType
+    Private _compilingMovieTrailers As Boolean
 
 #End Region 'Fields
 
@@ -61,6 +62,7 @@ Public Class dlgMediaFileSelect
     End Sub
 
     Private Sub Dialog_FormClosing(sender As Object, e As EventArgs) Handles Me.FormClosing
+        If _compilingMovieTrailers AndAlso bwCompileList.IsBusy Then bwCompileList.CancelAsync()
         RemoveHandler MediaFiles.ProgressUpdated, AddressOf DownloadProgressUpdated
     End Sub
 
@@ -212,6 +214,7 @@ Public Class dlgMediaFileSelect
             .WorkerReportsProgress = False,
             .WorkerSupportsCancellation = True
         }
+        _compilingMovieTrailers = _MediaType = Enums.ModifierType.MainTrailer AndAlso _TmpDBElement.ContentType = Enums.ContentType.Movie
         bwCompileList.RunWorkerAsync(New Arguments With {.Type = CompileType.Scrape})
     End Sub
 
@@ -253,7 +256,8 @@ Public Class dlgMediaFileSelect
                         Case Enums.ModifierType.MainTrailer
                             Select Case _TmpDBElement.ContentType
                                 Case Enums.ContentType.Movie
-                                    e.Result = Not ModulesManager.Instance.ScrapeTrailer_Movie(_TmpDBElement, Enums.ModifierType.MainTrailer, _MediaFileList)
+                                    e.Result = Not ModulesManager.Instance.ScrapeTrailer_Movie(_TmpDBElement, Enums.ModifierType.MainTrailer, _MediaFileList,
+                                                                                               Function() bwCompileList.CancellationPending)
                             End Select
                     End Select
                 Case CompileType.YouTubeParse
@@ -279,6 +283,8 @@ Public Class dlgMediaFileSelect
     End Sub
 
     Private Sub bwCompileList_RunWorkerCompleted(ByVal sender As Object, ByVal e As System.ComponentModel.RunWorkerCompletedEventArgs) Handles bwCompileList.RunWorkerCompleted
+        _compilingMovieTrailers = False
+        If IsDisposed OrElse Disposing Then Return
         If Not e.Cancelled Then
             If Convert.ToBoolean(e.Result) AndAlso _MediaFileList.Count > 0 Then
                 dgvMediaFiles.Rows.Clear()

@@ -21,6 +21,7 @@
 Imports EmberAPI
 Imports MetadataScrapeOutcome = EmberAPI.ModulesManager.MetadataScrapeOutcome
 Imports NLog
+Imports System.Drawing.Drawing2D
 Imports System.IO
 Imports System.Reflection
 Imports System.Text.RegularExpressions
@@ -1345,6 +1346,7 @@ Public Class frmMain
         cmnuTrayToolsSortFiles.Text = mnuMainToolsSortFiles.Text
 
         Dim TT As ToolTip = New ToolTip(components)
+        LocalizeInfoPanelButtons(TT)
         mnuScrapeMovies.ToolTipText = Master.eLang.GetString(84, "Scrape/download data from the internet for multiple movies.")
         mnuScrapeMovieSets.ToolTipText = Master.eLang.GetString(1214, "Scrape/download data from the internet for multiple moviesets.")
         mnuScrapeTVShows.ToolTipText = Master.eLang.GetString(1235, "Scrape/download data from the internet for multiple tv shows.")
@@ -10813,6 +10815,38 @@ Public Class frmMain
         End If
     End Sub
 
+    Private Sub LocalizeInfoPanelButtons(toolTip As ToolTip)
+        btnUp.AccessibleName = Master.eLang.GetString(1493, "Expand info panel")
+        btnMid.AccessibleName = Master.eLang.GetString(1494, "Set info panel to medium height")
+        btnDown.AccessibleName = Master.eLang.GetString(1495, "Collapse info panel")
+
+        For Each button In {btnUp, btnMid, btnDown}
+            toolTip.SetToolTip(button, button.AccessibleName)
+        Next
+    End Sub
+
+    Private Sub InfoPanel_Button_Paint(sender As Object, e As PaintEventArgs) Handles btnUp.Paint, btnMid.Paint, btnDown.Paint
+        Dim button = DirectCast(sender, Button)
+        Dim panelHeight As Single = If(button Is btnUp, 9.0F, If(button Is btnMid, 5.0F, 2.0F))
+        Dim scale = button.ClientSize.Height / 22.0F
+        Dim color = If(button.Enabled, button.ForeColor, SystemColors.GrayText)
+        Dim graphics = e.Graphics
+        Dim state = graphics.Save()
+        Try
+            ' Draw the same window outline with a different proportion occupied by the bottom panel.
+            graphics.SmoothingMode = SmoothingMode.AntiAlias
+            graphics.TranslateTransform((button.ClientSize.Width - 14.0F * scale) / 2.0F,
+                                        (button.ClientSize.Height - 12.0F * scale) / 2.0F)
+            graphics.ScaleTransform(scale, scale)
+            Using outline As New Pen(color, 1.25F), panel As New SolidBrush(color)
+                graphics.FillRectangle(panel, 0.5F, 12.0F - panelHeight, 13.0F, panelHeight)
+                graphics.DrawRectangle(outline, 0.0F, 0.0F, 14.0F, 12.0F)
+            End Using
+        Finally
+            graphics.Restore(state)
+        End Try
+    End Sub
+
     Private Sub InfoPanel_Button_Down_Click(ByVal sender As Object, ByVal e As EventArgs) Handles btnDown.Click
         tcMain.Focus()
         Select Case currThemeType
@@ -15561,7 +15595,12 @@ Public Class frmMain
                 If tScrapeItem.ScrapeModifiers.MainTrailer Then
                     bwMovieScraper.ReportProgress(-3, String.Concat(Master.eLang.GetString(574, "Scraping Trailers"), ":"))
                     Dim SearchResults As New List(Of MediaContainers.MediaFile)
-                    If ModulesManager.Instance.ScrapeTrailer_Movie(DBScrapeMovie, Enums.ModifierType.MainTrailer, SearchResults) Then
+                    If ModulesManager.Instance.ScrapeTrailer_Movie(DBScrapeMovie, Enums.ModifierType.MainTrailer, SearchResults,
+                                                                   Function() bwMovieScraper.CancellationPending) Then
+                        Cancelled = True
+                        Exit For
+                    End If
+                    If SearchResults.Count > 0 Then
                         If Args.ScrapeType = Enums.ScrapeType.SingleScrape Then
                             Using dTrailerSelect As New dlgMediaFileSelect(Enums.ModifierType.MainTrailer, True)
                                 If dTrailerSelect.ShowDialog(DBScrapeMovie, SearchResults) = DialogResult.OK Then

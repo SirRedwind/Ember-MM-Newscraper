@@ -7285,8 +7285,6 @@ Partial Class frmMain
         Me.btnMid.Size = New System.Drawing.Size(30, 22)
         Me.btnMid.TabIndex = 37
         Me.btnMid.TabStop = False
-        Me.btnMid.Text = "-"
-        Me.btnMid.TextAlign = System.Drawing.ContentAlignment.TopCenter
         Me.btnMid.UseVisualStyleBackColor = False
         '
         'btnMetaDataRefresh
@@ -7752,8 +7750,6 @@ Partial Class frmMain
         Me.btnDown.Size = New System.Drawing.Size(30, 22)
         Me.btnDown.TabIndex = 6
         Me.btnDown.TabStop = False
-        Me.btnDown.Text = "v"
-        Me.btnDown.TextAlign = System.Drawing.ContentAlignment.TopCenter
         Me.btnDown.UseVisualStyleBackColor = False
         '
         'btnUp
@@ -7767,8 +7763,6 @@ Partial Class frmMain
         Me.btnUp.Size = New System.Drawing.Size(30, 22)
         Me.btnUp.TabIndex = 1
         Me.btnUp.TabStop = False
-        Me.btnUp.Text = "^"
-        Me.btnUp.TextAlign = System.Drawing.ContentAlignment.TopCenter
         Me.btnUp.UseVisualStyleBackColor = False
         '
         'lblInfoPanelHeader

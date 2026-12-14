@@ -18,108 +18,131 @@
 ' # along with Ember Media Manager.  If not, see <http://www.gnu.org/licenses/>. #
 ' ################################################################################
 
+Imports System.Threading
 Imports EmberAPI
 Imports NLog
+Imports TMDbLib.Client
+Imports TMDbLib.Objects.Movies
 
 Public Class clsAPITMDB
+    Private Shared ReadOnly logger As Logger = LogManager.GetCurrentClassLogger()
+    Private ReadOnly _clientLock As New Object
+    Private ReadOnly _createClient As Func(Of String, TMDbClient)
+    Private ReadOnly _requestTimeout As TimeSpan
+    Private _client As TMDbClient
+    Private _clientKey As String
 
-#Region "Fields"
+    Public Sub New()
+        Me.New(Function(key) New TMDbClient(key) With {.MaxRetryCount = 2}, TimeSpan.FromSeconds(8))
+    End Sub
 
-    Shared logger As Logger = LogManager.GetCurrentClassLogger()
+    Friend Sub New(createClient As Func(Of String, TMDbClient), requestTimeout As TimeSpan)
+        _createClient = createClient
+        _requestTimeout = requestTimeout
+    End Sub
 
-    Private _client As TMDbLib.Client.TMDbClient  'preferred language 
-    Private _clientE As TMDbLib.Client.TMDbClient 'english language
-    Private _addonSettings As TMDB_Trailer.AddonSettings
-
-#End Region 'Fields
-
-#Region "Properties"
-
-    Public Property DefaultLanguage As String
-        Get
-            Return _client.DefaultLanguage
-        End Get
-        Set(value As String)
-            _client.DefaultLanguage = value
-        End Set
-    End Property
-
-#End Region 'Properties
-
-#Region "Methods"
-
-    Public Async Function CreateAPI(ByVal addonSettings As TMDB_Trailer.AddonSettings) As Task
-        Try
-            _addonSettings = addonSettings
-
-            _client = New TMDbLib.Client.TMDbClient(_addonSettings.APIKey)
-            Await _client.GetConfigAsync()
-            _client.MaxRetryCount = 2
-            logger.Trace("[TMDB_Trailer] [CreateAPI] Client created")
-
-            If _addonSettings.FallBackEng Then
-                _clientE = New TMDbLib.Client.TMDbClient(_addonSettings.APIKey)
-                Await _clientE.GetConfigAsync()
-                _clientE.DefaultLanguage = "en-US"
-                _clientE.MaxRetryCount = 2
-                logger.Trace("[TMDB_Trailer] [CreateAPI] Client-EN created")
-            Else
-                _clientE = _client
-                logger.Trace("[TMDB_Trailer] [CreateAPI] Client-EN = Client")
+    Private Function GetClient(apiKey As String) As TMDbClient
+        SyncLock _clientLock
+            If _client Is Nothing OrElse Not String.Equals(_clientKey, apiKey, StringComparison.Ordinal) Then
+                _client = _createClient(apiKey)
+                _clientKey = apiKey
             End If
-        Catch ex As Exception
-            logger.Error(String.Format("[TMDB_Trailer] [CreateAPI] [Error] {0}", ex.Message))
+            Return _client
+        End SyncLock
+    End Function
+
+    Public Function GetTrailers(ByRef tmdbId As Integer, imdbId As String, language As String,
+                                settings As TMDB_Trailer.AddonSettings, cancellationPending As Func(Of Boolean)) As List(Of MediaContainers.MediaFile)
+        Dim trailers As New List(Of MediaContainers.MediaFile)
+        Dim catalog = GetCatalog(tmdbId, imdbId, language, settings, cancellationPending)
+        If catalog Is Nothing Then Return trailers
+
+        For Each video In catalog
+            ThrowIfCancelled(cancellationPending)
+            If video.Site <> "YouTube" OrElse String.IsNullOrEmpty(video.Key) Then Continue For
+            Dim trailer = YouTube.Scraper.GetVideoDetails(video.Key)
+            ThrowIfCancelled(cancellationPending)
+            If trailer IsNot Nothing Then
+                trailer.LongLanguage = If(String.IsNullOrEmpty(video.Language), String.Empty, Localization.Languages.Get_Name_By_Alpha2(video.Language))
+                trailer.Scraper = "TMDb"
+                trailer.Language = If(video.Language, String.Empty)
+                trailer.VideoType = GetVideoType(video.Type)
+                trailers.Add(trailer)
+            End If
+        Next
+        Return trailers
+    End Function
+
+    Friend Function GetCatalog(ByRef tmdbId As Integer, imdbId As String, language As String,
+                               settings As TMDB_Trailer.AddonSettings,
+                               cancellationPending As Func(Of Boolean)) As IReadOnlyList(Of TMDbTrailerCatalog.Video)
+        ThrowIfCancelled(cancellationPending)
+        If (tmdbId <= 0 AndAlso String.IsNullOrEmpty(imdbId)) OrElse String.IsNullOrWhiteSpace(settings.APIKey) Then Return Nothing
+
+        Dim elapsed = Stopwatch.StartNew()
+        Dim requestCount As Integer
+        Dim catalog As IReadOnlyList(Of TMDbTrailerCatalog.Video) = Nothing
+        Dim preferredLanguage = If(String.IsNullOrEmpty(language), TMDbTrailerCatalog.DefaultLanguage, language)
+        Try
+            catalog = ReadCatalog(tmdbId, imdbId, preferredLanguage, settings.APIKey, cancellationPending, requestCount)
+            If If(catalog?.Count, 0) = 0 AndAlso settings.FallBackEng AndAlso
+                Not String.Equals(preferredLanguage, TMDbTrailerCatalog.DefaultLanguage, StringComparison.OrdinalIgnoreCase) Then
+                catalog = ReadCatalog(tmdbId, imdbId, TMDbTrailerCatalog.DefaultLanguage, settings.APIKey, cancellationPending, requestCount)
+            End If
+            ThrowIfCancelled(cancellationPending)
+            Return catalog
+        Finally
+            logger.Trace("[TMDB_Trailer] Catalog movieId={0}; requests={1}; candidates={2}; elapsedMs={3}",
+                         tmdbId, requestCount, If(catalog?.Count, 0), elapsed.ElapsedMilliseconds)
         End Try
     End Function
 
-    Public Function GetTrailers(ByVal tmdbID As Integer) As List(Of MediaContainers.MediaFile)
-        Dim alTrailers As New List(Of MediaContainers.MediaFile)
-        Dim trailers As TMDbLib.Objects.General.ResultContainer(Of TMDbLib.Objects.General.Video)
+    Private Function ReadCatalog(ByRef tmdbId As Integer, imdbId As String, language As String, apiKey As String,
+                                 cancellationPending As Func(Of Boolean), ByRef requestCount As Integer) As IReadOnlyList(Of TMDbTrailerCatalog.Video)
+        ThrowIfCancelled(cancellationPending)
+        Dim cached = TMDbTrailerCatalog.Read(apiKey, tmdbId, language)
+        If cached IsNot Nothing Then Return cached
 
-        If tmdbID = -1 Then Return alTrailers
+        Dim requestedId = tmdbId
+        Dim result As Movie
+        Using deadline As New CancellationTokenSource(_requestTimeout)
+            Dim token = deadline.Token
+            Try
+                Dim client = GetClient(apiKey)
+                requestCount += 1
+                ' Keep the same appended response and language semantics as the metadata request.
+                Dim pending = Task.Run(Function() If(requestedId > 0,
+                    client.GetMovieAsync(requestedId, language, Nothing, MovieMethods.Videos, token),
+                    client.GetMovieAsync(imdbId, language, Nothing, MovieMethods.Videos, token)), token)
+                While Task.WaitAny({pending}, 50, token) = -1
+                    If If(cancellationPending?.Invoke(), False) Then deadline.Cancel()
+                End While
+                ThrowIfCancelled(cancellationPending)
+                token.ThrowIfCancellationRequested()
+                result = pending.GetAwaiter().GetResult()
+            Catch ex As Exception
+                ThrowIfCancelled(cancellationPending)
+                Dim reason = If(deadline.IsCancellationRequested, "request deadline exceeded", ex.GetBaseException().GetType().Name)
+                logger.Warn("[TMDB_Trailer] Video catalog request failed: {0}", reason)
+                Return Nothing
+            End Try
+        End Using
 
-        Dim APIResult As Task(Of TMDbLib.Objects.Movies.Movie)
-        APIResult = Task.Run(Function() _client.GetMovieAsync(tmdbID, TMDbLib.Objects.Movies.MovieMethods.Videos))
-
-        trailers = APIResult.Result.Videos
-        If trailers Is Nothing OrElse trailers.Results Is Nothing OrElse trailers.Results.Count = 0 AndAlso _addonSettings.FallBackEng Then
-            APIResult = Task.Run(Function() _clientE.GetMovieAsync(tmdbID, TMDbLib.Objects.Movies.MovieMethods.Videos))
-            trailers = APIResult.Result.Videos
-            If trailers Is Nothing OrElse trailers.Results Is Nothing OrElse trailers.Results.Count = 0 Then
-                Return alTrailers
-            End If
-        End If
-        If trailers IsNot Nothing AndAlso trailers.Results IsNot Nothing Then
-            For Each Video As TMDbLib.Objects.General.Video In trailers.Results.Where(Function(f) f.Site = "YouTube")
-                Dim nTrailer = YouTube.Scraper.GetVideoDetails(Video.Key)
-                If nTrailer IsNot Nothing Then
-                    nTrailer.LongLanguage = If(String.IsNullOrEmpty(Video.Iso_639_1), String.Empty, Localization.Languages.Get_Name_By_Alpha2(Video.Iso_639_1))
-                    nTrailer.Scraper = "TMDb"
-                    nTrailer.Language = If(String.IsNullOrEmpty(Video.Iso_639_1), String.Empty, Video.Iso_639_1)
-                    nTrailer.VideoType = GetVideoType(Video.Type)
-                    alTrailers.Add(nTrailer)
-                End If
-            Next
-        End If
-
-        Return alTrailers
+        If result Is Nothing OrElse result.Id <= 0 OrElse (requestedId > 0 AndAlso result.Id <> requestedId) Then Return Nothing
+        tmdbId = result.Id
+        Dim videos = result.Videos?.Results
+        If videos Is Nothing OrElse videos.Any(Function(video) video Is Nothing) Then Return Nothing
+        ThrowIfCancelled(cancellationPending)
+        Return TMDbTrailerCatalog.Store(apiKey, tmdbId, language,
+            videos.Select(Function(video) New TMDbTrailerCatalog.Video(video.Site, video.Key, video.Iso_639_1, video.Type)))
     End Function
 
-    Private Function GetVideoQuality(ByRef Size As Integer) As Enums.VideoResolution
-        Select Case Size
-            Case 1080
-                Return Enums.VideoResolution.HD1080p
-            Case 720
-                Return Enums.VideoResolution.HD720p
-            Case 480
-                Return Enums.VideoResolution.HQ480p
-            Case Else
-                Return Enums.VideoResolution.Any
-        End Select
-    End Function
+    Private Shared Sub ThrowIfCancelled(cancellationPending As Func(Of Boolean))
+        If If(cancellationPending?.Invoke(), False) Then Throw New OperationCanceledException()
+    End Sub
 
-    Private Function GetVideoType(ByRef Type As String) As Enums.VideoType
-        Select Case Type.ToLower
+    Private Shared Function GetVideoType(type As String) As Enums.VideoType
+        Select Case If(type, String.Empty).ToLowerInvariant()
             Case "clip"
                 Return Enums.VideoType.Clip
             Case "featurette"
@@ -132,7 +155,4 @@ Public Class clsAPITMDB
                 Return Enums.VideoType.Any
         End Select
     End Function
-
-#End Region 'Methods
-
 End Class

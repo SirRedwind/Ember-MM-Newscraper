@@ -4,6 +4,41 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## 1.11.2 x86 Info panel and TMDb trailer catalog checkpoint
+
+- Production acceptance of the Info panel icons was reported on December 14. The 129 isolated WinForms checks cover the three height transitions, disabled states, tooltips, accessibility names, and rendering at sizes equivalent to 100%, 125%, 150%, and 200% Windows scaling. The production log does not record display scaling or accessibility checks.
+- The December 14 production log confirms the enabled TMDb trailer add-on returned 23 candidates in 94 ms with one request, then returned the same candidate count in 0 ms with zero requests. A second movie returned 20 candidates in 64 ms with one request. English fallback, metadata reuse, expiry, and active cancellation were covered in fixtures. The subsequent VideoLibrary bot-check failure occurred during YouTube stream resolution after the successful TMDb catalog lookup.
+- The twenty-fifth local recovery checkpoint is `fernando-1.11.2-x86-tmdb-trailer-catalog`. All 1,855 files in the portable copy match both the standard output and the accepted production deployment by SHA-256. The portable copy excludes live profiles, logs, databases, and caches.
+
+## December 14 Info panel controls and TMDb production test setup
+
+- The three info panel controls now show window icons with expanded, medium, and collapsed lower panes, in that order. Their tooltips and accessible names describe the height each selects. The controls retain their original placement, click handlers, and disabled state for the current height.
+- The isolated x86 WinForms fixture rendered all three disabled states at sizes equivalent to Windows scaling of 100%, 125%, 150%, and 200%. It also checked the click transitions, accessibility names, and tooltips. The session stayed at 100% system scaling. [Info panel fixture](../EmberAPI_Test/Fixtures/InfoPanel/InfoPanel.cs)
+- The three reported production trailer attempts stopped with **No scrapers enabled**. The trailer coordinator emits that warning when there are zero enabled movie trailer modules, before calling any provider. Enable **TMDB** under **Edit → Settings → Movies → Scrapers - Trailers → TMDB → Enabled**, then click **OK**. Keep the embedded API key unless a valid custom key is already configured. Select **Fallback to english** only for the fallback test.
+- To test trailer retrieval directly, right-click a movie with a known TMDb ID and choose **Edit Movie → Other → Trailer**. Click the leftmost icon in the Trailer button row to open the picker, then click **Scrape**. Confirm the trace includes `[ScrapeTrailer_Movie] [Using] TMDB_Trailer` and a `[TMDB_Trailer] Catalog` entry. Check for TMDb candidates in the picker and repeat within five minutes to verify the warm lookup. The picker can be cancelled without saving a trailer.
+- To test reuse during a metadata scrape, also enable **TMDB** and its **Trailer** field under **Movies → Scrapers - Data → TMDB**. In **Movies → Scrapers - Data → Scraper Fields - Global**, enable **Trailer** and **also use Trailer Scrapers**. Click **OK**, then right-click the movie and choose **(Re)Scrape Single Data Field → Trailer**. The metadata request can supply the trailer provider's catalog when movie ID, language, and API key match. The scraper behavior and defaults are unchanged. Production acceptance remains pending.
+- Release x86 built with zero errors and seven existing Kodi warnings. All 1,855 files in the standard package passed SHA-256 verification. The package contains the updated application and English translation plus rebuilt binaries for the existing EmberAPI and two TMDb add-ons. The TMDb trailer fixture passed all 60 checks again.
+
+## December 14 TMDb trailer catalog reliability and reuse
+
+- Each TMDb trailer catalog request has an eight-second deadline, including SDK retries. Movie-worker cancellation and closing the trailer picker during a provider search cancel the active TMDb transfer. The trailer add-on uses one client per current credential, skips image configuration, and retrieves the ID and videos together for IMDb-only movies.
+- The metadata and trailer modules share complete, ordered video lists for five minutes, up to 128 entries keyed by movie ID, language, and API credential. A valid empty list is reusable. Failed, malformed, and cancelled requests remain retryable. English fallback still requires an empty or unavailable preferred catalog and the existing **Fallback to english** setting. An unspecified language uses US English. A regional language remains eligible for a separate US English lookup. YouTube stream resolution and other provider binaries are unchanged. [TMDb movie details](https://developer.themoviedb.org/reference/movie-details) · [TMDb appended responses](https://developer.themoviedb.org/docs/append-to-response)
+- The loopback comparison used the MediaInfo reuse checkpoint and the new x86 build, with an 85 ms delay per response. Times cover TMDb catalog work and exclude stream resolution.
+
+| Loopback scenario | Previous requests / time | Updated requests / time |
+| --- | ---: | ---: |
+| Trailer initialization plus first localized catalog | 3 / 495 ms | 1 / 263 ms |
+| Repeat localized catalog | 1 / 99 ms | 0 / <1 ms |
+| Cold localized catalog with English fallback | 2 / 188 ms | 2 / 185 ms |
+| Repeat localized catalog with English fallback | 2 / 191 ms | 0 / <1 ms |
+| Empty US English catalog with fallback enabled | 2 / 187 ms | 1 / 92 ms |
+| Trailer after compatible metadata | 1 / 97 ms | 0 / <1 ms |
+
+- The x86 fixture passed 60 assertions, including ordering, credential and language isolation, expiry, eviction, IMDb-only lookup, reuse of metadata's English fallback, and retry after failure. A stalled response hit the fixture deadline and completed English fallback in 386 ms. Cancellation through the trailer coordinator closed the active socket in 63 ms. The existing TMDb metadata suite failed at the TV episode request-start assertion on both builds. [Trailer fixture](../EmberAPI_Test/Fixtures/TMDbTrailer/TMDbTrailer.cs)
+- Live TMDb checks returned identical ordered catalogs for English, French, Icelandic, and default-language requests. The previous cold calls took 33–73 ms, and the updated cold calls took 31–80 ms. Warm reads took under 1 ms and made zero requests. Live Icelandic-to-English fallback for *Interstellar* returned 45 candidates.
+- Release x86 built with zero errors. All 1,855 standard output files were SHA-256 verified. The application, EmberAPI, and two TMDb add-on DLLs are the four changed binaries. The remaining files match the accepted MediaInfo reuse checkpoint.
+- Production acceptance is pending. With the TMDb movie trailer scraper enabled, exercise the standalone picker and a normal movie scrape, including a repeat within five minutes. Enable the Trailer field in TMDb movie metadata and in the global movie fields, then repeat with **also use Trailer Scrapers** enabled to verify metadata reuse. Test one non-English movie with English fallback on and off, one IMDb-only movie, cancellation during TMDb retrieval, and the normal trailer selection and playback path. Compare catalog request counts and elapsed times in the trace log.
+
 ## 1.11.2 x86 MediaInfo reuse checkpoint
 
 - Production accepted MediaInfo reuse on December 14. The first Game of Thrones scrape scanned all 73 NAS episodes successfully. The repeat launched zero parsers and reused all 73 results. Both completed the show save without MediaInfo failures in the log.

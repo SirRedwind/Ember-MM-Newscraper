@@ -1580,4 +1580,7 @@
   <string name="1490">Cleaning</string>
   <string name="1491">Delete history from a specific date</string>
   <string name="1492">Delete history for a particular timespan</string>
+  <string name="1493">Expand info panel</string>
+  <string name="1494">Set info panel to medium height</string>
+  <string name="1495">Collapse info panel</string>
 </resources>

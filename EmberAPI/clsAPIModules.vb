@@ -1048,7 +1048,9 @@ Public Class ModulesManager
                 If (Not requireMetadataProvider OrElse ScrapedList.Count > 0) AndAlso
                     ScrapeOptions.bMainTrailer AndAlso Master.eSettings.MovieScraperTrailerFromTrailerScrapers Then
                     Dim nTrailerList As New List(Of MediaContainers.MediaFile)
-                    Instance.ScrapeTrailer_Movie(oDBMovie, Enums.ModifierType.MainTrailer, nTrailerList)
+                    If Instance.ScrapeTrailer_Movie(oDBMovie, Enums.ModifierType.MainTrailer, nTrailerList, cancellationPending) Then
+                        Return MetadataScrapeOutcome.Cancelled
+                    End If
                     If nTrailerList IsNot Nothing Then
                         Dim newPreferredTrailer As New MediaContainers.MediaFile
                         If MediaFiles.GetPreferredMovieTrailer(nTrailerList, newPreferredTrailer) Then
@@ -1810,11 +1812,18 @@ Public Class ModulesManager
     ''' <returns><c>True</c> if one of the scrapers was cancelled</returns>
     ''' <remarks></remarks>
     Public Function ScrapeTrailer_Movie(ByRef DBElement As Database.DBElement, ByVal Type As Enums.ModifierType, ByRef TrailerList As List(Of MediaContainers.MediaFile)) As Boolean
+        Return ScrapeTrailer_Movie(DBElement, Type, TrailerList, Nothing)
+    End Function
+
+    Public Function ScrapeTrailer_Movie(ByRef DBElement As Database.DBElement, ByVal Type As Enums.ModifierType,
+                                        ByRef TrailerList As List(Of MediaContainers.MediaFile),
+                                        cancellationPending As Func(Of Boolean)) As Boolean
         logger.Trace(String.Format("[ModulesManager] [ScrapeTrailer_Movie] [Start] {0}", DBElement.Filename))
         Dim modules As IEnumerable(Of _externalScraperModuleClass_Trailer_Movie) = externalScrapersModules_Trailer_Movie.Where(Function(e) e.ProcessorModule.ScraperEnabled).OrderBy(Function(e) e.ModuleOrder)
         Dim ret As Interfaces.ModuleResult
 
         While Not ModulesLoaded
+            If If(cancellationPending?.Invoke(), False) Then Return True
             Application.DoEvents()
         End While
 
@@ -1822,22 +1831,31 @@ Public Class ModulesManager
             logger.Warn("[ModulesManager] [ScrapeTrailer_Movie] [Abort] No scrapers enabled")
         Else
             For Each _externalScraperModule As _externalScraperModuleClass_Trailer_Movie In modules
-                logger.Trace(String.Format("[ModulesManager] [ScrapeTrailer_Movie] [Using] {0}", _externalScraperModule.ProcessorModule.ModuleName))
-                AddHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_Movie
+                If If(cancellationPending?.Invoke(), False) Then Return True
+                Dim provider = _externalScraperModule.ProcessorModule
+                Dim cancellable = TryCast(provider, Interfaces.CancellableMovieTrailerProvider)
+                logger.Trace(String.Format("[ModulesManager] [ScrapeTrailer_Movie] [Using] {0}", provider.ModuleName))
                 Dim aList As New List(Of MediaContainers.MediaFile)
-                ret = _externalScraperModule.ProcessorModule.Scraper(DBElement, Type, aList)
+                AddHandler provider.ScraperEvent, AddressOf Handler_ScraperEvent_Movie
+                Try
+                    ret = If(cancellable IsNot Nothing AndAlso cancellationPending IsNot Nothing,
+                             cancellable.ScrapeMovieTrailers(DBElement, Type, aList, cancellationPending),
+                             provider.Scraper(DBElement, Type, aList))
+                Finally
+                    RemoveHandler provider.ScraperEvent, AddressOf Handler_ScraperEvent_Movie
+                End Try
+                If ret.Cancelled OrElse If(cancellationPending?.Invoke(), False) Then Return True
                 If aList IsNot Nothing Then
                     For Each tItem In aList
                         tItem.Streams.BuildStreamVariants()
                     Next
                     TrailerList.AddRange(aList)
                 End If
-                RemoveHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_Movie
                 If ret.breakChain Then Exit For
             Next
         End If
         logger.Trace(String.Format("[ModulesManager] [ScrapeTrailer_Movie] [Done] {0}", DBElement.Filename))
-        Return ret.Cancelled
+        Return If(cancellationPending?.Invoke(), False)
     End Function
 
     Function ScraperWithCapabilityAnyEnabled_Image_Movie(ByVal ImageType As Enums.ModifierType) As Boolean

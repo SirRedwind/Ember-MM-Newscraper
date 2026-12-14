@@ -35,6 +35,7 @@ The current local release line is **1.11.2 x86 / .NET Framework 4.8**. The [deve
 - IMDb can return an empty HTTP 202 AWS WAF challenge. Ember reports terminal retrieval failures and continues when another provider is enabled. Successful live IMDb extraction and production IMDb TV workflows remain unverified, including the earlier KISStory and Get Smart S01E08/S01E09 cases.
 - Artwork download errors, including TVDB actor-image HTTP 403, remain open. NAS permissions were corrected in production. Handling failed filesystem writes remains a separate reliability task.
 - Review the remaining build warnings and dormant Kodi listener concerns in focused changes. Keep x86 as the validated deployment until native dependencies and modules are verified for any alternative architecture.
+- Production accepted the Info panel icons and TMDb trailer catalog optimization. The twenty-fifth checkpoint, `fernando-1.11.2-x86-tmdb-trailer-catalog`, preserves the accepted build. Metadata reuse, fallback, cancellation and alternate DPI sizes were verified in fixtures. YouTube stream resolution remains a separate issue.
 
 ## Planned enhancements
 
@@ -46,3 +47,4 @@ The current local release line is **1.11.2 x86 / .NET Framework 4.8**. The [deve
 - Move TV show saving to a serialized background writer with progress and cancellation boundaries. Address the user's feedback that bottom-right progress messages are difficult to notice.
 - Further IMDb modernization, including additional JSON fields, search and episode mapping, and alternate retrieval. Revisit licensed access if IMDb plot or outline becomes a requirement. [IMDb transport investigation](IMDB-SCRAPER-EVOLUTION.md#december-8-transport-follow-up)
 - Resume parallel metadata scraping after the participating providers pass individual reliability and performance validation. Keep the existing OMDb/OFDb pilot opt-in. Use confirmed identities, bounded concurrency, private request state, and configured merge order when evaluating any new pair.
+- Evaluate YouTube stream resolution and the remaining trailer providers as separate changes after TMDb trailer production acceptance.

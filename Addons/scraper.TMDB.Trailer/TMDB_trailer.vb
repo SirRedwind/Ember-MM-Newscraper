@@ -23,6 +23,7 @@ Imports NLog
 
 Public Class TMDB_Trailer
     Implements Interfaces.ScraperModule_Trailer_Movie
+    Implements Interfaces.CancellableMovieTrailerProvider
 
 
 #Region "Fields"
@@ -36,7 +37,7 @@ Public Class TMDB_Trailer
     Private _Name As String = "TMDB_Trailer"
     Private _ScraperEnabled As Boolean = False
     Private _setup As frmSettingsHolder
-    Private _TMDBAPI As New clsAPITMDB
+    Private ReadOnly _TMDBAPI As New clsAPITMDB
 
     Private Const _strAPIKey As String = "44810eefccd9cb1fa1d57e7b0d67b08d"
 
@@ -71,9 +72,6 @@ Public Class TMDB_Trailer
         End Get
         Set(ByVal value As Boolean)
             _ScraperEnabled = value
-            If _ScraperEnabled Then
-                Task.Run(Function() _TMDBAPI.CreateAPI(_SpecialSettings))
-            End If
         End Set
     End Property
 
@@ -132,26 +130,29 @@ Public Class TMDB_Trailer
     Sub LoadSettings()
 
         ConfigScrapeModifiers.MainTrailer = AdvancedSettings.GetBooleanSetting("DoTrailer", True)
-        _SpecialSettings.APIKey = If(String.IsNullOrEmpty(strPrivateAPIKey), "44810eefccd9cb1fa1d57e7b0d67b08d", strPrivateAPIKey)
-        _SpecialSettings.FallBackEng = AdvancedSettings.GetBooleanSetting("FallBackEn", False)
-        strPrivateAPIKey = AdvancedSettings.GetSetting("TMDBAPIKey", "")
+        strPrivateAPIKey = AdvancedSettings.GetSetting("TMDBAPIKey", "").Trim()
+        _SpecialSettings = New AddonSettings With {
+            .APIKey = If(String.IsNullOrEmpty(strPrivateAPIKey), _strAPIKey, strPrivateAPIKey),
+            .FallBackEng = AdvancedSettings.GetBooleanSetting("FallBackEn", False)
+        }
 
     End Sub
 
     Function Scraper_Movie(ByRef oDBElement As Database.DBElement, ByVal Type As Enums.ModifierType, ByRef TrailerList As List(Of MediaContainers.MediaFile)) As Interfaces.ModuleResult Implements Interfaces.ScraperModule_Trailer_Movie.Scraper
-        logger.Trace("[TMDB_Trailer] [Scraper_Movie] [Start]")
+        Return ScrapeMovieTrailers(oDBElement, Type, TrailerList, Nothing)
+    End Function
 
-        _TMDBAPI.DefaultLanguage = oDBElement.Language
-
-        If Not oDBElement.Movie.UniqueIDs.TMDbIdSpecified AndAlso oDBElement.Movie.UniqueIDs.IMDbIdSpecified Then
-            oDBElement.Movie.UniqueIDs.TMDbId = ModulesManager.Instance.GetMovieTMDbIdByIMDbId(oDBElement.Movie.UniqueIDs.IMDbId)
-        End If
-
-        If oDBElement.Movie.UniqueIDs.TMDbIdSpecified Then
-            TrailerList = _TMDBAPI.GetTrailers(oDBElement.Movie.UniqueIDs.TMDbId)
-        End If
-
-        logger.Trace("[TMDB_Trailer] [Scraper_Movie] [Done]")
+    Private Function ScrapeMovieTrailers(ByRef movie As Database.DBElement, type As Enums.ModifierType,
+                                       ByRef trailers As List(Of MediaContainers.MediaFile),
+                                       cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult Implements Interfaces.CancellableMovieTrailerProvider.ScrapeMovieTrailers
+        Dim ids = movie.Movie.UniqueIDs
+        Dim tmdbId = ids.TMDbId
+        Try
+            trailers = _TMDBAPI.GetTrailers(tmdbId, ids.IMDbId, movie.Language, _SpecialSettings, cancellationPending)
+            If tmdbId > 0 AndAlso Not ids.TMDbIdSpecified Then ids.TMDbId = tmdbId
+        Catch ex As OperationCanceledException When If(cancellationPending?.Invoke(), False)
+            Return New Interfaces.ModuleResult With {.Cancelled = True}
+        End Try
         Return New Interfaces.ModuleResult With {.breakChain = False}
     End Function
 
@@ -164,16 +165,13 @@ Public Class TMDB_Trailer
     End Sub
 
     Sub SaveSetupScraper(ByVal DoDispose As Boolean) Implements Interfaces.ScraperModule_Trailer_Movie.SaveSetupScraper
-        _SpecialSettings.FallBackEng = _setup.chkFallBackEng.Checked
-
-        Dim bAPIKeyChanged = Not strPrivateAPIKey = _setup.txtApiKey.Text.Trim
         strPrivateAPIKey = _setup.txtApiKey.Text.Trim
-        _SpecialSettings.FallBackEng = _setup.chkFallBackEng.Checked
-        _SpecialSettings.APIKey = If(String.IsNullOrEmpty(strPrivateAPIKey), _strAPIKey, strPrivateAPIKey)
+        _SpecialSettings = New AddonSettings With {
+            .APIKey = If(String.IsNullOrEmpty(strPrivateAPIKey), _strAPIKey, strPrivateAPIKey),
+            .FallBackEng = _setup.chkFallBackEng.Checked
+        }
 
         SaveSettings()
-
-        If bAPIKeyChanged Then Task.Run(Function() _TMDBAPI.CreateAPI(_SpecialSettings))
 
         If DoDispose Then
             RemoveHandler _setup.SetupScraperChanged, AddressOf Handle_SetupScraperChanged
@@ -195,7 +193,6 @@ Public Class TMDB_Trailer
 
 #Region "Fields"
         Dim APIKey As String
-        Dim PrefLanguage As String
         Dim FallBackEng As Boolean
 #End Region 'Fields
 
