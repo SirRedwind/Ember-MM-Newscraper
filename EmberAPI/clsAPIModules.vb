@@ -65,6 +65,11 @@ Public Class ModulesManager
     Private Shared ReadOnly MovieMetadataPilotLock As New Object
 
     Private moduleLocation As String = Path.Combine(Functions.AppPath, "Modules")
+    Private Shared ReadOnly RetiredTrailerAssemblies As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {
+        "scraper.Trailer.Apple",
+        "scraper.Trailer.Davestrailerpage",
+        "scraper.Trailer.VideobusterDE"
+    }
 
     Friend WithEvents bwLoadModules As New System.ComponentModel.BackgroundWorker
 
@@ -277,9 +282,13 @@ Public Class ModulesManager
         If Directory.Exists(moduleLocation) Then
             'add each .dll file to AssemblyList
             For Each inDir In Directory.GetDirectories(moduleLocation)
+                If RetiredTrailerAssemblies.Contains(Path.GetFileName(inDir)) Then Continue For
                 For Each inFile As String In Directory.GetFiles(inDir, "*.dll")
+                    If RetiredTrailerAssemblies.Contains(Path.GetFileNameWithoutExtension(inFile)) Then Continue For
                     Dim nAssembly As Reflection.Assembly = Reflection.Assembly.LoadFile(inFile)
-                    AssemblyList.Add(New AssemblyListItem With {.Assembly = nAssembly, .AssemblyName = nAssembly.GetName.Name, .AssemblyVersion = nAssembly.GetName().Version})
+                    Dim identity = nAssembly.GetName()
+                    If RetiredTrailerAssemblies.Contains(identity.Name) Then Continue For
+                    AssemblyList.Add(New AssemblyListItem With {.Assembly = nAssembly, .AssemblyName = identity.Name, .AssemblyVersion = identity.Version})
                 Next
             Next
 
@@ -623,7 +632,9 @@ Public Class ModulesManager
             If Not ThemeScraperAnyEnabled_Movie AndAlso Not ThemeScraperFound_Movie Then
                 SetScraperEnable_Theme_Movie("scraper.Theme.TelevisionTunes", True)
             End If
-            If Not TrailerScraperAnyEnabled_Movie AndAlso Not TrailerScraperFound_Movie Then
+            If Not TrailerScraperAnyEnabled_Movie AndAlso Not TrailerScraperFound_Movie AndAlso
+                Not Master.eSettings.EmberModules.Any(Function(item) item.ContentType = Enums.ContentType.Movie AndAlso
+                                                                     RetiredTrailerAssemblies.Contains(item.AssemblyName)) Then
                 SetScraperEnable_Trailer_Movie("scraper.Trailer.TMDB", True)
             End If
             If Not DataScraperAnyEnabled_MovieSet AndAlso Not DataScraperFound_MovieSet Then
@@ -831,11 +842,12 @@ Public Class ModulesManager
     End Function
 
     Public Sub SaveSettings()
-        Dim tmpForXML As New List(Of _XMLEmberModuleClass)
-
         While Not ModulesLoaded
             Application.DoEvents()
         End While
+
+        ' Preserve old provider preferences for rollback, although retired add-ons never register.
+        Dim tmpForXML = Master.eSettings.EmberModules.Where(Function(item) RetiredTrailerAssemblies.Contains(item.AssemblyName)).ToList()
 
         For Each _externalProcessorModule As _externalGenericModuleClass In externalGenericModules
             Dim t As New _XMLEmberModuleClass

@@ -38,6 +38,7 @@ The current local release line is **1.11.2 x86 / .NET Framework 4.8**. The [deve
 - Artwork download errors, including TVDB actor-image HTTP 403, remain open. NAS permissions were corrected in production. Handling failed filesystem writes remains a separate reliability task.
 - Review the remaining build warnings and dormant Kodi listener concerns in focused changes. Keep x86 as the validated deployment until native dependencies and modules are verified for any alternative architecture.
 - YouTube browser playback and direct downloads remain unverified in production. The isolated live test verified link-only search results, and fixtures covered NFO link selection, selected-stream handling, and cancellation.
+- Production accepted the retirement of Apple, Dave's Trailer Page, and VideobusterDE. The twenty-eighth checkpoint, `fernando-1.11.2-x86-trailer-provider-retirement`, preserves the verified release. Stale module rejection and configuration retention passed x86 fixtures.
 - Production accepted TelevisionTunes TV theme discovery, alternate-title matching, and cache reuse. The twenty-seventh checkpoint, `fernando-1.11.2-x86-televisiontunes`, preserves that build. Both MP3 paths passed isolated live tests. Production file saving, playback, and movie-theme retrieval remain unverified.
 
 ## Planned enhancements
