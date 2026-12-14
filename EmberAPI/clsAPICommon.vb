@@ -1703,6 +1703,7 @@ Public Class Structures
         Dim AllSeasonsLandscape As Boolean
         Dim AllSeasonsPoster As Boolean
         Dim DoSearch As Boolean
+        Dim ForceMediaInfo As Boolean
         Dim EpisodeActorThumbs As Boolean
         Dim EpisodeFanart As Boolean
         Dim EpisodePoster As Boolean

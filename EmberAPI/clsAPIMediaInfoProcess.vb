@@ -7,6 +7,41 @@ Imports NLog
 Public NotInheritable Class MediaInfoOperationContext
 
     Private _failureCount As Integer
+    Private _scanCount As Integer
+    Private _reuseCount As Integer
+    Private ReadOnly _cancellationPending As Func(Of Boolean)
+
+    Public Sub New()
+        Me.New(Nothing)
+    End Sub
+
+    Public Sub New(cancellationPending As Func(Of Boolean))
+        _cancellationPending = cancellationPending
+    End Sub
+
+    Public ReadOnly Property ScanCount As Integer
+        Get
+            Return Threading.Volatile.Read(_scanCount)
+        End Get
+    End Property
+
+    Public ReadOnly Property ReuseCount As Integer
+        Get
+            Return Threading.Volatile.Read(_reuseCount)
+        End Get
+    End Property
+
+    Friend Function IsCancelled() As Boolean
+        Return _cancellationPending IsNot Nothing AndAlso _cancellationPending()
+    End Function
+
+    Friend Sub RecordScan()
+        Threading.Interlocked.Increment(_scanCount)
+    End Sub
+
+    Friend Sub RecordReuse()
+        Threading.Interlocked.Increment(_reuseCount)
+    End Sub
 
     Public ReadOnly Property FailureCount As Integer
         Get
@@ -36,6 +71,7 @@ Friend NotInheritable Class MediaInfoProcessRunner
         ParserExitFailure
         NativeCrash
         MalformedOutput
+        Cancelled
     End Enum
 
     Friend NotInheritable Class ProcessResult
@@ -66,11 +102,16 @@ Friend NotInheritable Class MediaInfoProcessRunner
         End Get
     End Property
 
-    Friend Shared Function Run(ByVal filePath As String, Optional ByVal timeoutMilliseconds As Integer = DefaultTimeoutMilliseconds) As ProcessResult
+    Friend Shared Function Run(ByVal filePath As String, Optional ByVal timeoutMilliseconds As Integer = DefaultTimeoutMilliseconds,
+                               Optional ByVal operationContext As MediaInfoOperationContext = Nothing) As ProcessResult
         Dim result As New ProcessResult With {.FilePath = filePath}
         Dim timer As Stopwatch = Stopwatch.StartNew()
 
         Try
+            If operationContext?.IsCancelled() = True Then
+                result.Status = CompletionStatus.Cancelled
+                Return result
+            End If
             If String.IsNullOrEmpty(filePath) OrElse Not File.Exists(filePath) Then
                 result.Status = CompletionStatus.MissingFile
                 LogFailure(result, "Media file does not exist")
@@ -99,6 +140,10 @@ Friend NotInheritable Class MediaInfoProcessRunner
                 'SetErrorMode is process-wide. Serialize only the small inheritance window,
                 'then immediately restore Ember's previous mode after the child is created.
                 SyncLock _processStartLock
+                    If operationContext?.IsCancelled() = True Then
+                        result.Status = CompletionStatus.Cancelled
+                        Return result
+                    End If
                     Dim previousErrorMode As UInteger = GetErrorMode()
                     SetErrorMode(previousErrorMode Or SEM_NOGPFAULTERRORBOX)
                     Try
@@ -113,20 +158,35 @@ Friend NotInheritable Class MediaInfoProcessRunner
                     LogFailure(result, "MediaInfo process did not start")
                     Return result
                 End If
+                operationContext?.RecordScan()
 
                 Dim stdoutTask As Task(Of String) = mediaInfoProcess.StandardOutput.ReadToEndAsync()
                 Dim stderrTask As Task(Of String) = mediaInfoProcess.StandardError.ReadToEndAsync()
 
-                If Not mediaInfoProcess.WaitForExit(timeoutMilliseconds) Then
-                    result.Status = CompletionStatus.Timeout
+                Dim waitTimer As Stopwatch = Stopwatch.StartNew()
+                Dim exited As Boolean = False
+                Do
+                    Dim remaining = CInt(Math.Max(0L, timeoutMilliseconds - waitTimer.ElapsedMilliseconds))
+                    exited = mediaInfoProcess.WaitForExit(If(operationContext Is Nothing, remaining, Math.Min(100, remaining)))
+                    If exited OrElse operationContext?.IsCancelled() = True OrElse remaining = 0 Then Exit Do
+                Loop
+
+                If Not exited Then
+                    result.Status = If(operationContext?.IsCancelled() = True, CompletionStatus.Cancelled, CompletionStatus.Timeout)
                     Try
-                        mediaInfoProcess.Kill()
+                        If Not mediaInfoProcess.HasExited Then mediaInfoProcess.Kill()
                         mediaInfoProcess.WaitForExit(5000)
                     Catch ex As Exception
-                        _logger.Warn(ex, String.Format("[MediaInfo] [Timeout] Failed to terminate process for {0}", filePath))
+                        _logger.Warn(ex, String.Format("[MediaInfo] [{0}] Failed to terminate process for {1}", result.Status, filePath))
                     End Try
+                    If result.Status = CompletionStatus.Cancelled Then Return result
                     CaptureOutput(result, stdoutTask, stderrTask)
                     LogFailure(result, String.Format("MediaInfo process exceeded the {0} ms timeout", timeoutMilliseconds))
+                    Return result
+                End If
+
+                If operationContext?.IsCancelled() = True Then
+                    result.Status = CompletionStatus.Cancelled
                     Return result
                 End If
 

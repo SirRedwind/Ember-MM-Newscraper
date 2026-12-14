@@ -1602,12 +1602,14 @@ Public Class frmMain
             If dgvMovies.SelectedRows.Count = 1 Then
                 Dim ScrapeModifiers As New Structures.ScrapeModifiers
                 Functions.SetScrapeModifiers(ScrapeModifiers, Enums.ModifierType.MainMeta, True)
+                ScrapeModifiers.ForceMediaInfo = True
                 Scraper_CreateList_Movie(Enums.ScrapeType.SelectedAuto, Master.DefaultOptions_Movie, ScrapeModifiers)
             End If
         ElseIf currMainTabTag.ContentType = Enums.ContentType.TV Then
             If dgvTVEpisodes.SelectedRows.Count = 1 AndAlso currTV.FilenameSpecified Then
                 Dim ScrapeModifiers As New Structures.ScrapeModifiers
                 Functions.SetScrapeModifiers(ScrapeModifiers, Enums.ModifierType.EpisodeMeta, True)
+                ScrapeModifiers.ForceMediaInfo = True
                 Scraper_CreateList_TVEpisode(Enums.ScrapeType.SelectedAuto, Master.DefaultOptions_TV, ScrapeModifiers)
             End If
         End If
@@ -5992,6 +5994,7 @@ Public Class frmMain
                     End If
                 Case "MetaData" 'Metadata - need to add this column to the view.
                     Functions.SetScrapeModifiers(ScrapeModifiers, Enums.ModifierType.MainMeta, True)
+                    ScrapeModifiers.ForceMediaInfo = True
                 Case "NfoPath"
                     Functions.SetScrapeModifiers(ScrapeModifiers, Enums.ModifierType.MainNFO, True)
                 Case "PosterPath"
@@ -7249,6 +7252,7 @@ Public Class frmMain
                     'Functions.SetScraperMod(Enums.ModType.Subtitles, True)
                 Case "MetaData" 'Metadata - need to add this column to the view.
                     Functions.SetScrapeModifiers(ScrapeModifiers, Enums.ModifierType.EpisodeMeta, True)
+                    ScrapeModifiers.ForceMediaInfo = True
                 Case "NfoPath"
                     Functions.SetScrapeModifiers(ScrapeModifiers, Enums.ModifierType.EpisodeNFO, True)
                 Case "PosterPath"
@@ -14677,6 +14681,7 @@ Public Class frmMain
                 .MainKeyart = ScrapeModifiers.MainKeyart AndAlso KeyartAllowed,
                 .MainLandscape = ScrapeModifiers.MainLandscape AndAlso LandscapeAllowed,
                 .MainMeta = ScrapeModifiers.MainMeta,
+                .ForceMediaInfo = ScrapeModifiers.ForceMediaInfo,
                 .MainNFO = ScrapeModifiers.MainNFO,
                 .MainPoster = ScrapeModifiers.MainPoster AndAlso PosterAllowed,
                 .MainTheme = ScrapeModifiers.MainTheme AndAlso ThemeAllowed,
@@ -14976,6 +14981,7 @@ Public Class frmMain
                 .EpisodeActorThumbs = ScrapeModifiers.EpisodeActorThumbs AndAlso ActorThumbsAllowed,
                 .EpisodeFanart = ScrapeModifiers.EpisodeFanart AndAlso FanartAllowed,
                 .EpisodeMeta = ScrapeModifiers.EpisodeMeta,
+                .ForceMediaInfo = ScrapeModifiers.ForceMediaInfo,
                 .EpisodeNFO = ScrapeModifiers.EpisodeNFO,
                 .EpisodePoster = ScrapeModifiers.EpisodePoster AndAlso PosterAllowed
             }
@@ -15280,6 +15286,7 @@ Public Class frmMain
                 .EpisodeActorThumbs = ScrapeModifiers.EpisodeActorThumbs AndAlso EpisodeActorThumbsAllowed,
                 .EpisodeFanart = ScrapeModifiers.EpisodeFanart AndAlso EpisodeFanartAllowed,
                 .EpisodeMeta = ScrapeModifiers.EpisodeMeta AndAlso EpisodeMetaAllowed,
+                .ForceMediaInfo = ScrapeModifiers.ForceMediaInfo,
                 .EpisodeNFO = ScrapeModifiers.EpisodeNFO,
                 .EpisodePoster = ScrapeModifiers.EpisodePoster AndAlso EpisodePosterAllowed,
                 .MainActorthumbs = ScrapeModifiers.MainActorthumbs AndAlso MainActorThumbsAllowed,
@@ -15412,7 +15419,7 @@ Public Class frmMain
         Dim Args As Arguments = DirectCast(e.Argument, Arguments)
         Dim Cancelled As Boolean = False
         Dim DBScrapeMovie As New Database.DBElement(Enums.ContentType.Movie)
-        Dim mediaInfoContext As New MediaInfoOperationContext
+        Dim mediaInfoContext As New MediaInfoOperationContext(Function() bwMovieScraper.CancellationPending)
 
         If Args.ArtworkOnly Then
             ScrapeMovieArtwork(Args.ScrapeList(0), e)
@@ -15480,7 +15487,7 @@ Public Class frmMain
                 If Master.eSettings.MovieScraperMetaDataScan AndAlso tScrapeItem.ScrapeModifiers.MainMeta Then
                     bwMovieScraper.ReportProgress(-3, String.Concat(Master.eLang.GetString(140, "Scanning Meta Data"), ":"))
                     Dim previousFailureCount As Integer = mediaInfoContext.FailureCount
-                    MediaInfo.UpdateMediaInfo(DBScrapeMovie, mediaInfoContext)
+                    MediaInfo.UpdateMediaInfo(DBScrapeMovie, mediaInfoContext, tScrapeItem.ScrapeModifiers.ForceMediaInfo)
                     If mediaInfoContext.FailureCount > previousFailureCount Then
                         bwMovieScraper.ReportProgress(-4, String.Format("Media metadata failed: {0} - continuing...", Path.GetFileName(DBScrapeMovie.Filename)))
                     End If
@@ -15745,7 +15752,7 @@ Public Class frmMain
         Dim Args As Arguments = DirectCast(e.Argument, Arguments)
         Dim Cancelled As Boolean = False
         Dim DBScrapeEpisode As New Database.DBElement(Enums.ContentType.TVEpisode)
-        Dim mediaInfoContext As New MediaInfoOperationContext
+        Dim mediaInfoContext As New MediaInfoOperationContext(Function() bwTVEpisodeScraper.CancellationPending)
 
         logger.Trace(String.Format("[TVEpisode] [Start] Episodes Count [{0}]", Args.ScrapeList.Count.ToString))
 
@@ -15799,7 +15806,7 @@ Public Class frmMain
             If Not Cancelled Then
                 If Master.eSettings.TVScraperMetaDataScan AndAlso tScrapeItem.ScrapeModifiers.EpisodeMeta Then
                     Dim previousFailureCount As Integer = mediaInfoContext.FailureCount
-                    MediaInfo.UpdateTVMediaInfo(DBScrapeEpisode, mediaInfoContext)
+                    MediaInfo.UpdateTVMediaInfo(DBScrapeEpisode, mediaInfoContext, tScrapeItem.ScrapeModifiers.ForceMediaInfo)
                     If mediaInfoContext.FailureCount > previousFailureCount Then
                         bwTVEpisodeScraper.ReportProgress(-4, String.Format("Media metadata failed: {0} - continuing...", Path.GetFileName(DBScrapeEpisode.Filename)))
                     End If
@@ -15968,7 +15975,7 @@ Public Class frmMain
         Dim Args As Arguments = DirectCast(e.Argument, Arguments)
         Dim Cancelled As Boolean = False
         Dim DBScrapeShow As New Database.DBElement(Enums.ContentType.TVShow)
-        Dim mediaInfoContext As New MediaInfoOperationContext
+        Dim mediaInfoContext As New MediaInfoOperationContext(Function() bwTVScraper.CancellationPending)
 
         logger.Trace(String.Format("[TVScraper] [Start] TV Shows Count [{0}]", Args.ScrapeList.Count.ToString))
 
@@ -16081,15 +16088,20 @@ Public Class frmMain
                 'Episode Meta Data
                 If tScrapeItem.ScrapeModifiers.withEpisodes AndAlso tScrapeItem.ScrapeModifiers.EpisodeMeta AndAlso Master.eSettings.TVScraperMetaDataScan Then
                     bwTVScraper.ReportProgress(-3, String.Concat(Master.eLang.GetString(140, "Scanning Meta Data"), ":"))
+                    Dim scansBefore = mediaInfoContext.ScanCount
+                    Dim reusedBefore = mediaInfoContext.ReuseCount
                     For Each tEpisode In DBScrapeShow.Episodes.Where(Function(f) f.FilenameSpecified)
+                        If bwTVScraper.CancellationPending Then Exit For
                         Dim previousFailureCount As Integer = mediaInfoContext.FailureCount
-                        MediaInfo.UpdateTVMediaInfo(tEpisode, mediaInfoContext)
+                        MediaInfo.UpdateTVMediaInfo(tEpisode, mediaInfoContext, tScrapeItem.ScrapeModifiers.ForceMediaInfo)
                         If mediaInfoContext.FailureCount > previousFailureCount Then
                             bwTVScraper.ReportProgress(-4, String.Format("Media metadata failed: {0} - continuing...", Path.GetFileName(tEpisode.Filename)))
                         End If
                     Next
+                    logger.Trace("TV show MediaInfo: scans={0}; reused={1}.", mediaInfoContext.ScanCount - scansBefore, mediaInfoContext.ReuseCount - reusedBefore)
                 End If
 
+                If bwTVScraper.CancellationPending Then Exit For
                 If Not (Args.ScrapeType = Enums.ScrapeType.SingleScrape) Then
                     ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.ScraperMulti_TVShow, Nothing, Nothing, False, DBScrapeShow)
                     bwTVScraper.ReportProgress(-3, String.Concat(Master.eLang.GetString(399, "Downloading and Saving Contents into Database"), ":"))

@@ -28,6 +28,7 @@ The current local release line is **1.11.2 x86 / .NET Framework 4.8**. The [deve
 - Production accepted TVDB archive reuse for English show and episode artwork and metadata, with 12 cache hits across two series and zero TVDB warnings or errors. The twenty-first checkpoint, `fernando-1.11.2-x86-tvdb-archive-cache`, preserves the verified Release x86 build. Localized and neutral artwork, TTL expiry, isolation, eviction, and retries for incomplete archives were verified in fixtures.
 - Production accepted Trakt public movie, show, and episode ratings, including 73 episode ratings in a whole-show scrape. The twenty-second checkpoint, `fernando-1.11.2-x86-trakt-public-ratings`, preserves the verified Release x86 build. Personal ratings are unused and OAuth remains fixture-validated.
 - Production accepted Trakt season batching, warm cache reuse, and file-backed episode filtering. Expiry was verified in fixtures. Production also accepted TV show save optimizations, with the Game of Thrones save dropping from 38.47 to 8.25 seconds. The twenty-third checkpoint, `fernando-1.11.2-x86-trakt-batching-tv-save`, preserves the accepted Release x86 build.
+- Production accepted MediaInfo reuse on Game of Thrones NAS files, with 73 cold scans and 73 results reused on the repeat. Forced refresh, invalidation, cancellation and failure recovery were fixture-tested. The twenty-fourth checkpoint, `fernando-1.11.2-x86-mediainfo-reuse`, preserves the accepted Release x86 build.
 
 ## Open issues
 

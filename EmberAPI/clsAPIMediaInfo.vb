@@ -32,6 +32,8 @@ Public Class MediaInfo
 
 #Region "Fields"
     Shared logger As Logger = LogManager.GetCurrentClassLogger()
+    Private Shared ReadOnly ReusableExtensions As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {
+        ".mkv", ".mp4", ".m4v", ".avi", ".mov", ".webm", ".wmv", ".mpg", ".mpeg", ".ts", ".m2ts"}
 
     Private Handle As IntPtr
     Private UseAnsi As Boolean
@@ -83,7 +85,12 @@ Public Class MediaInfo
     End Sub
 
     Public Shared Sub UpdateMediaInfo(ByRef miMovie As Database.DBElement, ByVal operationContext As MediaInfoOperationContext)
+        UpdateMediaInfo(miMovie, operationContext, False)
+    End Sub
+
+    Public Shared Sub UpdateMediaInfo(ByRef miMovie As Database.DBElement, operationContext As MediaInfoOperationContext, forceScan As Boolean)
         Try
+            If operationContext?.IsCancelled() = True Then Return
             'DON'T clear it out
             'miMovie.Movie.FileInfo = New MediaInfo.Fileinfo
             Dim tinfo = New MediaContainers.Fileinfo
@@ -93,7 +100,8 @@ Public Class MediaInfo
                pExt = ".img" OrElse pExt = ".bin" OrElse pExt = ".cue" OrElse pExt = ".nrg" OrElse pExt = ".rar") Then
                 Dim MI As New MediaInfo
                 'MI.GetMIFromPath(miMovie.Movie.FileInfo, miMovie.Filename, False)
-                MI.GetMIFromPath(tinfo, miMovie.Filename, False, operationContext)
+                MI.GetMIFromPath(tinfo, miMovie.Filename, False, operationContext, forceScan)
+                If operationContext?.IsCancelled() = True Then Return
                 If tinfo.StreamDetails.Video.Count > 0 OrElse tinfo.StreamDetails.Audio.Count > 0 OrElse tinfo.StreamDetails.Subtitle.Count > 0 Then
                     ' overwrite only if it get something from Mediainfo 
 
@@ -159,7 +167,12 @@ Public Class MediaInfo
     End Sub
 
     Public Shared Sub UpdateTVMediaInfo(ByRef miTV As Database.DBElement, ByVal operationContext As MediaInfoOperationContext)
+        UpdateTVMediaInfo(miTV, operationContext, False)
+    End Sub
+
+    Public Shared Sub UpdateTVMediaInfo(ByRef miTV As Database.DBElement, operationContext As MediaInfoOperationContext, forceScan As Boolean)
         Try
+            If operationContext?.IsCancelled() = True Then Return
             'DON't clear it out
             'miTV.TVEp.FileInfo = New MediaInfo.Fileinfo
             Dim tinfo = New MediaContainers.Fileinfo
@@ -169,7 +182,8 @@ Public Class MediaInfo
                pExt = ".img" OrElse pExt = ".bin" OrElse pExt = ".cue" OrElse pExt = ".nrg" OrElse pExt = ".rar") Then
                 Dim MI As New MediaInfo
                 'MI.GetMIFromPath(miTV.TVEp.FileInfo, miTV.Filename, True)
-                MI.GetMIFromPath(tinfo, miTV.Filename, False, operationContext)
+                MI.GetMIFromPath(tinfo, miTV.Filename, False, operationContext, forceScan)
+                If operationContext?.IsCancelled() = True Then Return
                 If tinfo.StreamDetails.Video.Count > 0 OrElse tinfo.StreamDetails.Audio.Count > 0 OrElse tinfo.StreamDetails.Subtitle.Count > 0 Then
                     ' overwrite only if it get something from Mediainfo 
 
@@ -233,6 +247,12 @@ Public Class MediaInfo
     End Sub
 
     Public Sub GetMIFromPath(ByRef fiInfo As MediaContainers.Fileinfo, ByVal sPath As String, ByVal ForTV As Boolean, ByVal operationContext As MediaInfoOperationContext)
+        GetMIFromPath(fiInfo, sPath, ForTV, operationContext, False)
+    End Sub
+
+    Private Sub GetMIFromPath(ByRef fiInfo As MediaContainers.Fileinfo, sPath As String, ForTV As Boolean,
+                              operationContext As MediaInfoOperationContext, forceScan As Boolean)
+        If operationContext?.IsCancelled() = True Then Return
         If Not String.IsNullOrEmpty(sPath) AndAlso File.Exists(sPath) Then
             Dim sExt As String = Path.GetExtension(sPath).ToLower
             Dim fiOut As New MediaContainers.Fileinfo
@@ -348,6 +368,7 @@ Public Class MediaInfo
                     miAudio.Channels = "0"
 
                     For Each File As String In sFile
+                        If operationContext?.IsCancelled() = True Then Return
                         'make sure the file is actually part of the stack
                         'handles movie.cd1.ext, movie.cd2.ext and movie.extras.ext
                         'disregards movie.extras.ext in this case
@@ -388,7 +409,9 @@ Public Class MediaInfo
                     logger.Error(ex, New StackFrame().GetMethod().Name)
                 End Try
             Else
-                fiInfo = ScanMI(sPath, operationContext)
+                Dim scanned = ScanMI(sPath, operationContext, ReusableExtensions.Contains(sExt), forceScan)
+                If operationContext?.IsCancelled() = True Then Return
+                fiInfo = scanned
             End If
 
             'finally go through all the video streams and reformat the duration
@@ -401,6 +424,8 @@ Public Class MediaInfo
                     tVid.Duration = DurationToSeconds(tVid.Duration, False)
                 Next
             End If
+        ElseIf Not String.IsNullOrEmpty(sPath) Then
+            MediaInfoCache.Forget(sPath)
         End If
     End Sub
 
@@ -705,7 +730,8 @@ Public Class MediaInfo
     ''' Use MediaInfo to get/scan subtitle, audio Stream and video information of videofile
     ''' </summary>
     ''' <returns>Mediainfo-Scanresults as MediainfoFileInfoObject</returns>
-    Private Function ScanMI(ByVal sPath As String, ByVal operationContext As MediaInfoOperationContext) As MediaContainers.Fileinfo
+    Private Function ScanMI(ByVal sPath As String, ByVal operationContext As MediaInfoOperationContext,
+                            Optional cacheable As Boolean = False, Optional forceScan As Boolean = False) As MediaContainers.Fileinfo
         Dim fiOut As New MediaContainers.Fileinfo
         Dim fiIFO As New MediaContainers.Fileinfo
         Try
@@ -725,7 +751,7 @@ Public Class MediaInfo
                 Dim strCommandUnmount As String = String.Empty
 
                 If Not (sExt = ".iso" OrElse FileUtils.Common.isVideoTS(sPath) OrElse FileUtils.Common.isBDRip(sPath)) Then
-                    Return ScanMIProcess(sPath, operationContext)
+                    Return ScanMIProcess(sPath, operationContext, cacheable, forceScan)
                 End If
 
                 'New ISO Handling -> Use either DAEMON Tools or VitualCloneDrive to mount ISO!
@@ -978,20 +1004,31 @@ Public Class MediaInfo
         Return fiOut
     End Function
 
-    Private Function ScanMIProcess(ByVal sPath As String, ByVal operationContext As MediaInfoOperationContext) As MediaContainers.Fileinfo
+    Private Function ScanMIProcess(sPath As String, operationContext As MediaInfoOperationContext,
+                                   cacheable As Boolean, forceScan As Boolean) As MediaContainers.Fileinfo
         Dim fiOut As New MediaContainers.Fileinfo
-        Dim processResult As MediaInfoProcessRunner.ProcessResult = MediaInfoProcessRunner.Run(sPath)
+        Dim stamp = If(cacheable, MediaInfoCache.ReadStamp(sPath), Nothing)
+        If operationContext?.IsCancelled() = True Then Return fiOut
+        Dim output = If(cacheable, MediaInfoCache.TryGetOutput(sPath, stamp, forceScan), Nothing)
+        Dim reused = output IsNot Nothing
+        Dim processResult As MediaInfoProcessRunner.ProcessResult = Nothing
 
-        If Not processResult.Status = MediaInfoProcessRunner.CompletionStatus.Success Then
-            If operationContext IsNot Nothing Then operationContext.RecordFailure()
-            Return fiOut
+        If Not reused Then
+            processResult = MediaInfoProcessRunner.Run(sPath, operationContext:=operationContext)
+            If processResult.Status = MediaInfoProcessRunner.CompletionStatus.Cancelled OrElse operationContext?.IsCancelled() = True Then Return fiOut
+            If processResult.Status <> MediaInfoProcessRunner.CompletionStatus.Success Then
+                operationContext?.RecordFailure()
+                Return fiOut
+            End If
+            output = processResult.StandardOutput
         End If
 
         Try
-            Dim document As JObject = JObject.Parse(processResult.StandardOutput)
+            Dim document As JObject = JObject.Parse(output)
             Dim tracks As JArray = TryCast(document.SelectToken("media.track"), JArray)
             If tracks Is Nothing Then
-                LogMalformedMediaInfoOutput(sPath, processResult, "JSON does not contain media.track")
+                If reused Then MediaInfoCache.Forget(sPath)
+                If processResult IsNot Nothing Then LogMalformedMediaInfoOutput(sPath, processResult, "JSON does not contain media.track")
                 If operationContext IsNot Nothing Then operationContext.RecordFailure()
                 Return fiOut
             End If
@@ -1042,15 +1079,29 @@ Public Class MediaInfo
                 End Select
             Next
 
+            If operationContext?.IsCancelled() = True Then Return New MediaContainers.Fileinfo
             If fiOut.StreamDetails.Video.Count = 0 AndAlso fiOut.StreamDetails.Audio.Count = 0 AndAlso fiOut.StreamDetails.Subtitle.Count = 0 Then
-                processResult.Status = MediaInfoProcessRunner.CompletionStatus.NoMetadata
+                If reused Then MediaInfoCache.Forget(sPath)
                 logger.Warn(String.Format("[MediaInfo] [Failed] [NoMetadata] {0}{1}No supported media streams were returned. Media metadata skipped/preserved; processing continued.", sPath, Environment.NewLine))
                 If operationContext IsNot Nothing Then operationContext.RecordFailure()
+            ElseIf reused Then
+                operationContext?.RecordReuse()
+                logger.Trace("[MediaInfo] [Reused] {0}", sPath)
             Else
+                If stamp.HasValue Then
+                    Dim verified = MediaInfoCache.ReadStamp(sPath)
+                    If operationContext?.IsCancelled() = True Then Return New MediaContainers.Fileinfo
+                    If Not verified.HasValue OrElse Not stamp.Value.Equals(verified.Value) Then
+                        logger.Warn("[MediaInfo] [ChangedDuringScan] {0}: existing media metadata preserved.", sPath)
+                        operationContext?.RecordFailure()
+                        Return New MediaContainers.Fileinfo
+                    End If
+                    MediaInfoCache.Store(sPath, stamp.Value, output)
+                End If
                 logger.Trace(String.Format("[MediaInfo] [Success] {0} ({1} ms)", sPath, processResult.ElapsedMilliseconds))
             End If
         Catch ex As Exception
-            processResult.Status = MediaInfoProcessRunner.CompletionStatus.MalformedOutput
+            If reused Then MediaInfoCache.Forget(sPath)
             logger.Warn(ex, String.Format("[MediaInfo] [Failed] [MalformedOutput] {0}{1}Media metadata skipped/preserved; processing continued.", sPath, Environment.NewLine))
             If operationContext IsNot Nothing Then operationContext.RecordFailure()
             Return New MediaContainers.Fileinfo

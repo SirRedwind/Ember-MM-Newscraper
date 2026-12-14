@@ -4,6 +4,20 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## 1.11.2 x86 MediaInfo reuse checkpoint
+
+- Production accepted MediaInfo reuse on December 14. The first Game of Thrones scrape scanned all 73 NAS episodes successfully. The repeat launched zero parsers and reused all 73 results. Both completed the show save without MediaInfo failures in the log.
+- Forced refresh, file-change invalidation, missing files, parser failure and retry, language-lock preservation, and active cancellation were verified in fixtures. The separate read-only NAS comparison verified identical serialized streams between the previous and updated builds.
+- The twenty-fourth local checkpoint, `fernando-1.11.2-x86-mediainfo-reuse`, preserves the portable Release x86 build. All 1,855 files match the standard output and the accepted production deployment by SHA-256. The copy excludes live profile data.
+
+## MediaInfo reuse for unchanged files
+
+- Ember reuses successful MediaInfo output for common single-file movie and episode formats for up to 15 minutes in the current process. Reuse requires a matching Windows volume and file ID, size, creation time, last-write time, and change time. A NAS that cannot supply usable file identity and change time uses the regular scan path. Stacks and disc workflows retain their existing scans.
+- Only successful, stable scans enter the bounded cache. Ember still applies current language locks, duration settings and metadata defaults. Missing files, scan failures and cancellation preserve existing streams. The MediaInfo Refresh button and metadata-column actions force a scan. Scrape cancellation stops an active MediaInfo child process and stops the whole-show loop before saving the cancelled item.
+- The x86 fixture passed 16 assertions, including a same-size write with its original modification time restored, replacement, forced refresh, language locks, missing files, invalid media, retry, and cancellation. A separate blocking parser was cancelled in 334 ms. [Fixture](../EmberAPI_Test/Fixtures/MediaInfoReuse/MediaInfoReuse.cs)
+- A read-only comparison used all 73 Game of Thrones NAS files with isolated copies of checkpoint 23 and the new build. The old build launched 73 parsers on each pass (8.33, 3.04 and 2.96 seconds). The new build launched 73 on its first pass (5.03 seconds) and none on either repeat (0.50 and 0.55 seconds). Serialized stream metadata had the same SHA-256 on both builds. File-change invalidation was tested on disposable local files.
+- The standard Release x86 output passed SHA-256 verification for all 1,855 files, including the tested MediaInfo executable and EmberAPI DLL.
+
 ## 1.11.2 x86 Trakt batching and TV show save checkpoint
 
 - Production accepted Trakt batching and warm cache reuse. The December 13 log confirms that the corrected Game of Thrones scrape returned 73 file-backed episode ratings in 823 ms, even with 303 missing placeholders in the show. Cache expiry and the first retrieval after expiry were verified in fixtures.
