@@ -827,9 +827,13 @@ Public Class NFO
                             Next
                         Else
                             'no local episode found -> add it as "missing" episode
-                            Dim mEpisode As New Database.DBElement(Enums.ContentType.TVEpisode) With {.TVEpisode = New MediaContainers.EpisodeDetails With {.Episode = iEpisode, .Season = iSeason}}
+                            Dim existingMissing = DBTV.Episodes.Where(Function(episode) episode.IDSpecified AndAlso Not episode.FilenameIDSpecified AndAlso
+                                Not episode.FilenameSpecified AndAlso episode.TVEpisode.Season = iSeason AndAlso episode.TVEpisode.Episode = iEpisode).Take(2).ToList()
+                            Dim mEpisode = If(existingMissing.Count = 1, existingMissing(0),
+                                New Database.DBElement(Enums.ContentType.TVEpisode) With {.TVEpisode = New MediaContainers.EpisodeDetails With {.Episode = iEpisode, .Season = iSeason}})
                             mEpisode = Master.DB.Load_TVShowInfoIntoDBElement(mEpisode, DBTV)
                             MergeDataScraperResults_TVEpisode(mEpisode, ScrapedEpisodeList, ScrapeOptions)
+                            If existingMissing.Count = 1 Then Continue For
                             If mEpisode.TVEpisode.TitleSpecified Then
                                 DBTV.Episodes.Add(mEpisode)
                             Else
@@ -2278,6 +2282,10 @@ Public Class NFO
     End Sub
 
     Public Shared Sub SaveToNFO_TVEpisode(ByRef tDBElement As Database.DBElement)
+        SaveToNFO_TVEpisode(tDBElement, Nothing)
+    End Sub
+
+    Friend Shared Sub SaveToNFO_TVEpisode(ByRef tDBElement As Database.DBElement, timings As Database.EpisodeSaveTimings)
         Try
             If tDBElement.FilenameSpecified Then
                 'Create a clone of MediaContainer to prevent changes on database data that only needed in NFO
@@ -2291,13 +2299,19 @@ Public Class NFO
                 Dim EpList As New List(Of MediaContainers.EpisodeDetails)
                 Dim sBuilder As New StringBuilder
 
-                For Each a In FileUtils.GetFilenameList.TVEpisode(tDBElement, Enums.ModifierType.EpisodeNFO)
+                Dim fileCheckStart = If(timings Is Nothing, 0L, Stopwatch.GetTimestamp())
+                Dim nfoPaths = FileUtils.GetFilenameList.TVEpisode(tDBElement, Enums.ModifierType.EpisodeNFO)
+                If timings IsNot Nothing Then timings.NfoFileChecks += Stopwatch.GetTimestamp() - fileCheckStart
+                For Each a In nfoPaths
+                    fileCheckStart = If(timings Is Nothing, 0L, Stopwatch.GetTimestamp())
                     If Not Master.eSettings.GeneralOverwriteNfo Then
                         RenameNonConfNFO_TVEpisode(a, False)
                     End If
 
                     doesExist = File.Exists(a)
-                    If Not doesExist OrElse (Not CBool(File.GetAttributes(a) And FileAttributes.ReadOnly)) Then
+                    Dim writable = Not doesExist OrElse (Not CBool(File.GetAttributes(a) And FileAttributes.ReadOnly))
+                    If Not writable AndAlso timings IsNot Nothing Then timings.NfoFileChecks += Stopwatch.GetTimestamp() - fileCheckStart
+                    If writable Then
 
                         If doesExist Then
                             fAtt = File.GetAttributes(a)
@@ -2308,6 +2322,8 @@ Public Class NFO
                             End Try
                         End If
 
+                        Dim lookupStart = If(timings Is Nothing, 0L, Stopwatch.GetTimestamp())
+                        If timings IsNot Nothing Then timings.NfoFileChecks += lookupStart - fileCheckStart
                         Using SQLCommand As SQLite.SQLiteCommand = Master.DB.MyVideosDBConn.CreateCommand()
                             SQLCommand.CommandText = "SELECT idEpisode FROM episode WHERE idEpisode <> (?) AND idFile IN (SELECT idFile FROM files WHERE strFilename = (?)) ORDER BY Episode"
                             Dim parID As SQLite.SQLiteParameter = SQLCommand.Parameters.Add("parID", DbType.Int64, 0, "idEpisode")
@@ -2321,6 +2337,7 @@ Public Class NFO
                                     EpList.Add(Master.DB.Load_TVEpisode(Convert.ToInt64(SQLreader("idEpisode")), False).TVEpisode)
                                 End While
                             End Using
+                            If timings IsNot Nothing Then timings.NfoLookup += Stopwatch.GetTimestamp() - lookupStart
 
                             EpList.Add(tTVEpisode)
 
@@ -2357,12 +2374,18 @@ Public Class NFO
                             tDBElement.NfoPath = a
 
                             If sBuilder.Length > 0 Then
+                                Dim writeStart = If(timings Is Nothing, 0L, Stopwatch.GetTimestamp())
                                 Using fSW As New StreamWriter(a)
                                     fSW.Write(sBuilder.ToString)
                                 End Using
+                                If timings IsNot Nothing Then timings.NfoWrites += Stopwatch.GetTimestamp() - writeStart
                             End If
                         End Using
-                        If doesExist And fAttWritable Then File.SetAttributes(a, fAtt)
+                        If doesExist And fAttWritable Then
+                            fileCheckStart = If(timings Is Nothing, 0L, Stopwatch.GetTimestamp())
+                            File.SetAttributes(a, fAtt)
+                            If timings IsNot Nothing Then timings.NfoFileChecks += Stopwatch.GetTimestamp() - fileCheckStart
+                        End If
                     End If
                 Next
             End If

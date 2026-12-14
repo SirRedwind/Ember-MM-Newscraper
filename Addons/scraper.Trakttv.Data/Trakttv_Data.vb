@@ -328,11 +328,15 @@ Public Class Addon
         Dim filtered = Functions.ScrapeOptionsAndAlso(options, ConfigScrapeOptions_TV)
         filtered.bMainRating = filtered.bMainRating AndAlso modifiers.MainNFO
         filtered.bMainUserRating = filtered.bMainUserRating AndAlso modifiers.MainNFO
-        Dim withEpisodes = modifiers.withEpisodes AndAlso modifiers.EpisodeNFO AndAlso item.Ordering <> Enums.EpisodeOrdering.DayOfYear AndAlso item.Episodes.Count > 0 AndAlso
-            (filtered.bEpisodeRating OrElse filtered.bEpisodeUserRating)
-        If Not (filtered.bMainRating OrElse filtered.bMainUserRating OrElse withEpisodes) Then Return New Interfaces.ModuleResult_Data_TVShow
+        Dim localEpisodes = Array.Empty(Of Database.DBElement)()
+        If modifiers.withEpisodes AndAlso modifiers.EpisodeNFO AndAlso item.Ordering <> Enums.EpisodeOrdering.DayOfYear AndAlso
+            (filtered.bEpisodeRating OrElse filtered.bEpisodeUserRating) Then
+            ' A full show load includes metadata-only entries for missing episodes.
+            localEpisodes = item.Episodes.Where(Function(episode) episode.FilenameSpecified AndAlso episode.TVEpisode IsNot Nothing).ToArray()
+        End If
+        If Not (filtered.bMainRating OrElse filtered.bMainUserRating OrElse localEpisodes.Length > 0) Then Return New Interfaces.ModuleResult_Data_TVShow
         Dim candidate = item
-        Dim result = RunMetadata("show", Function(token) _TraktAPI_TV.GetShow(candidate, filtered, withEpisodes, token), cancellationPending)
+        Dim result = RunMetadata("show", Function(token) _TraktAPI_TV.GetShow(candidate, filtered, localEpisodes, token), cancellationPending)
         Return New Interfaces.ModuleResult_Data_TVShow With {.Result = result.Value, .Cancelled = result.Cancelled, .RetrievalFailed = result.Failed}
     End Function
 

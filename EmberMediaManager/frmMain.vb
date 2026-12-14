@@ -8985,7 +8985,9 @@ Public Class frmMain
             Using dEditTVShow As New dlgEdit_TVShow
                 ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.BeforeEdit_TVShow, Nothing, Nothing, False, DBTVShow)
                 Dim editorItem = DBTVShow
-                Select Case Master.ShowScrapeDialog(Function() dEditTVShow.ShowDialog(editorItem))
+                Dim editorResult = Master.ShowScrapeDialog(Function() dEditTVShow.ShowDialog(editorItem))
+                logger.Trace("TV Show Details dialog result: {0}.", editorResult)
+                Select Case editorResult
                     Case DialogResult.OK
                         DBTVShow = dEditTVShow.Result
                         ModulesManager.Instance.RunGeneric(EventType, Nothing, Nothing, False, DBTVShow)
@@ -16036,7 +16038,9 @@ Public Class frmMain
                                                               Function() bwTVScraper.CancellationPending) Then
                     If Args.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso Master.eSettings.TVImagesDisplayImageSelect Then
                         Using dImgSelect As New dlgImgSelect
-                            If dImgSelect.ShowDialog(DBScrapeShow, SearchResultsContainer, tScrapeItem.ScrapeModifiers) <> DialogResult.OK Then
+                            Dim pickerResult = dImgSelect.ShowDialog(DBScrapeShow, SearchResultsContainer, tScrapeItem.ScrapeModifiers)
+                            logger.Trace("TV show artwork picker dialog result: {0}.", pickerResult)
+                            If pickerResult <> DialogResult.OK Then
                                 e.Cancel = True
                                 Return
                             End If

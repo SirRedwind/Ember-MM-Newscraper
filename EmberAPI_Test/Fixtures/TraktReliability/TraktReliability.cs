@@ -44,6 +44,7 @@ static class TraktReliability
         public readonly ManualResetEventSlim StallCancelled = new ManualResetEventSlim();
         public Func<HttpRequestMessage, HttpResponseMessage> Override;
         public Func<string, bool> Stall;
+        public int DelayMs;
 
         public Transport() { client = new HttpClient(this); }
         public HttpClient GetHttpClient() { return client; }
@@ -54,6 +55,7 @@ static class TraktReliability
             Paths.Enqueue(path);
             Destinations.Enqueue(request.RequestUri);
             OAuth.Enqueue(request.Headers.Authorization?.Parameter ?? "");
+            if (DelayMs > 0) await Task.Delay(DelayMs, token);
             if (Stall?.Invoke(path) == true)
             {
                 StallStarted.Set();
@@ -85,7 +87,8 @@ static class TraktReliability
         return new HttpResponseMessage(status) { Content = new StringContent(payload, Encoding.UTF8, "application/json") };
     }
 
-    static Addon Module(Transport transport, bool authorized = false, bool expired = false, int requestMs = 1200, int traversalMs = 3000)
+    static Addon Module(Transport transport, bool authorized = false, bool expired = false, int requestMs = 1200, int traversalMs = 3000,
+                        int cacheMs = -1)
     {
         var module = new Addon();
         var settings = new Addon.AddonSettings();
@@ -103,8 +106,9 @@ static class TraktReliability
         }
         foreach (string field in new[] { "_TraktAPI_Movie", "_TraktAPI_TV" })
         {
-            var api = (clsAPITrakt)Activator.CreateInstance(typeof(clsAPITrakt), PrivateInstance, null,
-                new object[] { TimeSpan.FromMilliseconds(requestMs), TimeSpan.FromMilliseconds(traversalMs) }, null);
+            var args = new List<object> { TimeSpan.FromMilliseconds(requestMs), TimeSpan.FromMilliseconds(traversalMs) };
+            if (cacheMs >= 0) args.Add(TimeSpan.FromMilliseconds(cacheMs));
+            var api = (clsAPITrakt)Activator.CreateInstance(typeof(clsAPITrakt), PrivateInstance, null, args.ToArray(), null);
             var provider = ManagedTransport(transport, requestMs);
             var publicClient = new TraktClient(new string('a', 64), provider);
             var userClient = new TraktClient(new string('a', 64), new string('b', 64), provider);
@@ -146,6 +150,30 @@ static class TraktReliability
         protected override void Dispose(bool disposing)
         {
             if (disposing) client.Dispose();
+            base.Dispose(disposing);
+        }
+    }
+
+    sealed class CountingTransport : HttpMessageHandler
+    {
+        readonly HttpMessageInvoker transport;
+        public int Count { get; private set; }
+
+        public CountingTransport()
+        {
+            var type = typeof(Addon).Assembly.GetType("ScraperModule.TraktHttpClientProvider+TraktNativeTransport");
+            transport = new HttpMessageInvoker((HttpMessageHandler)Activator.CreateInstance(type, true));
+        }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Count++;
+            return transport.SendAsync(request, token);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) transport.Dispose();
             base.Dispose(disposing);
         }
     }
@@ -272,6 +300,7 @@ static class TraktReliability
         item.TVShow.UniqueIDs.TVDbId = 123;
         if (kind == Enums.ContentType.TVEpisode)
         {
+            item.Filename = "fixture-episode.mkv";
             item.TVEpisode = new EmberAPI.MediaContainers.EpisodeDetails();
             item.TVEpisode.Season = season;
             item.TVEpisode.Episode = number;
@@ -512,6 +541,295 @@ static class TraktReliability
         }
     }
 
+    static string BatchedEpisode(int season, int number)
+    {
+        return "{\"season\":" + season + ",\"number\":" + number + ",\"ids\":{\"trakt\":" + (100 * season + number) +
+            ",\"tvdb\":" + (1000 * season + number) + "},\"rating\":8.2,\"votes\":" + (100 + number) + "}";
+    }
+
+    static HttpResponseMessage BatchResponse(HttpRequestMessage request)
+    {
+        var parts = request.RequestUri.AbsolutePath.Trim('/').Split('/');
+        if (parts.Length < 4 || parts[0] != "shows" || parts[1] != "33" || parts[2] != "seasons" ||
+            !int.TryParse(parts[3], out int season)) return null;
+        if (parts.Length == 4) return Json("[" + string.Join(",", Enumerable.Range(1, 3).Select(number => BatchedEpisode(season, number))) + "]");
+        if (parts.Length == 6 && parts[4] == "episodes" && int.TryParse(parts[5], out int episode))
+            return Json(BatchedEpisode(season, episode));
+        return null;
+    }
+
+    static Database.DBElement BatchedShow()
+    {
+        var show = TV(Enums.ContentType.TVShow, Enums.EpisodeOrdering.Standard, 0, 0, false);
+        foreach (int season in new[] { 1, 2 })
+            for (int number = 1; number <= 3; number++)
+                show.Episodes.Add(TV(Enums.ContentType.TVEpisode, show.Ordering, season, number, false));
+        return show;
+    }
+
+    static void ComparePerformance(bool baseline)
+    {
+        using (var transport = new Transport { Override = BatchResponse, DelayMs = 40 })
+        {
+            var module = Module(transport);
+            var options = new Structures.ScrapeOptions { bMainRating = true, bEpisodeRating = true };
+            var show = BatchedShow();
+            var timer = Stopwatch.StartNew();
+            var cold = ScrapeShow(module, show, options, true).Result;
+            int coldRequests = transport.Paths.Count;
+            long coldMs = timer.ElapsedMilliseconds;
+            Check("cold whole-show requests", coldRequests == (baseline ? 8 : 4));
+            Check("ratings and votes survive batching", cold.KnownEpisodes.Count == 6 && cold.KnownEpisodes.All(item =>
+                item.Ratings.Items.Single().Value == 8.2 && item.Ratings.Items.Single().Votes == 100 + item.Episode));
+
+            timer.Restart();
+            var warm = ScrapeShow(module, show, options, true).Result;
+            int warmRequests = transport.Paths.Count - coldRequests;
+            long warmMs = timer.ElapsedMilliseconds;
+            Check("repeat show requests", warmRequests == (baseline ? 8 : 0) && warm.KnownEpisodes.Count == 6);
+
+            timer.Restart();
+            var item = show.Episodes[5];
+            var episode = module.ScrapeTVEpisode(ref item, options, null).Result;
+            int episodeRequests = transport.Paths.Count - coldRequests - warmRequests;
+            Check("standalone reuse of parent and season", episodeRequests == (baseline ? 2 : 0) && episode.Ratings.Items.Single().Votes == 103);
+            Console.WriteLine("{0} | cold show {1} GETs / {2} ms | repeat {3} GETs / {4} ms | standalone {5} GETs / {6} ms",
+                baseline ? "Checkpoint 22" : "Optimized", coldRequests, coldMs, warmRequests, warmMs, episodeRequests, timer.ElapsedMilliseconds);
+        }
+    }
+
+    static void CacheAndBatching()
+    {
+        var cacheType = typeof(Addon).Assembly.GetType("ScraperModule.TraktCache`2").MakeGenericType(typeof(int), typeof(string));
+        var cache = Activator.CreateInstance(cacheType, PrivateInstance, null, new object[] { 2, TimeSpan.FromMinutes(2) }, null);
+        var store = cacheType.GetMethod("Store", PrivateInstance);
+        var tryGet = cacheType.GetMethod("TryGet", PrivateInstance);
+        for (int id = 1; id <= 3; id++)
+        {
+            store.Invoke(cache, new object[] { id, id.ToString() });
+            Thread.Sleep(20);
+        }
+        Check("bounded cache evicts its oldest entry when full", !(bool)tryGet.Invoke(cache, new object[] { 1, null }) &&
+            (bool)tryGet.Invoke(cache, new object[] { 2, null }) && (bool)tryGet.Invoke(cache, new object[] { 3, null }));
+
+        var publicOptions = new Structures.ScrapeOptions { bMainRating = true, bEpisodeRating = true };
+        using (var transport = new Transport { Override = BatchResponse })
+        {
+            var module = Module(transport, cacheMs: 800);
+            var show = BatchedShow();
+            ScrapeShow(module, show, publicOptions, true);
+            var warm = ScrapeShow(module, show, publicOptions, true).Result;
+            Check("positive cache expires without touching warm output", transport.Paths.Count == 4 && warm.KnownEpisodes.Count == 6);
+            warm.KnownEpisodes[0].Ratings.Items.Clear();
+            Check("scraped model mutations cannot corrupt cached ratings", ScrapeShow(module, show, publicOptions, true).Result.KnownEpisodes[0].RatingsSpecified);
+            Thread.Sleep(950);
+            ScrapeShow(module, show, publicOptions, true);
+            Check("expired mappings, ratings and seasons are fetched again", transport.Paths.Count == 8);
+        }
+        using (var transport = new Transport())
+        {
+            int seasonReads = 0;
+            transport.Override = request =>
+            {
+                if (request.RequestUri.AbsolutePath != "/shows/33/seasons/2") return BatchResponse(request);
+                seasonReads++;
+                return seasonReads == 1 ? Json("[" + BatchedEpisode(2, 1).Replace(",\"votes\":101", "") + "," +
+                    BatchedEpisode(2, 2).Replace("2002", "9999") + "," + BatchedEpisode(2, 3) + "]") : BatchResponse(request);
+            };
+            var module = Module(transport);
+            var show = BatchedShow();
+            show.Episodes[4].TVEpisode.UniqueIDs.TVDbId = 2002;
+            var episodes = ScrapeShow(module, show, publicOptions, true).Result.KnownEpisodes;
+            Check("invalid catalog rating or identity falls back to individual episodes",
+                episodes.Count == 6 && transport.Paths.Count(path => path.Contains("/seasons/2/episodes/")) == 2);
+            ScrapeShow(module, show, publicOptions, true);
+            Check("a malformed season stays retryable", seasonReads == 2);
+        }
+        using (var transport = new Transport())
+        {
+            transport.Override = request => request.RequestUri.AbsolutePath == "/shows/33/seasons/2"
+                ? Json("{}", HttpStatusCode.ServiceUnavailable) : BatchResponse(request);
+            var module = Module(transport);
+            var result = ScrapeShow(module, BatchedShow(), publicOptions, true).Result;
+            Check("failed batch falls back once per episode without reattempting season",
+                result.KnownEpisodes.Count == 6 && transport.Paths.Count(path => path.StartsWith("/shows/33/seasons/2?")) == 1 &&
+                transport.Paths.Count(path => path.Contains("/seasons/2/episodes/")) == 3);
+        }
+        using (var transport = new Transport { Override = BatchResponse, Stall = path => path.StartsWith("/shows/33/seasons/2?") })
+        {
+            var result = ScrapeShow(Module(transport, traversalMs: 450), BatchedShow(), publicOptions, true).Result;
+            Check("season download shares the traversal deadline and preserves completed ratings",
+                result.KnownEpisodes.Count == 3 && transport.StallCancelled.IsSet && !transport.Paths.Any(path => path.Contains("/seasons/2/episodes/")));
+        }
+        using (var transport = new Transport())
+        {
+            const string movieRatingsPath = "/sync/ratings/movies";
+            transport.Override = request => request.RequestUri.AbsolutePath == movieRatingsPath &&
+                request.Headers.Authorization?.Parameter == "account-two" ? Json("[" + MovieUserRating.Replace("\"rating\":9", "\"rating\":6") + "]") : null;
+            var module = Module(transport, authorized: true, cacheMs: 1200);
+            var options = new Structures.ScrapeOptions { bMainRating = true, bMainUserRating = true };
+            Check("first authorization receives its own rating", ScrapeMovie(module, options).Result?.UserRating == 9);
+            Check("same authorization reuses its personal collection", ScrapeMovie(module, options).Result?.UserRating == 9 &&
+                transport.Paths.Count(path => path.StartsWith(movieRatingsPath)) == 1);
+
+            var api = (clsAPITrakt)typeof(Addon).GetField("_TraktAPI_Movie", PrivateInstance).GetValue(module);
+            var user = (TraktClient)typeof(clsAPITrakt).GetField("_userClient", PrivateInstance).GetValue(api);
+            user.Authorization = TraktNet.Objects.Authentication.TraktAuthorization.CreateWith(DateTime.UtcNow, 3600, "account-two", "account-two-refresh");
+            Check("different authorization fetches its own collection while retaining public rating",
+                ScrapeMovie(module, options).Result?.UserRating == 6 && transport.Paths.Count(path => path.StartsWith(movieRatingsPath)) == 2 &&
+                transport.Paths.Count(path => path.StartsWith("/movies/21/ratings")) == 1);
+            var cancelled = ScrapeMovie(module, options, () => true);
+            Check("warm cache still observes worker cancellation", cancelled.Cancelled && cancelled.Result == null);
+            Thread.Sleep(1350);
+            Check("personal ratings expire within the same authorization", ScrapeMovie(module, options).Result?.UserRating == 6 &&
+                transport.Paths.Count(path => path.StartsWith(movieRatingsPath)) == 3);
+        }
+        foreach (var order in new[] { Enums.EpisodeOrdering.DVD, Enums.EpisodeOrdering.Absolute })
+        {
+            using (var transport = new Transport())
+            {
+                string second = Episode.Replace("\"number\":5", "\"number\":6").Replace("45", "46").Replace("678", "679");
+                transport.Override = request =>
+                {
+                    switch (request.RequestUri.AbsolutePath)
+                    {
+                        case "/search/tvdb/679": return Json(SearchEpisode.Replace(Episode, second));
+                        case "/shows/33/seasons/2": return Json("[" + Episode + "," + second + "]");
+                        default: return null;
+                    }
+                };
+                var show = TV(Enums.ContentType.TVShow, order, 0, 0, false);
+                show.Episodes.Add(TV(Enums.ContentType.TVEpisode, order, 1, 19, true));
+                var otherEpisode = TV(Enums.ContentType.TVEpisode, order, 1, 20, true);
+                otherEpisode.TVEpisode.UniqueIDs.TVDbId = 679;
+                show.Episodes.Add(otherEpisode);
+                var module = Module(transport);
+                var options = new Structures.ScrapeOptions { bEpisodeRating = true };
+                var result = ScrapeShow(module, show, options, true).Result.KnownEpisodes;
+                Check(order + " batch verifies canonical episode numbers with one season request",
+                    result.Select(episode => episode.Episode).SequenceEqual(new[] { 5, 6 }) && transport.Paths.Count == 4 &&
+                    transport.Paths.Count(path => path.StartsWith("/shows/33/seasons/2?")) == 1);
+                Check(order + " batch keeps original library coordinates", result.All(episode => episode.Season == 2 && episode.RatingsSpecified) &&
+                    (order == Enums.EpisodeOrdering.DVD ?
+                        result.Select(episode => episode.EpisodeDVD).SequenceEqual(new[] { 19d, 20d }) :
+                        result.Select(episode => episode.EpisodeAbsolute).SequenceEqual(new[] { 19, 20 })));
+                ScrapeShow(module, show, options, true);
+                Check(order + " batch reuses only verified episode mappings", transport.Paths.Count == 4);
+            }
+        }
+    }
+
+    static void LivePerformance()
+    {
+        ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+        var module = new Addon();
+        module.Init_TV("scraper.Data.Trakttv");
+        var options = new Structures.ScrapeOptions { bMainRating = true, bEpisodeRating = true };
+        Addon.ConfigScrapeOptions_TV = options;
+        module.ScraperEnabled_TV = true;
+        var api = (clsAPITrakt)typeof(Addon).GetField("_TraktAPI_TV", PrivateInstance).GetValue(module);
+        var existing = (TraktClient)typeof(clsAPITrakt).GetField("_publicClient", PrivateInstance).GetValue(api);
+        using (var transport = new CountingTransport())
+        {
+            var provider = ManagedTransport(transport, 8000);
+            var client = new TraktClient(existing.ClientId, provider);
+            typeof(clsAPITrakt).GetMethod("ConfigureClients", PrivateInstance).Invoke(api, new object[] {
+                new Addon.AddonSettings { APIAccessToken = "", APIRefreshToken = "" },
+                client, new TraktClient(existing.ClientId, provider)
+            });
+            var show = BatchedShow();
+            show.TVShow.UniqueIDs.TVDbId = 80379;
+            foreach (var item in show.Episodes) item.TVShow.UniqueIDs.TVDbId = 80379;
+            var timer = Stopwatch.StartNew();
+            for (int pass = 0; pass < 2; pass++)
+            {
+                int before = transport.Count;
+                timer.Restart();
+                var result = ScrapeShow(module, show, options, true).Result;
+                Check("all six public episode ratings present", result?.RatingsSpecified == true && result.KnownEpisodes.Count == 6);
+                Console.WriteLine("{0} | {1} GETs | {2} ms | {3}", pass == 0 ? "cold" : "repeat",
+                    transport.Count - before, timer.ElapsedMilliseconds, string.Join(" ", result.KnownEpisodes.Select(item =>
+                        item.Ratings.Items.Single().Value + "/" + item.Ratings.Items.Single().Votes)));
+            }
+            int previous = transport.Count;
+            timer.Restart();
+            var standalone = show.Episodes[0];
+            var episode = module.ScrapeTVEpisode(ref standalone, options, null).Result;
+            Check("standalone live rating present", episode?.RatingsSpecified == true);
+            Console.WriteLine("standalone | {0} GETs | {1} ms | {2}/{3}", transport.Count - previous, timer.ElapsedMilliseconds,
+                episode.Ratings.Items.Single().Value, episode.Ratings.Items.Single().Votes);
+        }
+    }
+
+    static void MissingEpisodeScope(bool baseline)
+    {
+        int[] seasonSizes = { 301, 10, 10, 10, 10, 10, 10, 7, 6 };
+        using (var transport = new Transport())
+        {
+            transport.Override = request =>
+            {
+                var parts = request.RequestUri.AbsolutePath.Trim('/').Split('/');
+                if (parts.Length < 4 || parts[0] != "shows" || parts[1] != "33" || parts[2] != "seasons" ||
+                    !int.TryParse(parts[3], out int season) || season < 0 || season >= seasonSizes.Length) return null;
+                Func<int, string> episodeJson = number => "{\"season\":" + season + ",\"number\":" + number +
+                    ",\"ids\":{\"trakt\":" + (10000 + 1000 * season + number) + "},\"rating\":8.2,\"votes\":" + (100 + number) + "}";
+                if (parts.Length == 4)
+                    return Json("[" + string.Join(",", Enumerable.Range(1, seasonSizes[season]).Select(episodeJson)) + "]");
+                if (parts.Length == 6 && parts[4] == "episodes" && int.TryParse(parts[5], out int requested) &&
+                    requested >= 1 && requested <= seasonSizes[season]) return Json(episodeJson(requested));
+                return null;
+            };
+            var module = Module(transport, cacheMs: 1200);
+            var options = new Structures.ScrapeOptions { bEpisodeRating = true };
+            var ordering = Enums.EpisodeOrdering.Standard;
+            var show = TV(Enums.ContentType.TVShow, ordering, 0, 0, false);
+            for (int season = 1; season < seasonSizes.Length; season++)
+                for (int number = 1; number <= seasonSizes[season]; number++)
+                    show.Episodes.Add(TV(Enums.ContentType.TVEpisode, ordering, season, number, false));
+
+            var cold = ScrapeShow(module, show, options, true).Result;
+            int coldRequests = transport.Paths.Count;
+            Check("cold scrape has 73 rated local episodes", cold.KnownEpisodes.Count == 73 && coldRequests == 9);
+            var warm = ScrapeShow(module, show, options, true).Result;
+            Check("warm scrape has 73 rated local episodes and makes zero requests",
+                warm.KnownEpisodes.Count == 73 && transport.Paths.Count == coldRequests);
+
+            // A later load of the library includes missing specials persisted by the show metadata merge.
+            for (int number = 1; number <= 303; number++)
+            {
+                var placeholder = TV(Enums.ContentType.TVEpisode, ordering, 0, number, false);
+                placeholder.Filename = "";
+                show.Episodes.Add(placeholder);
+            }
+            Thread.Sleep(1350);
+            var renewed = ScrapeShow(module, show, options, true).Result;
+            Check("third scrape reproduces the expected result count", renewed.KnownEpisodes.Count == (baseline ? 374 : 73));
+            var local = renewed.KnownEpisodes.Where(episode => episode.Season > 0).ToArray();
+            Check("local identity, ratings and votes are stable across expiry", local.Length == 73 &&
+                cold.KnownEpisodes.Zip(local, (before, after) => before.Season == after.Season && before.Episode == after.Episode &&
+                    before.Ratings.Items.Single().Value == after.Ratings.Items.Single().Value &&
+                    before.Ratings.Items.Single().Votes == after.Ratings.Items.Single().Votes).All(equal => equal));
+            Check("expiry refetches local season catalogs", transport.Paths.Count(path => path.StartsWith("/shows/33/seasons/1?")) == 2);
+            Check("missing specials are queried only on the unfixed build",
+                transport.Paths.Any(path => path.StartsWith("/shows/33/seasons/0?")) == baseline);
+            Check("Trakt did not mutate the library episode list", show.Episodes.Count == 376);
+            if (!baseline)
+            {
+                int before = transport.Paths.Count;
+                var missingOnly = TV(Enums.ContentType.TVShow, ordering, 0, 0, false);
+                missingOnly.Episodes.Add(show.Episodes.Last());
+                Check("episode-only scrape with no local files makes no requests",
+                    ScrapeShow(module, missingOnly, options, true).Result == null && transport.Paths.Count == before);
+                missingOnly.Episodes.Add(TV(Enums.ContentType.TVEpisode, ordering, 0, 1, false));
+                var special = ScrapeShow(module, missingOnly, options, true).Result.KnownEpisodes.Single();
+                Check("a file-backed special retains its rating and identity", special.Season == 0 && special.Episode == 1 &&
+                    special.Ratings.Items.Single().Votes == 101 && transport.Paths.Count == before + 1);
+            }
+            Console.WriteLine("Episode scope fixture: cold {0}, warm {1}, expired with missing specials {2}.",
+                cold.KnownEpisodes.Count, warm.KnownEpisodes.Count, renewed.KnownEpisodes.Count);
+        }
+    }
+
     static void Live(string mode)
     {
         var config = new NLog.Config.LoggingConfiguration();
@@ -562,11 +880,17 @@ static class TraktReliability
         Check("x86 fixture", !Environment.Is64BitProcess);
         var live = args.FirstOrDefault(arg => arg == "--live" || arg == "--live-access" || arg == "--live-episode");
         if (live != null) { Live(live); return; }
+        if (args.Contains("--performance-baseline")) { ComparePerformance(true); return; }
+        if (args.Contains("--missing-episodes-baseline")) { MissingEpisodeScope(true); return; }
+        if (args.Contains("--live-performance")) { LivePerformance(); return; }
         Compatibility();
         Authentication();
         PersonalRatingBadRequests();
         Episodes();
         Cancellation();
+        ComparePerformance(false);
+        CacheAndBatching();
+        MissingEpisodeScope(false);
         Console.WriteLine("Passed {0} Trakt reliability assertions.", assertions);
     }
 }

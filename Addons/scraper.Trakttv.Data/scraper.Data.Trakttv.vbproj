@@ -181,6 +181,7 @@
     </Compile>
     <Compile Include="Trakttv_Data.vb" />
     <Compile Include="clsAPITrakt.vb" />
+    <Compile Include="TraktCache.vb" />
     <Compile Include="TraktHttpClientProvider.vb" />
     <Compile Include="My Project\AssemblyInfo.vb" />
     <Compile Include="My Project\Application.Designer.vb">

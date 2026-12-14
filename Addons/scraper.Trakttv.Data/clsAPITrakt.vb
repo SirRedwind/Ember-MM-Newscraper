@@ -30,6 +30,7 @@ Imports TraktNet.Enums
 Imports TraktNet.Exceptions
 Imports TraktNet.Objects.Authentication
 Imports TraktNet.Objects.Basic
+Imports TraktNet.Objects.Get.Episodes
 Imports TraktNet.Objects.Get.Ratings
 Imports TraktNet.Requests.Parameters
 
@@ -38,6 +39,11 @@ Public Class clsAPITrakt
     Private Shared ReadOnly Logger As Logger = LogManager.GetCurrentClassLogger()
     Private ReadOnly _requestTimeout As TimeSpan
     Private ReadOnly _episodeBudget As TimeSpan
+    Private ReadOnly _lookups As TraktCache(Of (Kind As TraktSearchResultType, Tvdb As Integer, Imdb As String, Tmdb As Integer), ITraktSearchResult)
+    Private ReadOnly _ratings As TraktCache(Of (Kind As TraktSearchResultType, Id As UInteger), (Value As Double, Votes As Integer))
+    Private ReadOnly _seasons As TraktCache(Of (Show As UInteger, Season As UInteger), Dictionary(Of UInteger, RatedEpisode))
+    Private ReadOnly _episodes As TraktCache(Of (Show As UInteger, Season As UInteger, Number As UInteger), RatedEpisode)
+    Private ReadOnly _personalRatings As TraktCache(Of TraktRatingsItemType, (Authorization As ITraktAuthorization, Items As List(Of ITraktRatingsItem)))
     Private ReadOnly _refreshLock As New SemaphoreSlim(1)
     Private _publicClient As TraktClient
     Private _userClient As TraktClient
@@ -49,8 +55,17 @@ Public Class clsAPITrakt
     End Sub
 
     Friend Sub New(requestTimeout As TimeSpan, episodeBudget As TimeSpan)
+        Me.New(requestTimeout, episodeBudget, TimeSpan.FromMinutes(2))
+    End Sub
+
+    Friend Sub New(requestTimeout As TimeSpan, episodeBudget As TimeSpan, cacheLifetime As TimeSpan)
         _requestTimeout = requestTimeout
         _episodeBudget = episodeBudget
+        _lookups = New TraktCache(Of (TraktSearchResultType, Integer, String, Integer), ITraktSearchResult)(256, cacheLifetime)
+        _ratings = New TraktCache(Of (TraktSearchResultType, UInteger), (Double, Integer))(128, cacheLifetime)
+        _seasons = New TraktCache(Of (UInteger, UInteger), Dictionary(Of UInteger, RatedEpisode))(32, cacheLifetime)
+        _episodes = New TraktCache(Of (UInteger, UInteger, UInteger), RatedEpisode)(256, cacheLifetime)
+        _personalRatings = New TraktCache(Of TraktRatingsItemType, (ITraktAuthorization, List(Of ITraktRatingsItem)))(3, cacheLifetime)
     End Sub
 
     Public Event NewTokenCreated()
@@ -96,6 +111,11 @@ Public Class clsAPITrakt
                 userClient.Authorization = TraktAuthorization.CreateWith(createdUtc, expires, settings.APIAccessToken, settings.APIRefreshToken)
             End If
         End If
+        _lookups.Clear()
+        _ratings.Clear()
+        _seasons.Clear()
+        _episodes.Clear()
+        _personalRatings.Clear()
         _userClient = userClient
         _publicClient = publicClient
     End Sub
@@ -126,6 +146,7 @@ Public Class clsAPITrakt
                          Using expiry As New CancellationTokenSource(remaining)
                              Dim response = Await client.Authentication.PollForAuthorizationAsync(device, expiry.Token).ConfigureAwait(False)
                              If client Is _userClient AndAlso response?.Value?.IsValid = True Then
+                                 _personalRatings.Clear()
                                  _reauthorizationRequired = False
                                  RaiseEvent NewTokenCreated()
                                  Logger.Info("Trakt device authorization succeeded.")
@@ -193,6 +214,7 @@ Public Class clsAPITrakt
                                          If response?.Value?.IsValid = True Then
                                              ' A completed exchange consumes the old refresh token even if the scrape is cancelled.
                                              client.Authorization = response.Value
+                                             _personalRatings.Clear()
                                              _reauthorizationRequired = False
                                              RaiseEvent NewTokenCreated()
                                              Logger.Trace("Trakt OAuth refresh succeeded for {0} personal ratings.", kind)
@@ -201,6 +223,7 @@ Public Class clsAPITrakt
                                          Logger.Warn("Trakt OAuth refresh returned no usable authorization for {0} personal ratings.", kind)
                                          Return False
                                      Catch ex As TraktException When IsInvalidGrant(ex)
+                                         _personalRatings.Clear()
                                          _reauthorizationRequired = True
                                          Logger.Warn("Trakt OAuth refresh rejected the saved grant for {0} personal ratings (HTTP 400, invalid_grant). Reauthorize in Trakttv settings.", kind)
                                          Return False
@@ -257,16 +280,26 @@ Public Class clsAPITrakt
 
     Private Async Function ReadPersonalPages(client As TraktClient, kind As TraktRatingsItemType,
                                              token As CancellationToken) As Task(Of List(Of ITraktRatingsItem))
+        token.ThrowIfCancellationRequested()
+        Dim authorization = client.Authorization
+        Dim cached As (Authorization As ITraktAuthorization, Items As List(Of ITraktRatingsItem)) = Nothing
+        If _personalRatings.TryGet(kind, cached) AndAlso cached.Authorization Is authorization AndAlso client Is _userClient Then Return cached.Items
+
         Using budget = CancellationTokenSource.CreateLinkedTokenSource(token)
             budget.CancelAfter(_requestTimeout)
             Dim items As New List(Of ITraktRatingsItem)
             Dim page As UInteger = 1
             Do
+                If client IsNot _userClient OrElse client.Authorization IsNot authorization Then Return Nothing
                 Dim response = Await Request(Function(ct) client.Sync.GetRatingsAsync(kind, pagedParameters:=New TraktPagedParameters(page, 100UI),
                                                                                        cancellationToken:=ct), budget.Token).ConfigureAwait(False)
-                If response Is Nothing Then Return Nothing
+                If response Is Nothing OrElse client IsNot _userClient OrElse client.Authorization IsNot authorization Then Return Nothing
                 items.AddRange(response)
-                If page >= response.PageCount.GetValueOrDefault(1UI) Then Return items
+                If page >= response.PageCount.GetValueOrDefault(1UI) Then
+                    budget.Token.ThrowIfCancellationRequested()
+                    If items.Count <= 5000 AndAlso items.All(Function(item) item IsNot Nothing) Then _personalRatings.Store(kind, (authorization, items))
+                    Return items
+                End If
                 page += 1UI
             Loop
         End Using
@@ -283,6 +316,10 @@ Public Class clsAPITrakt
 
     Private Async Function Resolve(kind As TraktSearchResultType, ids As MediaContainers.UniqueidContainer,
                                    token As CancellationToken) As Task(Of ITraktSearchResult)
+        token.ThrowIfCancellationRequested()
+        Dim cacheKey = LookupKey(kind, ids)
+        Dim cached As ITraktSearchResult = Nothing
+        If _lookups.TryGet(cacheKey, cached) Then Return cached
         Dim keys As New List(Of (Kind As TraktSearchIdType, Id As String))
         If kind <> TraktSearchResultType.Movie AndAlso ids.TVDbIdSpecified Then keys.Add((TraktSearchIdType.TvDB, ids.TVDbId.ToString()))
         If ids.IMDbIdSpecified Then keys.Add((TraktSearchIdType.ImDB, ids.IMDbId))
@@ -290,16 +327,42 @@ Public Class clsAPITrakt
         For Each key In keys
             Dim matches = Await Lookup(kind, key.Kind, key.Id, token).ConfigureAwait(False)
             If matches Is Nothing OrElse matches.Count = 0 Then Continue For
-            If matches.Count = 1 AndAlso matches.PageCount.GetValueOrDefault(1UI) = 1UI Then Return matches(0)
+            If matches.Count = 1 AndAlso matches.PageCount.GetValueOrDefault(1UI) = 1UI Then
+                Dim match = matches(0)
+                If (kind = TraktSearchResultType.Movie AndAlso If(match?.Movie?.Ids?.Trakt, 0UI) > 0UI) OrElse
+                    (kind = TraktSearchResultType.Show AndAlso If(match?.Show?.Ids?.Trakt, 0UI) > 0UI) Then
+                    _lookups.Store(cacheKey, match)
+                End If
+                Return match
+            End If
             ' Keep ambiguous ID matches out of the library.
             Return Nothing
         Next
         Return Nothing
     End Function
 
+    Private Shared Function LookupKey(kind As TraktSearchResultType, ids As MediaContainers.UniqueidContainer) As (TraktSearchResultType, Integer, String, Integer)
+        Return (kind, ids.TVDbId, ids.IMDbId, ids.TMDbId)
+    End Function
+
     Private Shared Function Rating(value As Double?, votes As Integer?) As MediaContainers.RatingDetails
-        If Not value.HasValue OrElse Not votes.HasValue OrElse votes.Value < 0 Then Return Nothing
+        If Not value.HasValue OrElse Double.IsNaN(value.Value) OrElse value.Value < 0 OrElse value.Value > 10 OrElse
+            Not votes.HasValue OrElse votes.Value < 0 Then Return Nothing
         Return New MediaContainers.RatingDetails With {.Max = 10, .Type = "trakt", .Value = Math.Round(value.Value, 1), .Votes = votes.Value}
+    End Function
+
+    Private Async Function GetPublicRating(kind As TraktSearchResultType, id As UInteger,
+                                          token As CancellationToken) As Task(Of MediaContainers.RatingDetails)
+        token.ThrowIfCancellationRequested()
+        Dim cached As (Value As Double, Votes As Integer)
+        If _ratings.TryGet((kind, id), cached) Then Return Rating(cached.Value, cached.Votes)
+
+        Dim response = If(kind = TraktSearchResultType.Movie,
+                          Await Request(Function(ct) _publicClient.Movies.GetMovieRatingsAsync(id.ToString(), ct), token).ConfigureAwait(False),
+                          Await Request(Function(ct) _publicClient.Shows.GetShowRatingsAsync(id.ToString(), ct), token).ConfigureAwait(False))
+        Dim result = Rating(response?.Value?.Rating, response?.Value?.Votes)
+        If result IsNot Nothing Then _ratings.Store((kind, id), (response.Value.Rating.Value, response.Value.Votes.Value))
+        Return result
     End Function
 
     Friend Async Function GetMovie(item As Database.DBElement, options As Structures.ScrapeOptions,
@@ -312,8 +375,7 @@ Public Class clsAPITrakt
         Dim failed As Exception = Nothing
         If options.bMainRating Then
             Try
-                Dim response = Await Request(Function(ct) _publicClient.Movies.GetMovieRatingsAsync(id.ToString(), ct), token).ConfigureAwait(False)
-                Dim community = Rating(response?.Value?.Rating, response?.Value?.Votes)
+                Dim community = Await GetPublicRating(TraktSearchResultType.Movie, id, token).ConfigureAwait(False)
                 If community IsNot Nothing Then
                     movie.Ratings.Add(community)
                     LogPublicRating("movie", community)
@@ -332,7 +394,7 @@ Public Class clsAPITrakt
         Return movie
     End Function
 
-    Friend Async Function GetShow(item As Database.DBElement, options As Structures.ScrapeOptions, withEpisodes As Boolean,
+    Friend Async Function GetShow(item As Database.DBElement, options As Structures.ScrapeOptions, localEpisodes As Database.DBElement(),
                                   token As CancellationToken) As Task(Of MediaContainers.TVShow)
         If _publicClient Is Nothing Then Return Nothing
         Dim match = Await Resolve(TraktSearchResultType.Show, item.TVShow.UniqueIDs, token).ConfigureAwait(False)
@@ -343,8 +405,7 @@ Public Class clsAPITrakt
         Dim failed As Exception = Nothing
         If options.bMainRating Then
             Try
-                Dim response = Await Request(Function(ct) _publicClient.Shows.GetShowRatingsAsync(id.ToString(), ct), token).ConfigureAwait(False)
-                Dim community = Rating(response?.Value?.Rating, response?.Value?.Votes)
+                Dim community = Await GetPublicRating(TraktSearchResultType.Show, id, token).ConfigureAwait(False)
                 If community IsNot Nothing Then
                     show.Ratings.Add(community)
                     LogPublicRating("show", community)
@@ -360,15 +421,24 @@ Public Class clsAPITrakt
 
         Dim wantsPersonalEpisodes = options.bEpisodeUserRating AndAlso _userClient IsNot Nothing AndAlso
             Not _reauthorizationRequired AndAlso (_userClient.IsValidForUseWithAuthorization OrElse _userClient.Authorization.IsRefreshPossible)
-        If withEpisodes AndAlso (options.bEpisodeRating OrElse wantsPersonalEpisodes) Then
+        If localEpisodes.Length > 0 AndAlso (options.bEpisodeRating OrElse wantsPersonalEpisodes) Then
             Dim verified As New List(Of (Details As MediaContainers.EpisodeDetails, Id As UInteger))
+            Dim catalogs As New Dictionary(Of UInteger, Dictionary(Of UInteger, RatedEpisode))
             Using traversal = CancellationTokenSource.CreateLinkedTokenSource(token)
                 traversal.CancelAfter(_episodeBudget)
                 Try
-                    For Each episode In item.Episodes
+                    Dim multiEpisodeSeasons = localEpisodes.Select(Function(entry) entry.TVEpisode).
+                        Where(Function(entry) entry.Season >= 0 AndAlso entry.Episode >= 0).
+                        GroupBy(Function(episode) episode.Season).
+                        Where(Function(group) group.Select(Function(episode) episode.Episode).Distinct().Skip(1).Any()).
+                        Select(Function(group) group.Key).ToHashSet()
+                    For Each episode In localEpisodes
                         traversal.Token.ThrowIfCancellationRequested()
                         Try
-                            Dim result = Await GetEpisode(id, episode.TVEpisode, item.Ordering, options.bEpisodeRating, traversal.Token).ConfigureAwait(False)
+                            Dim batch = options.bEpisodeRating AndAlso (multiEpisodeSeasons.Contains(episode.TVEpisode.Season) OrElse
+                                (item.Ordering <> Enums.EpisodeOrdering.Standard AndAlso localEpisodes.Length > 1))
+                            Dim result = Await GetEpisode(id, episode.TVEpisode, item.Ordering, options.bEpisodeRating, traversal.Token,
+                                                          If(batch, catalogs, Nothing)).ConfigureAwait(False)
                             If result.Details IsNot Nothing Then verified.Add((result.Details, result.Id))
                         Catch ex As Exception When Not traversal.IsCancellationRequested
                             LogFailure("episode rating", ex)
@@ -388,7 +458,7 @@ Public Class clsAPITrakt
             show.KnownEpisodes.AddRange(verified.Select(Function(episode) episode.Details).
                                         Where(Function(details) details.RatingsSpecified OrElse details.UserRatingSpecified))
             Dim publicCount = show.KnownEpisodes.Where(Function(details) details.RatingsSpecified).Count()
-            If publicCount > 0 Then Logger.Trace("Trakt public ratings retrieved for {0} episodes in the show scrape.", publicCount)
+            If publicCount > 0 Then Logger.Trace("Trakt public ratings retrieved for {0} local episodes in the show scrape.", publicCount)
         End If
         If failed IsNot Nothing Then
             If Not show.UserRatingSpecified AndAlso show.KnownEpisodes.Count = 0 Then Throw failed
@@ -422,40 +492,42 @@ Public Class clsAPITrakt
     End Sub
 
     Private Async Function GetEpisode(showId As UInteger, local As MediaContainers.EpisodeDetails, ordering As Enums.EpisodeOrdering,
-                                      communityRequested As Boolean, token As CancellationToken) As Task(Of (Details As MediaContainers.EpisodeDetails,
+                                      communityRequested As Boolean, token As CancellationToken,
+                                      Optional catalogs As Dictionary(Of UInteger, Dictionary(Of UInteger, RatedEpisode)) = Nothing) As Task(Of (Details As MediaContainers.EpisodeDetails,
                                                                                                             Id As UInteger, Failure As Exception))
+        token.ThrowIfCancellationRequested()
         If local.Season < 0 OrElse local.Episode < 0 Then Return Nothing
         Dim season = CUInt(local.Season)
         Dim number = CUInt(local.Episode)
         Dim mappedId As UInteger = 0UI
+        Dim mapping As ITraktSearchResult = Nothing
         If ordering <> Enums.EpisodeOrdering.Standard Then
-            Dim match = Await Resolve(TraktSearchResultType.Episode, local.UniqueIDs, token).ConfigureAwait(False)
-            If match?.Episode?.SeasonNumber Is Nothing OrElse match.Episode.Number Is Nothing OrElse
-                match.Episode.SeasonNumber.Value < 0 OrElse match.Episode.Number.Value < 0 Then Return Nothing
-            Dim mappedShow = If(match.Show?.Ids?.Trakt, 0UI)
+            mapping = Await Resolve(TraktSearchResultType.Episode, local.UniqueIDs, token).ConfigureAwait(False)
+            If mapping?.Episode?.SeasonNumber Is Nothing OrElse mapping.Episode.Number Is Nothing OrElse
+                mapping.Episode.SeasonNumber.Value < 0 OrElse mapping.Episode.Number.Value < 0 Then Return Nothing
+            Dim mappedShow = If(mapping.Show?.Ids?.Trakt, 0UI)
             If mappedShow <> 0UI AndAlso mappedShow <> showId Then Return Nothing
-            mappedId = If(match.Episode.Ids?.Trakt, 0UI)
+            mappedId = If(mapping.Episode.Ids?.Trakt, 0UI)
             If mappedId = 0UI Then Return Nothing
-            season = CUInt(match.Episode.SeasonNumber.Value)
-            number = CUInt(match.Episode.Number.Value)
+            season = CUInt(mapping.Episode.SeasonNumber.Value)
+            number = CUInt(mapping.Episode.Number.Value)
         End If
 
-        Dim route = showId.ToString()
-        Dim confirmed As Objects.Get.Episodes.ITraktEpisode
-        Try
-            Dim extended As TraktExtendedInfo = Nothing
-            If communityRequested Then
-                extended = New TraktExtendedInfo()
-                extended.SetFull()
-            End If
-            Dim response = Await Request(Function(ct) _publicClient.Episodes.GetEpisodeAsync(route, season, number, extended, ct), token).ConfigureAwait(False)
-            confirmed = response?.Value
-        Catch ex As TraktException When ex.StatusCode = HttpStatusCode.NotFound
-            Return Nothing
-        End Try
-        Dim id = If(confirmed?.Ids?.Trakt, 0UI)
-        If id = 0UI OrElse confirmed.SeasonNumber.GetValueOrDefault(-1) <> season OrElse confirmed.Number.GetValueOrDefault(-1) <> number OrElse
-            (mappedId <> 0UI AndAlso id <> mappedId) OrElse Not MatchingEpisodeIds(local.UniqueIDs, confirmed.Ids) Then Return Nothing
+        Dim confirmed As RatedEpisode = Nothing
+        Dim cacheKey = (showId, season, number)
+        _episodes.TryGet(cacheKey, confirmed)
+        If Not ConfirmsEpisode(confirmed, season, number, mappedId, local.UniqueIDs) Then
+            Dim catalog = Await GetSeasonCatalog(showId, season, catalogs, token).ConfigureAwait(False)
+            confirmed = Nothing
+            If catalog IsNot Nothing Then catalog.TryGetValue(number, confirmed)
+        End If
+        If Not ConfirmsEpisode(confirmed, season, number, mappedId, local.UniqueIDs) OrElse
+            (communityRequested AndAlso Not confirmed.HasRating) Then
+            confirmed = Await GetIndividualEpisode(showId, season, number, communityRequested, token).ConfigureAwait(False)
+            If Not ConfirmsEpisode(confirmed, season, number, mappedId, local.UniqueIDs) Then Return Nothing
+            If confirmed.HasRating Then _episodes.Store(cacheKey, confirmed)
+        End If
+        If mapping IsNot Nothing Then _lookups.Store(LookupKey(TraktSearchResultType.Episode, local.UniqueIDs), mapping)
 
         Dim episode As New MediaContainers.EpisodeDetails With {.Scrapersource = "Trakt.tv", .Season = CInt(season), .Episode = CInt(number)}
         If ordering = Enums.EpisodeOrdering.DVD Then
@@ -466,10 +538,10 @@ Public Class clsAPITrakt
         End If
         Dim failed As Exception = Nothing
         If communityRequested Then
-            Dim community = Rating(confirmed.Rating, confirmed.Votes)
+            Dim community = Rating(confirmed.Value, confirmed.Votes)
             If community Is Nothing Then
                 Try
-                    Dim response = Await Request(Function(ct) _publicClient.Episodes.GetEpisodeRatingsAsync(route, season, number, ct), token).ConfigureAwait(False)
+                    Dim response = Await Request(Function(ct) _publicClient.Episodes.GetEpisodeRatingsAsync(showId.ToString(), season, number, ct), token).ConfigureAwait(False)
                     community = Rating(response?.Value?.Rating, response?.Value?.Votes)
                 Catch ex As Exception When Not token.IsCancellationRequested
                     failed = ex
@@ -478,7 +550,83 @@ Public Class clsAPITrakt
             If community IsNot Nothing Then episode.Ratings.Add(community)
         End If
         If failed IsNot Nothing Then LogFailure("episode community rating", failed)
-        Return (episode, id, failed)
+        Return (episode, confirmed.Ids.Trakt, failed)
+    End Function
+
+    Private NotInheritable Class RatedEpisode
+        Friend ReadOnly Ids As ITraktEpisodeIds
+        Friend ReadOnly Season As Integer
+        Friend ReadOnly Number As Integer
+        Friend ReadOnly Value As Double?
+        Friend ReadOnly Votes As Integer?
+
+        Friend Sub New(source As ITraktEpisode)
+            Ids = source.Ids
+            Season = source.SeasonNumber.GetValueOrDefault(-1)
+            Number = source.Number.GetValueOrDefault(-1)
+            Value = source.Rating
+            Votes = source.Votes
+        End Sub
+
+        Friend ReadOnly Property HasRating As Boolean
+            Get
+                Return Value.HasValue AndAlso Value.Value >= 0 AndAlso Value.Value <= 10 AndAlso Votes.HasValue AndAlso Votes.Value >= 0
+            End Get
+        End Property
+    End Class
+
+    Private Shared Function ConfirmsEpisode(episode As RatedEpisode, season As UInteger, number As UInteger,
+                                            mappedId As UInteger, externalIds As MediaContainers.UniqueidContainer) As Boolean
+        Dim id = If(episode?.Ids?.Trakt, 0UI)
+        Return id > 0UI AndAlso episode.Season = season AndAlso episode.Number = number AndAlso
+            (mappedId = 0UI OrElse mappedId = id) AndAlso MatchingEpisodeIds(externalIds, episode.Ids)
+    End Function
+
+    Private Shared Function FullEpisodeDetails() As TraktExtendedInfo
+        Dim extended As New TraktExtendedInfo
+        extended.SetFull()
+        Return extended
+    End Function
+
+    Private Async Function GetIndividualEpisode(showId As UInteger, season As UInteger, number As UInteger,
+                                                communityRequested As Boolean, token As CancellationToken) As Task(Of RatedEpisode)
+        Try
+            Dim extended = If(communityRequested, FullEpisodeDetails(), Nothing)
+            Dim response = Await Request(Function(ct) _publicClient.Episodes.GetEpisodeAsync(showId.ToString(), season, number, extended, ct), token).ConfigureAwait(False)
+            If response?.Value IsNot Nothing Then Return New RatedEpisode(response.Value)
+        Catch ex As TraktException When ex.StatusCode = HttpStatusCode.NotFound
+        End Try
+        Return Nothing
+    End Function
+
+    Private Async Function GetSeasonCatalog(showId As UInteger, season As UInteger,
+                                            catalogs As Dictionary(Of UInteger, Dictionary(Of UInteger, RatedEpisode)),
+                                            token As CancellationToken) As Task(Of Dictionary(Of UInteger, RatedEpisode))
+        Dim result As Dictionary(Of UInteger, RatedEpisode) = Nothing
+        If _seasons.TryGet((showId, season), result) Then Return result
+        If catalogs Is Nothing OrElse catalogs.TryGetValue(season, result) Then Return result
+
+        ' Try an incomplete or failed season once per scrape. Individual requests cover missing episodes.
+        catalogs(season) = Nothing
+        Try
+            Dim response = Await Request(Function(ct) _publicClient.Seasons.GetSeasonAsync(showId.ToString(), season, FullEpisodeDetails(),
+                                                                                          cancellationToken:=ct), token).ConfigureAwait(False)
+            If response Is Nothing OrElse response.Count = 0 Then Return Nothing
+            result = response.Where(Function(item) item IsNot Nothing).
+                Select(Function(item) New RatedEpisode(item)).
+                Where(Function(item) item.Season = season AndAlso item.Number >= 0).
+                GroupBy(Function(item) item.Number).Where(Function(group) group.Count() = 1).
+                Select(Function(group) group.First()).Where(Function(item) If(item.Ids?.Trakt, 0UI) > 0UI).
+                ToDictionary(Function(item) CUInt(item.Number))
+            token.ThrowIfCancellationRequested()
+            catalogs(season) = result
+            If result.Count = response.Count AndAlso result.Count <= 500 AndAlso result.Values.All(Function(item) item.HasRating) Then
+                _seasons.Store((showId, season), result)
+            End If
+        Catch ex As Exception When Not token.IsCancellationRequested
+            LogFailure("season ratings", ex)
+        End Try
+        Return result
     End Function
 
     Private Shared Function PersonalEpisodeRating(personal As List(Of ITraktRatingsItem), showId As UInteger, episodeId As UInteger) As Integer
