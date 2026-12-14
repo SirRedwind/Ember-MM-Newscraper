@@ -394,6 +394,12 @@ Public Class Interfaces
 
     End Interface
 
+    Public Interface CancellableThemeProvider
+        Function ScrapeTheme(ByRef item As Database.DBElement, type As Enums.ModifierType,
+                             ByRef themes As List(Of MediaContainers.MediaFile),
+                             cancellationPending As Func(Of Boolean)) As ModuleResult
+    End Interface
+
     Public Interface CancellableMovieTrailerProvider
         Function ScrapeMovieTrailers(ByRef movie As Database.DBElement, type As Enums.ModifierType,
                                      ByRef trailers As List(Of MediaContainers.MediaFile),

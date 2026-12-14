@@ -1583,4 +1583,8 @@
   <string name="1493">Expand info panel</string>
   <string name="1494">Set info panel to medium height</string>
   <string name="1495">Collapse info panel</string>
+  <string name="1496">Direct streams are unavailable. Use the YouTube trailer link instead?</string>
+  <string name="1497">Direct audio is unavailable. You can open the video in your browser or choose another theme.</string>
+  <string name="1498">Load Streams</string>
+  <string name="1499">Loading YouTube streams...</string>
 </resources>

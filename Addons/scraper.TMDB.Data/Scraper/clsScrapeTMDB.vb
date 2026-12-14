@@ -758,7 +758,7 @@ Public Class Scraper
         Dim videos = movie.Videos?.Results
         If Not String.IsNullOrEmpty(country) OrElse videos Is Nothing OrElse videos.Any(Function(video) video Is Nothing) Then Return
         TMDbTrailerCatalog.Store(apiKey, movie.Id, language,
-            videos.Select(Function(video) New TMDbTrailerCatalog.Video(video.Site, video.Key, video.Iso_639_1, video.Type)))
+            videos.Select(Function(video) New TMDbTrailerCatalog.Video(video.Site, video.Key, video.Iso_639_1, video.Type, video.Name)))
     End Sub
 
     Public Function GetInfo_Movieset(ByVal tmdbId As Integer, ByVal filteredOptions As Structures.ScrapeOptions, ByVal getPoster As Boolean) As MediaContainers.Movieset

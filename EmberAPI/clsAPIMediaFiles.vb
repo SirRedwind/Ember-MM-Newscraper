@@ -319,12 +319,47 @@ Public Class MediaFiles
             End Select
         End If
 
-        If result IsNot Nothing Then
-            Return True
-        Else
-            Return False
-        End If
+        If result Is Nothing Then result = trailerList.FirstOrDefault(Function(file) YouTube.Scraper.IsCandidate(file))
+        Return result IsNot Nothing
     End Function
+
+    Public Shared Function PrepareTrailerDownload(candidate As MediaContainers.MediaFile,
+                                                  cancellationPending As Func(Of Boolean)) As Boolean
+        If Not YouTube.Scraper.IsCandidate(candidate) Then Return True
+        Try
+            If Not YouTube.Scraper.ResolveStreams(candidate, False, cancellationPending) Then Return False
+            Dim options As New List(Of MediaContainers.MediaFile) From {candidate}
+            Dim selected As MediaContainers.MediaFile = Nothing
+            Return GetPreferredMovieTrailer(options, selected) AndAlso candidate.UrlVideoStreamSpecified
+        Catch ex As OperationCanceledException When If(cancellationPending?.Invoke(), False)
+            Return False
+        End Try
+    End Function
+
+    Public Shared Function PrepareThemeDownload(candidate As MediaContainers.MediaFile,
+                                                cancellationPending As Func(Of Boolean)) As Boolean
+        If Not YouTube.Scraper.IsCandidate(candidate) OrElse candidate.UrlAudioStreamSpecified Then Return True
+        Try
+            If Not YouTube.Scraper.ResolveStreams(candidate, True, cancellationPending) Then Return False
+            Dim audio = candidate.Streams.Variants.FirstOrDefault(
+                Function(item) item.StreamType = MediaContainers.MediaFile.StreamCollection.StreamType.Audio)
+            candidate.SetVariant(audio)
+            Return candidate.UrlAudioStreamSpecified
+        Catch ex As OperationCanceledException When If(cancellationPending?.Invoke(), False)
+            Return False
+        End Try
+    End Function
+
+    Public Shared Function SelectThemeDownload(candidates As List(Of MediaContainers.MediaFile),
+                                                cancellationPending As Func(Of Boolean)) As MediaContainers.MediaFile
+        Dim selected As MediaContainers.MediaFile = Nothing
+        If Not GetPreferredMovieTheme(candidates, selected) Then Return Nothing
+        If PrepareThemeDownload(selected, cancellationPending) Then Return selected
+        If If(cancellationPending?.Invoke(), False) Then Return Nothing
+        Dim alternatives = candidates.Where(Function(file) Not YouTube.Scraper.IsCandidate(file)).ToList()
+        Return If(GetPreferredMovieTheme(alternatives, selected), selected, Nothing)
+    End Function
+
     ''' <summary>
     ''' Loads this trailer from the contents of the supplied file
     ''' </summary>

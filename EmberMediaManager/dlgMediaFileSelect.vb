@@ -39,7 +39,6 @@ Public Class dlgMediaFileSelect
     Private _NoDownload As Boolean
     Private _PreferredVideoResolution As Enums.VideoResolution = Enums.VideoResolution.Any
     Private _MediaType As Enums.ModifierType
-    Private _compilingMovieTrailers As Boolean
 
 #End Region 'Fields
 
@@ -62,7 +61,7 @@ Public Class dlgMediaFileSelect
     End Sub
 
     Private Sub Dialog_FormClosing(sender As Object, e As EventArgs) Handles Me.FormClosing
-        If _compilingMovieTrailers AndAlso bwCompileList.IsBusy Then bwCompileList.CancelAsync()
+        If bwCompileList IsNot Nothing AndAlso bwCompileList.IsBusy Then bwCompileList.CancelAsync()
         RemoveHandler MediaFiles.ProgressUpdated, AddressOf DownloadProgressUpdated
     End Sub
 
@@ -214,7 +213,6 @@ Public Class dlgMediaFileSelect
             .WorkerReportsProgress = False,
             .WorkerSupportsCancellation = True
         }
-        _compilingMovieTrailers = _MediaType = Enums.ModifierType.MainTrailer AndAlso _TmpDBElement.ContentType = Enums.ContentType.Movie
         bwCompileList.RunWorkerAsync(New Arguments With {.Type = CompileType.Scrape})
     End Sub
 
@@ -241,6 +239,8 @@ Public Class dlgMediaFileSelect
     End Sub
 
     Private Sub bwCompileList_DoWork(ByVal sender As Object, ByVal e As System.ComponentModel.DoWorkEventArgs) Handles bwCompileList.DoWork
+        Dim worker = DirectCast(sender, ComponentModel.BackgroundWorker)
+        Dim cancelled As Func(Of Boolean) = Function() worker.CancellationPending
         Try
             Dim Args As Arguments = DirectCast(e.Argument, Arguments)
             Select Case Args.Type
@@ -249,44 +249,64 @@ Public Class dlgMediaFileSelect
                         Case Enums.ModifierType.MainTheme
                             Select Case _TmpDBElement.ContentType
                                 Case Enums.ContentType.Movie
-                                    e.Result = Not ModulesManager.Instance.ScrapeTheme_Movie(_TmpDBElement, Enums.ModifierType.MainTheme, _MediaFileList)
+                                    e.Result = Not ModulesManager.Instance.ScrapeTheme_Movie(_TmpDBElement, Enums.ModifierType.MainTheme, _MediaFileList, cancelled)
                                 Case Enums.ContentType.TVShow
-                                    e.Result = Not ModulesManager.Instance.ScrapeTheme_TVShow(_TmpDBElement, Enums.ModifierType.MainTrailer, _MediaFileList)
+                                    e.Result = Not ModulesManager.Instance.ScrapeTheme_TVShow(_TmpDBElement, Enums.ModifierType.MainTheme, _MediaFileList, cancelled)
                             End Select
                         Case Enums.ModifierType.MainTrailer
                             Select Case _TmpDBElement.ContentType
                                 Case Enums.ContentType.Movie
                                     e.Result = Not ModulesManager.Instance.ScrapeTrailer_Movie(_TmpDBElement, Enums.ModifierType.MainTrailer, _MediaFileList,
-                                                                                               Function() bwCompileList.CancellationPending)
+                                                                                               cancelled)
                             End Select
                     End Select
                 Case CompileType.YouTubeParse
                     If Not String.IsNullOrEmpty(Args.SearchString) Then
-                        Dim nMediaFile = YouTube.Scraper.GetVideoDetails(Args.SearchString)
+                        Dim nMediaFile = YouTube.Scraper.CreateCandidate(Args.SearchString)
                         If nMediaFile IsNot Nothing Then
-                            nMediaFile.Streams.BuildStreamVariants()
                             _MediaFileList.Add(nMediaFile)
                         End If
                     End If
                     e.Result = _MediaFileList.Count > 0
                 Case CompileType.YouTubeSearch
-                    _MediaFileList = YouTube.Scraper.SearchOnYouTube(Args.SearchString, _MediaType = Enums.ModifierType.MainTheme)
+                    _MediaFileList = YouTube.Scraper.SearchCandidates(Args.SearchString, cancelled)
                     e.Result = _MediaFileList.Count > 0
+                Case CompileType.YouTubeResolve
+                    Dim resolved = YouTube.Scraper.ResolveStreams(Args.Candidate, _MediaType = Enums.ModifierType.MainTheme, cancelled)
+                    e.Result = If(resolved, Args.Candidate, Nothing)
+                    If Not resolved Then e.Result = Args
             End Select
+        Catch ex As OperationCanceledException When cancelled()
         Catch ex As Exception
             _Logger.Error(ex, New StackFrame().GetMethod().Name)
         End Try
 
-        If bwCompileList.CancellationPending Then
+        If cancelled() Then
             e.Cancel = True
         End If
     End Sub
 
     Private Sub bwCompileList_RunWorkerCompleted(ByVal sender As Object, ByVal e As System.ComponentModel.RunWorkerCompletedEventArgs) Handles bwCompileList.RunWorkerCompleted
-        _compilingMovieTrailers = False
         If IsDisposed OrElse Disposing Then Return
         If Not e.Cancelled Then
-            If Convert.ToBoolean(e.Result) AndAlso _MediaFileList.Count > 0 Then
+            Dim resolved = TryCast(e.Result, MediaContainers.MediaFile)
+            If resolved IsNot Nothing Then
+                Dim rowIndex = dgvMediaFiles.SelectedRows(0).Index
+                Dim displayed = dgvMediaFiles.Rows.Cast(Of DataGridViewRow)().
+                    Select(Function(row) DirectCast(row.Tag, MediaContainers.MediaFile)).ToList()
+                dgvMediaFiles.Rows.Clear()
+                DataGridView_AddMediaFiles(displayed)
+                dgvMediaFiles.CurrentCell = dgvMediaFiles.Rows(rowIndex).Cells(colMediaFileVariant.Name)
+                dgvMediaFiles.Rows(rowIndex).Selected = True
+            ElseIf TypeOf e.Result Is Arguments Then
+                Dim args = DirectCast(e.Result, Arguments)
+                If _MediaType = Enums.ModifierType.MainTrailer Then
+                    If OfferYouTubeTrailerLink(args.Candidate) Then Return
+                Else
+                    MessageBox.Show(Master.eLang.GetString(1497, "Direct audio is unavailable. You can open the video in your browser or choose another theme."),
+                                    String.Empty, MessageBoxButtons.OK, MessageBoxIcon.Information)
+                End If
+            ElseIf TypeOf e.Result Is Boolean AndAlso DirectCast(e.Result, Boolean) AndAlso _MediaFileList.Count > 0 Then
                 dgvMediaFiles.Rows.Clear()
                 DataGridView_AddMediaFiles(_MediaFileList)
             Else
@@ -307,7 +327,7 @@ Public Class dlgMediaFileSelect
     Private Sub bwDownloadMediaFile_DoWork(ByVal sender As Object, ByVal e As System.ComponentModel.DoWorkEventArgs) Handles bwDownloadMediaFile.DoWork
         Try
             Result.FileOriginal.LoadFromWeb(Result)
-            e.Result = True
+            e.Result = Result.FileOriginal.HasMemoryStream
         Catch ex As Exception
             _Logger.Error(ex, New StackFrame().GetMethod().Name)
             e.Result = False
@@ -332,10 +352,12 @@ Public Class dlgMediaFileSelect
     End Sub
 
     Private Sub bwDownloadMediaFile_RunWorkerCompleted(ByVal sender As Object, ByVal e As System.ComponentModel.RunWorkerCompletedEventArgs) Handles bwDownloadMediaFile.RunWorkerCompleted
+        If IsDisposed OrElse Disposing Then Return
         If Not e.Cancelled Then
             If Convert.ToBoolean(e.Result) Then
                 DialogResult = DialogResult.OK
             Else
+                If _MediaType = Enums.ModifierType.MainTrailer AndAlso YouTube.Scraper.IsCandidate(Result) AndAlso OfferYouTubeTrailerLink(Result) Then Return
                 lblStatus.Visible = False
                 pbStatus.Visible = False
                 SetControlsEnabled(True)
@@ -343,6 +365,14 @@ Public Class dlgMediaFileSelect
             End If
         End If
     End Sub
+
+    Private Function OfferYouTubeTrailerLink(candidate As MediaContainers.MediaFile) As Boolean
+        If MessageBox.Show(Master.eLang.GetString(1496, "Direct streams are unavailable. Use the YouTube trailer link instead?"),
+                           String.Empty, MessageBoxButtons.YesNo, MessageBoxIcon.Information) <> DialogResult.Yes Then Return False
+        Result = candidate
+        DialogResult = DialogResult.OK
+        Return True
+    End Function
 
     Private Sub DownloadProgressUpdated(ByVal iProgress As Integer, ByVal strInfo As String)
         bwDownloadMediaFile.ReportProgress(iProgress, strInfo)
@@ -455,6 +485,11 @@ Public Class dlgMediaFileSelect
                 'Manual YouTube URL
                 '
                 Dim strYouTubeUrl = txtCustomURL.Text.Trim
+                If _NoDownload AndAlso _MediaType = Enums.ModifierType.MainTrailer Then
+                    Result = YouTube.Scraper.CreateCandidate(strYouTubeUrl)
+                    DialogResult = DialogResult.OK
+                    Return
+                End If
                 txtCustomLocalFile.Text = String.Empty
                 txtCustomURL.Text = String.Empty
                 SetControlsEnabled(False)
@@ -503,7 +538,14 @@ Public Class dlgMediaFileSelect
                 '
                 Result = DirectCast(dgvMediaFiles.SelectedRows(0).Tag, MediaContainers.MediaFile)
                 If Result IsNot Nothing Then
-                    If Result.StreamsSpecified Then
+                    If _NoDownload AndAlso _MediaType = Enums.ModifierType.MainTrailer AndAlso YouTube.Scraper.IsCandidate(Result) Then
+                        DialogResult = DialogResult.OK
+                    ElseIf NeedsYouTubeStreams(Result) Then
+                        lblStatus.Text = Master.eLang.GetString(1499, "Loading YouTube streams...")
+                        pbStatus.Style = ProgressBarStyle.Marquee
+                        bwCompileList = New ComponentModel.BackgroundWorker With {.WorkerSupportsCancellation = True}
+                        bwCompileList.RunWorkerAsync(New Arguments With {.Type = CompileType.YouTubeResolve, .Candidate = Result})
+                    ElseIf Result.StreamsSpecified Then
                         Dim selStreamVaraint = DirectCast(dgvMediaFiles.SelectedRows(0).Cells(colMediaFileVariant.Name).Value, MediaContainers.MediaFile.StreamCollection.StreamVariant)
                         If selStreamVaraint IsNot Nothing Then
                             Result.SetVariant(selStreamVaraint)
@@ -571,7 +613,10 @@ Public Class dlgMediaFileSelect
                 If _NoDownload Then
                     btnOK.Text = Master.eLang.GetString(913, "Set To Nfo")
                 Else
-                    btnOK.Text = Master.eLang.GetString(373, "Download")
+                    Dim candidate = If(dgvMediaFiles.SelectedRows.Count = 1,
+                                       TryCast(dgvMediaFiles.SelectedRows(0).Tag, MediaContainers.MediaFile), Nothing)
+                    btnOK.Text = If(NeedsYouTubeStreams(candidate), Master.eLang.GetString(1498, "Load Streams"),
+                                    Master.eLang.GetString(373, "Download"))
                 End If
             End If
         Else
@@ -585,6 +630,13 @@ Public Class dlgMediaFileSelect
         End If
         SetEnabledSearch()
     End Sub
+
+    Private Function NeedsYouTubeStreams(candidate As MediaContainers.MediaFile) As Boolean
+        If Not YouTube.Scraper.IsCandidate(candidate) Then Return False
+        Dim kind = If(_MediaType = Enums.ModifierType.MainTheme, MediaContainers.MediaFile.StreamCollection.StreamType.Audio,
+                      MediaContainers.MediaFile.StreamCollection.StreamType.Video)
+        Return Not candidate.Streams.Variants.Any(Function(item) item.StreamType = kind)
+    End Function
 
     Private Sub SetEnabledSearch()
         If Not String.IsNullOrEmpty(txtYouTubeSearch.Text.Trim) Then
@@ -622,6 +674,7 @@ Public Class dlgMediaFileSelect
         Scrape
         YouTubeParse
         YouTubeSearch
+        YouTubeResolve
     End Enum
 
     Private Structure Arguments
@@ -629,6 +682,7 @@ Public Class dlgMediaFileSelect
 #Region "Fields"
 
         Dim SearchString As String
+        Dim Candidate As MediaContainers.MediaFile
         Dim Type As CompileType
 
 #End Region 'Fields

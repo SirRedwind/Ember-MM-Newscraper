@@ -1735,11 +1735,16 @@ Public Class ModulesManager
     ''' <returns><c>True</c> if one of the scrapers was cancelled</returns>
     ''' <remarks></remarks>
     Public Function ScrapeTheme_Movie(ByRef DBElement As Database.DBElement, ByVal Type As Enums.ModifierType, ByRef ThemeList As List(Of MediaContainers.MediaFile)) As Boolean
+        Return ScrapeTheme_Movie(DBElement, Type, ThemeList, Nothing)
+    End Function
+
+    Public Function ScrapeTheme_Movie(ByRef DBElement As Database.DBElement, ByVal Type As Enums.ModifierType, ByRef ThemeList As List(Of MediaContainers.MediaFile), cancellationPending As Func(Of Boolean)) As Boolean
         logger.Trace(String.Format("[ModulesManager] [ScrapeTheme_Movie] [Start] {0}", DBElement.Filename))
         Dim modules As IEnumerable(Of _externalScraperModuleClass_Theme_Movie) = externalScrapersModules_Theme_Movie.Where(Function(e) e.ProcessorModule.ScraperEnabled).OrderBy(Function(e) e.ModuleOrder)
         Dim ret As Interfaces.ModuleResult
 
         While Not ModulesLoaded
+            If If(cancellationPending?.Invoke(), False) Then Return True
             Application.DoEvents()
         End While
 
@@ -1747,22 +1752,33 @@ Public Class ModulesManager
             logger.Warn("[ModulesManager] [ScrapeTheme_Movie] [Abort] No scrapers enabled")
         Else
             For Each _externalScraperModule As _externalScraperModuleClass_Theme_Movie In modules
+                If If(cancellationPending?.Invoke(), False) Then Return True
+                Dim provider = _externalScraperModule.ProcessorModule
+                Dim cancellable = TryCast(provider, Interfaces.CancellableThemeProvider)
                 logger.Trace(String.Format("[ModulesManager] [ScrapeTheme_Movie] [Using] {0}", _externalScraperModule.ProcessorModule.ModuleName))
                 AddHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_Movie
                 Dim aList As New List(Of MediaContainers.MediaFile)
-                ret = _externalScraperModule.ProcessorModule.Scraper(DBElement, Type, aList)
+                Try
+                    ret = If(cancellable IsNot Nothing AndAlso cancellationPending IsNot Nothing,
+                             cancellable.ScrapeTheme(DBElement, Type, aList, cancellationPending),
+                             provider.Scraper(DBElement, Type, aList))
+                Catch ex As OperationCanceledException When If(cancellationPending?.Invoke(), False)
+                    Return True
+                Finally
+                    RemoveHandler provider.ScraperEvent, AddressOf Handler_ScraperEvent_Movie
+                End Try
+                If ret.Cancelled OrElse If(cancellationPending?.Invoke(), False) Then Return True
                 If aList IsNot Nothing Then
                     For Each tItem In aList
                         tItem.Streams.BuildStreamVariants(True)
                     Next
                     ThemeList.AddRange(aList)
                 End If
-                RemoveHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_Movie
                 If ret.breakChain Then Exit For
             Next
         End If
         logger.Trace(String.Format("[ModulesManager] [ScrapeTheme_Movie] [Done] {0}", DBElement.Filename))
-        Return ret.Cancelled
+        Return If(cancellationPending?.Invoke(), False)
     End Function
     ''' <summary>
     ''' Request that enabled tvshow theme scrapers perform their functions on the supplied tv show
@@ -1773,11 +1789,16 @@ Public Class ModulesManager
     ''' <returns><c>True</c> if one of the scrapers was cancelled</returns>
     ''' <remarks></remarks>
     Public Function ScrapeTheme_TVShow(ByRef DBElement As Database.DBElement, ByVal Type As Enums.ModifierType, ByRef ThemeList As List(Of MediaContainers.MediaFile)) As Boolean
+        Return ScrapeTheme_TVShow(DBElement, Type, ThemeList, Nothing)
+    End Function
+
+    Public Function ScrapeTheme_TVShow(ByRef DBElement As Database.DBElement, ByVal Type As Enums.ModifierType, ByRef ThemeList As List(Of MediaContainers.MediaFile), cancellationPending As Func(Of Boolean)) As Boolean
         logger.Trace(String.Format("[ModulesManager] [ScrapeTheme_TVShow] [Start] {0}", DBElement.TVShow.Title))
         Dim modules As IEnumerable(Of _externalScraperModuleClass_Theme_TV) = externalScrapersModules_Theme_TV.Where(Function(e) e.ProcessorModule.ScraperEnabled).OrderBy(Function(e) e.ModuleOrder)
         Dim ret As Interfaces.ModuleResult
 
         While Not ModulesLoaded
+            If If(cancellationPending?.Invoke(), False) Then Return True
             Application.DoEvents()
         End While
 
@@ -1785,22 +1806,33 @@ Public Class ModulesManager
             logger.Warn("[ModulesManager] [ScrapeTheme_TVShow] [Abort] No scrapers enabled")
         Else
             For Each _externalScraperModule As _externalScraperModuleClass_Theme_TV In modules
+                If If(cancellationPending?.Invoke(), False) Then Return True
+                Dim provider = _externalScraperModule.ProcessorModule
+                Dim cancellable = TryCast(provider, Interfaces.CancellableThemeProvider)
                 logger.Trace(String.Format("[ModulesManager] [ScrapeTheme_TVShow] [Using] {0}", _externalScraperModule.ProcessorModule.ModuleName))
                 AddHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_TV
                 Dim aList As New List(Of MediaContainers.MediaFile)
-                ret = _externalScraperModule.ProcessorModule.Scraper(DBElement, Type, aList)
+                Try
+                    ret = If(cancellable IsNot Nothing AndAlso cancellationPending IsNot Nothing,
+                             cancellable.ScrapeTheme(DBElement, Type, aList, cancellationPending),
+                             provider.Scraper(DBElement, Type, aList))
+                Catch ex As OperationCanceledException When If(cancellationPending?.Invoke(), False)
+                    Return True
+                Finally
+                    RemoveHandler provider.ScraperEvent, AddressOf Handler_ScraperEvent_TV
+                End Try
+                If ret.Cancelled OrElse If(cancellationPending?.Invoke(), False) Then Return True
                 If aList IsNot Nothing Then
                     For Each tItem In aList
                         tItem.Streams.BuildStreamVariants(True)
                     Next
                     ThemeList.AddRange(aList)
                 End If
-                RemoveHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_TV
                 If ret.breakChain Then Exit For
             Next
         End If
         logger.Trace(String.Format("[ModulesManager] [ScrapeTheme_TVShow] [Done] {0}", DBElement.TVShow.Title))
-        Return ret.Cancelled
+        Return If(cancellationPending?.Invoke(), False)
     End Function
     ''' <summary>
     ''' Request that enabled movie trailer scrapers perform their functions on the supplied movie
@@ -1841,6 +1873,8 @@ Public Class ModulesManager
                     ret = If(cancellable IsNot Nothing AndAlso cancellationPending IsNot Nothing,
                              cancellable.ScrapeMovieTrailers(DBElement, Type, aList, cancellationPending),
                              provider.Scraper(DBElement, Type, aList))
+                Catch ex As OperationCanceledException When If(cancellationPending?.Invoke(), False)
+                    Return True
                 Finally
                     RemoveHandler provider.ScraperEvent, AddressOf Handler_ScraperEvent_Movie
                 End Try

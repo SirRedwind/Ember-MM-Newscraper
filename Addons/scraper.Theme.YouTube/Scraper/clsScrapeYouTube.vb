@@ -24,7 +24,7 @@ Public Class Scraper
 
 #Region "Methods"
 
-    Public Function GetThemes(ByVal title As String, ByVal type As Enums.ContentType) As List(Of MediaContainers.MediaFile)
+    Public Function GetThemes(ByVal title As String, ByVal type As Enums.ContentType, Optional cancellationPending As Func(Of Boolean) = Nothing) As List(Of MediaContainers.MediaFile)
         Dim lstThemes As New List(Of MediaContainers.MediaFile)
         Dim strDefaultSearch As String = String.Empty
         Select Case type
@@ -33,7 +33,7 @@ Public Class Scraper
             Case Enums.ContentType.TV, Enums.ContentType.TVShow
                 strDefaultSearch = Master.eSettings.TVShowThemeDefaultSearch
         End Select
-        lstThemes = YouTube.Scraper.SearchOnYouTube(String.Format("{0} {1}", title, strDefaultSearch), True)
+        lstThemes = YouTube.Scraper.SearchCandidates(String.Format("{0} {1}", title, strDefaultSearch), cancellationPending)
         For Each tTheme In lstThemes
             tTheme.Scraper = "YouTube"
         Next

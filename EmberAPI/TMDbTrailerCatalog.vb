@@ -20,12 +20,18 @@ Public NotInheritable Class TMDbTrailerCatalog
         Public ReadOnly Key As String
         Public ReadOnly Language As String
         Public ReadOnly Type As String
+        Public ReadOnly Name As String
 
         Public Sub New(site As String, key As String, language As String, type As String)
+            Me.New(site, key, language, type, Nothing)
+        End Sub
+
+        Public Sub New(site As String, key As String, language As String, type As String, name As String)
             Me.Site = site
             Me.Key = key
             Me.Language = language
             Me.Type = type
+            Me.Name = name
         End Sub
     End Structure
 

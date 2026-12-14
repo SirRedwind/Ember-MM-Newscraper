@@ -378,6 +378,29 @@ Public Class HTTP
         End Using
     End Function
 
+    Friend Function DownloadYouTubePage(url As String, token As Threading.CancellationToken) As String
+        token.ThrowIfCancellationRequested()
+        Dim request = DirectCast(WebRequest.Create(url), HttpWebRequest)
+        wrRequest = request
+        request.AutomaticDecompression = DecompressionMethods.GZip Or DecompressionMethods.Deflate
+        PrepareProxy()
+        Using registration = token.Register(Sub() request.Abort())
+            Using response = request.GetResponse(),
+                  reader As New StreamReader(response.GetResponseStream())
+                Dim page As New System.Text.StringBuilder()
+                Dim buffer(8191) As Char
+                Dim count = reader.Read(buffer, 0, buffer.Length)
+                While count > 0
+                    token.ThrowIfCancellationRequested()
+                    If page.Length + count > 4 * 1024 * 1024 Then Throw New InvalidDataException("YouTube page response is too large.")
+                    page.Append(buffer, 0, count)
+                    count = reader.Read(buffer, 0, buffer.Length)
+                End While
+                Return page.ToString()
+            End Using
+        End Using
+    End Function
+
     Public Shared Function GetLatestVersionInfo() As String
         Try
             Dim address As String = "https://raw.github.com/DanCooper/Ember-MM-Newscraper/master/EmberMediaManager/My%20Project/AssemblyInfo.vb"

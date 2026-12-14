@@ -29,13 +29,15 @@ The current local release line is **1.11.2 x86 / .NET Framework 4.8**. The [deve
 - Production accepted Trakt public movie, show, and episode ratings, including 73 episode ratings in a whole-show scrape. The twenty-second checkpoint, `fernando-1.11.2-x86-trakt-public-ratings`, preserves the verified Release x86 build. Personal ratings are unused and OAuth remains fixture-validated.
 - Production accepted Trakt season batching, warm cache reuse, and file-backed episode filtering. Expiry was verified in fixtures. Production also accepted TV show save optimizations, with the Game of Thrones save dropping from 38.47 to 8.25 seconds. The twenty-third checkpoint, `fernando-1.11.2-x86-trakt-batching-tv-save`, preserves the accepted Release x86 build.
 - Production accepted MediaInfo reuse on Game of Thrones NAS files, with 73 cold scans and 73 results reused on the repeat. Forced refresh, invalidation, cancellation and failure recovery were fixture-tested. The twenty-fourth checkpoint, `fernando-1.11.2-x86-mediainfo-reuse`, preserves the accepted Release x86 build.
+- Production accepted the Info panel icons and TMDb trailer catalog optimization. The twenty-fifth checkpoint, `fernando-1.11.2-x86-tmdb-trailer-catalog`, preserves the accepted build. Metadata reuse, fallback, cancellation, and alternate DPI sizes were verified in fixtures.
+- Production accepted YouTube trailer discovery through TMDb. The twenty-sixth checkpoint, `fernando-1.11.2-x86-youtube-discovery`, preserves the accepted build.
 
 ## Open issues
 
 - IMDb can return an empty HTTP 202 AWS WAF challenge. Ember reports terminal retrieval failures and continues when another provider is enabled. Successful live IMDb extraction and production IMDb TV workflows remain unverified, including the earlier KISStory and Get Smart S01E08/S01E09 cases.
 - Artwork download errors, including TVDB actor-image HTTP 403, remain open. NAS permissions were corrected in production. Handling failed filesystem writes remains a separate reliability task.
 - Review the remaining build warnings and dormant Kodi listener concerns in focused changes. Keep x86 as the validated deployment until native dependencies and modules are verified for any alternative architecture.
-- Production accepted the Info panel icons and TMDb trailer catalog optimization. The twenty-fifth checkpoint, `fernando-1.11.2-x86-tmdb-trailer-catalog`, preserves the accepted build. Metadata reuse, fallback, cancellation and alternate DPI sizes were verified in fixtures. YouTube stream resolution remains a separate issue.
+- YouTube browser playback and direct downloads remain unverified in production. The isolated live test verified link-only search results, and fixtures covered NFO link selection, selected-stream handling, and cancellation.
 
 ## Planned enhancements
 
@@ -47,4 +49,4 @@ The current local release line is **1.11.2 x86 / .NET Framework 4.8**. The [deve
 - Move TV show saving to a serialized background writer with progress and cancellation boundaries. Address the user's feedback that bottom-right progress messages are difficult to notice.
 - Further IMDb modernization, including additional JSON fields, search and episode mapping, and alternate retrieval. Revisit licensed access if IMDb plot or outline becomes a requirement. [IMDb transport investigation](IMDB-SCRAPER-EVOLUTION.md#december-8-transport-follow-up)
 - Resume parallel metadata scraping after the participating providers pass individual reliability and performance validation. Keep the existing OMDb/OFDb pilot opt-in. Use confirmed identities, bounded concurrency, private request state, and configured merge order when evaluating any new pair.
-- Evaluate YouTube stream resolution and the remaining trailer providers as separate changes after TMDb trailer production acceptance.
+- Evaluate the remaining trailer providers separately. Embedded YouTube playback remains a possible follow-up using the official IFrame Player.

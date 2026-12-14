@@ -24,9 +24,9 @@ Public Class Scraper
 
 #Region "Methods"
 
-    Public Function GetTrailers(ByVal title As String) As List(Of MediaContainers.MediaFile)
+    Public Function GetTrailers(ByVal title As String, Optional cancellationPending As Func(Of Boolean) = Nothing) As List(Of MediaContainers.MediaFile)
         Dim lstTrailers As New List(Of MediaContainers.MediaFile)
-        lstTrailers = YouTube.Scraper.SearchOnYouTube(String.Format("{0} {1}", title, Master.eSettings.MovieTrailerDefaultSearch), False)
+        lstTrailers = YouTube.Scraper.SearchCandidates(String.Format("{0} {1}", title, Master.eSettings.MovieTrailerDefaultSearch), cancellationPending)
         For Each tTrailer In lstTrailers
             tTrailer.Scraper = "YouTube"
         Next

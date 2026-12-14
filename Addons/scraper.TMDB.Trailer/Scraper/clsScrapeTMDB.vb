@@ -60,8 +60,7 @@ Public Class clsAPITMDB
         For Each video In catalog
             ThrowIfCancelled(cancellationPending)
             If video.Site <> "YouTube" OrElse String.IsNullOrEmpty(video.Key) Then Continue For
-            Dim trailer = YouTube.Scraper.GetVideoDetails(video.Key)
-            ThrowIfCancelled(cancellationPending)
+            Dim trailer = YouTube.Scraper.CreateCandidate(video.Key, video.Name)
             If trailer IsNot Nothing Then
                 trailer.LongLanguage = If(String.IsNullOrEmpty(video.Language), String.Empty, Localization.Languages.Get_Name_By_Alpha2(video.Language))
                 trailer.Scraper = "TMDb"
@@ -134,7 +133,7 @@ Public Class clsAPITMDB
         If videos Is Nothing OrElse videos.Any(Function(video) video Is Nothing) Then Return Nothing
         ThrowIfCancelled(cancellationPending)
         Return TMDbTrailerCatalog.Store(apiKey, tmdbId, language,
-            videos.Select(Function(video) New TMDbTrailerCatalog.Video(video.Site, video.Key, video.Iso_639_1, video.Type)))
+            videos.Select(Function(video) New TMDbTrailerCatalog.Video(video.Site, video.Key, video.Iso_639_1, video.Type, video.Name)))
     End Function
 
     Private Shared Sub ThrowIfCancelled(cancellationPending As Func(Of Boolean))

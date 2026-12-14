@@ -249,6 +249,21 @@ static class TMDbTrailer
                 Check(!manager.ScrapeTrailer_Movie(ref movie, Enums.ModifierType.MainTrailer, ref trailers, () => false), "scrape completed");
                 Check(movie.Movie.UniqueIDs.TMDbId == 42 && trailers.Count == 0, "normal path assigns ID and filters Vimeo");
             });
+            // Catalog retrieval must succeed without opening either YouTube watch page.
+            {
+                movie.Movie.UniqueIDs.TMDbId = 51;
+                server.Response = target => Reply(target, "YouTube")
+                    .Replace("\"key\":\"first\"", "\"key\":\"AbCdEfGhI_1\",\"name\":\"First title\"")
+                    .Replace("\"key\":\"second\"", "\"key\":\"abcdefghij2\",\"name\":\"Second title\"");
+                Measure(server, "TMDb candidate discovery", 1, () =>
+                {
+                    Check(!manager.ScrapeTrailer_Movie(ref movie, Enums.ModifierType.MainTrailer, ref trailers, () => false), "catalog completes");
+                    Check(trailers.Select(file => file.Title).SequenceEqual(new[] { "First title", "Second title" }), "both YouTube candidates keep TMDb titles and order");
+                    Check(trailers.All(file => file.UrlForNfoSpecified && !file.StreamsSpecified), "TMDb is independent of YouTube access");
+                });
+                trailers.Clear();
+                server.Response = target => Reply(target, "Vimeo");
+            }
             movie.Movie.UniqueIDs.TMDbId = 48;
             server.Stall = target => target.Contains("/movie/48?");
             Measure(server, "Coordinator cancels in-flight TMDb request", 1, () =>

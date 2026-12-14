@@ -23,6 +23,7 @@ Imports NLog
 
 Public Class YouTube_Theme
     Implements Interfaces.ScraperModule_Theme_Movie
+    Implements Interfaces.CancellableThemeProvider
     Implements Interfaces.ScraperModule_Theme_TV
 
 
@@ -202,14 +203,28 @@ Public Class YouTube_Theme
         End If
     End Sub
 
+    Private Function ScrapeTheme(ByRef item As Database.DBElement, type As Enums.ModifierType,
+                                 ByRef themes As List(Of MediaContainers.MediaFile),
+                                 cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult Implements Interfaces.CancellableThemeProvider.ScrapeTheme
+        Return If(item.ContentType = Enums.ContentType.Movie,
+                  Scraper_Movie(item, type, themes, cancellationPending),
+                  Scraper_TV(item, type, themes, cancellationPending))
+    End Function
+
     Function Scraper_Movie(ByRef DBMovie As Database.DBElement, ByVal Type As Enums.ModifierType, ByRef ThemeList As List(Of MediaContainers.MediaFile)) As Interfaces.ModuleResult Implements Interfaces.ScraperModule_Theme_Movie.Scraper
+        Return Scraper_Movie(DBMovie, Type, ThemeList, Nothing)
+    End Function
+
+    Private Function Scraper_Movie(ByRef DBMovie As Database.DBElement, Type As Enums.ModifierType,
+                            ByRef ThemeList As List(Of MediaContainers.MediaFile),
+                            cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult
         _Logger.Trace("[YouTube_Theme] [Scraper_Movie] [Start]")
 
         LoadSettings_Movie()
 
         If DBMovie.Movie.TitleSpecified Then
             Dim _scraper As New Scraper()
-            ThemeList = _scraper.GetThemes(DBMovie.Movie.Title, DBMovie.ContentType)
+            ThemeList = _scraper.GetThemes(DBMovie.Movie.Title, DBMovie.ContentType, cancellationPending)
         End If
 
         _Logger.Trace("[YouTube_Theme] [Scraper_Movie] [Done]")
@@ -217,13 +232,19 @@ Public Class YouTube_Theme
     End Function
 
     Function Scraper_TV(ByRef DBTV As Database.DBElement, ByVal Type As Enums.ModifierType, ByRef ThemeList As List(Of MediaContainers.MediaFile)) As Interfaces.ModuleResult Implements Interfaces.ScraperModule_Theme_TV.Scraper
+        Return Scraper_TV(DBTV, Type, ThemeList, Nothing)
+    End Function
+
+    Private Function Scraper_TV(ByRef DBTV As Database.DBElement, Type As Enums.ModifierType,
+                            ByRef ThemeList As List(Of MediaContainers.MediaFile),
+                            cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult
         _Logger.Trace("[YouTube_Theme] [Scraper_TV] [Start]")
 
         LoadSettings_TV()
 
         If DBTV.TVShow.TitleSpecified Then
             Dim _scraper As New Scraper()
-            ThemeList = _scraper.GetThemes(DBTV.TVShow.Title, DBTV.ContentType)
+            ThemeList = _scraper.GetThemes(DBTV.TVShow.Title, DBTV.ContentType, cancellationPending)
         End If
 
         _Logger.Trace("[YouTube_Theme] [Scraper_TV] [Done]")

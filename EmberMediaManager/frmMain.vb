@@ -15571,7 +15571,9 @@ Public Class frmMain
                 If tScrapeItem.ScrapeModifiers.MainTheme Then
                     bwMovieScraper.ReportProgress(-3, String.Concat(Master.eLang.GetString(266, "Scraping Themes"), ":"))
                     Dim SearchResults As New List(Of MediaContainers.MediaFile)
-                    If ModulesManager.Instance.ScrapeTheme_Movie(DBScrapeMovie, Enums.ModifierType.MainTheme, SearchResults) Then
+                    If ModulesManager.Instance.ScrapeTheme_Movie(DBScrapeMovie, Enums.ModifierType.MainTheme, SearchResults,
+                                                                 Function() bwMovieScraper.CancellationPending) Then Exit For
+                    If SearchResults.Count > 0 Then
                         If Args.ScrapeType = Enums.ScrapeType.SingleScrape Then
                             Using dThemeSelect As New dlgMediaFileSelect(Enums.ModifierType.MainTheme, True)
                                 If dThemeSelect.ShowDialog(DBScrapeMovie, SearchResults) = DialogResult.OK Then
@@ -15581,10 +15583,8 @@ Public Class frmMain
 
                             'autoscraping
                         ElseIf Not Args.ScrapeType = Enums.ScrapeType.SingleScrape Then
-                            Dim newPreferredTheme As New MediaContainers.MediaFile
-                            If MediaFiles.GetPreferredMovieTheme(SearchResults, newPreferredTheme) Then
-                                DBScrapeMovie.Theme = newPreferredTheme
-                            End If
+                            Dim newPreferredTheme = MediaFiles.SelectThemeDownload(SearchResults, Function() bwMovieScraper.CancellationPending)
+                            If newPreferredTheme IsNot Nothing Then DBScrapeMovie.Theme = newPreferredTheme
                         End If
                     End If
                 End If
@@ -15592,6 +15592,7 @@ Public Class frmMain
                 If bwMovieScraper.CancellationPending Then Exit For
 
                 'Trailer
+                Dim trailerLinkUpdated As Boolean
                 If tScrapeItem.ScrapeModifiers.MainTrailer Then
                     bwMovieScraper.ReportProgress(-3, String.Concat(Master.eLang.GetString(574, "Scraping Trailers"), ":"))
                     Dim SearchResults As New List(Of MediaContainers.MediaFile)
@@ -15604,7 +15605,14 @@ Public Class frmMain
                         If Args.ScrapeType = Enums.ScrapeType.SingleScrape Then
                             Using dTrailerSelect As New dlgMediaFileSelect(Enums.ModifierType.MainTrailer, True)
                                 If dTrailerSelect.ShowDialog(DBScrapeMovie, SearchResults) = DialogResult.OK Then
-                                    DBScrapeMovie.Trailer = dTrailerSelect.Result
+                                    Dim selected = dTrailerSelect.Result
+                                    If Not YouTube.Scraper.IsCandidate(selected) OrElse selected.FileOriginal.HasMemoryStream Then
+                                        DBScrapeMovie.Trailer = selected
+                                    End If
+                                    If YouTube.Scraper.IsCandidate(selected) AndAlso
+                                        (Not Master.eSettings.MovieLockTrailer OrElse Not DBScrapeMovie.Movie.TrailerSpecified) Then
+                                        DBScrapeMovie.Movie.Trailer = selected.UrlForNfo
+                                    End If
                                 End If
                             End Using
 
@@ -15612,7 +15620,18 @@ Public Class frmMain
                         ElseIf Not Args.ScrapeType = Enums.ScrapeType.SingleScrape Then
                             Dim newPreferredTrailer As New MediaContainers.MediaFile
                             If MediaFiles.GetPreferredMovieTrailer(SearchResults, newPreferredTrailer) Then
-                                DBScrapeMovie.Trailer = newPreferredTrailer
+                                If MediaFiles.PrepareTrailerDownload(newPreferredTrailer, Function() bwMovieScraper.CancellationPending) Then
+                                    DBScrapeMovie.Trailer = newPreferredTrailer
+                                ElseIf Not bwMovieScraper.CancellationPending Then
+                                    Dim alternatives = SearchResults.Where(Function(candidate) Not YouTube.Scraper.IsCandidate(candidate)).ToList()
+                                    Dim fallback As MediaContainers.MediaFile = Nothing
+                                    If MediaFiles.GetPreferredMovieTrailer(alternatives, fallback) Then DBScrapeMovie.Trailer = fallback
+                                End If
+                                If YouTube.Scraper.IsCandidate(newPreferredTrailer) AndAlso
+                                    (Not Master.eSettings.MovieLockTrailer OrElse Not DBScrapeMovie.Movie.TrailerSpecified) Then
+                                    trailerLinkUpdated = DBScrapeMovie.Movie.Trailer <> newPreferredTrailer.UrlForNfo
+                                    DBScrapeMovie.Movie.Trailer = newPreferredTrailer.UrlForNfo
+                                End If
                             End If
                         End If
                     End If
@@ -15623,7 +15642,7 @@ Public Class frmMain
                 If Not (Args.ScrapeType = Enums.ScrapeType.SingleScrape) Then
                     ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.ScraperMulti_Movie, Nothing, Nothing, False, DBScrapeMovie)
                     bwMovieScraper.ReportProgress(-3, String.Concat(Master.eLang.GetString(399, "Downloading and Saving Contents into Database"), ":"))
-                    Master.DB.Save_Movie(DBScrapeMovie, False, tScrapeItem.ScrapeModifiers.MainNFO OrElse tScrapeItem.ScrapeModifiers.MainMeta, True, True, False)
+                    Master.DB.Save_Movie(DBScrapeMovie, False, tScrapeItem.ScrapeModifiers.MainNFO OrElse tScrapeItem.ScrapeModifiers.MainMeta OrElse trailerLinkUpdated, True, True, False)
                     bwMovieScraper.ReportProgress(-2, DBScrapeMovie.ID)
                     bwMovieScraper.ReportProgress(-1, If(Not OldTitle = NewTitle, String.Format(Master.eLang.GetString(812, "Old Title: {0} | New Title: {1}"), OldTitle, NewTitle), NewTitle))
                 End If
@@ -16104,7 +16123,9 @@ Public Class frmMain
                 If tScrapeItem.ScrapeModifiers.MainTheme Then
                     bwTVScraper.ReportProgress(-3, String.Concat(Master.eLang.GetString(266, "Scraping Themes"), ":"))
                     Dim SearchResults As New List(Of MediaContainers.MediaFile)
-                    If ModulesManager.Instance.ScrapeTheme_TVShow(DBScrapeShow, Enums.ModifierType.MainTheme, SearchResults) Then
+                    If ModulesManager.Instance.ScrapeTheme_TVShow(DBScrapeShow, Enums.ModifierType.MainTheme, SearchResults,
+                                                                  Function() bwTVScraper.CancellationPending) Then Exit For
+                    If SearchResults.Count > 0 Then
                         If Args.ScrapeType = Enums.ScrapeType.SingleScrape Then
                             Using dThemeSelect As New dlgMediaFileSelect(Enums.ModifierType.MainTheme, True)
                                 If dThemeSelect.ShowDialog(DBScrapeShow, SearchResults) = DialogResult.OK Then
@@ -16114,10 +16135,8 @@ Public Class frmMain
 
                             'autoscraping
                         ElseIf Not Args.ScrapeType = Enums.ScrapeType.SingleScrape Then
-                            Dim newPreferredTheme As New MediaContainers.MediaFile
-                            If MediaFiles.GetPreferredTVShowTheme(SearchResults, newPreferredTheme) Then
-                                DBScrapeShow.Theme = newPreferredTheme
-                            End If
+                            Dim newPreferredTheme = MediaFiles.SelectThemeDownload(SearchResults, Function() bwTVScraper.CancellationPending)
+                            If newPreferredTheme IsNot Nothing Then DBScrapeShow.Theme = newPreferredTheme
                         End If
                     End If
                 End If

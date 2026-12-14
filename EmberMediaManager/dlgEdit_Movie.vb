@@ -2169,14 +2169,11 @@ Public Class dlgEdit_Movie
     End Sub
 
     Private Sub Trailer_Download_Click(ByVal sender As Object, ByVal e As EventArgs) Handles btnSetTrailerDL.Click
-        Dim tResults As New MediaContainers.MediaFile
         Dim dlgTrlS As dlgMediaFileSelect
         Dim tList As New List(Of MediaContainers.MediaFile)
         dlgTrlS = New dlgMediaFileSelect(Enums.ModifierType.MainTrailer)
         If dlgTrlS.ShowDialog(tmpDBElement, tList, False) = DialogResult.OK Then
-            tResults = dlgTrlS.Result
-            tmpDBElement.Trailer = tResults
-            Trailer_Load(tmpDBElement.Trailer)
+            ApplyTrailerSelection(dlgTrlS.Result)
         End If
     End Sub
 
@@ -2230,9 +2227,17 @@ Public Class dlgEdit_Movie
         Dim tList As New List(Of MediaContainers.MediaFile)
         dlgTrlS = New dlgMediaFileSelect(Enums.ModifierType.MainTrailer)
         If dlgTrlS.ShowDialog(tmpDBElement, tList, False) = DialogResult.OK Then
-            tmpDBElement.Trailer = dlgTrlS.Result
-            Trailer_Load(tmpDBElement.Trailer)
+            ApplyTrailerSelection(dlgTrlS.Result)
         End If
+    End Sub
+
+    Private Sub ApplyTrailerSelection(trailer As MediaContainers.MediaFile)
+        If YouTube.Scraper.IsCandidate(trailer) Then
+            txtLinkTrailer.Text = trailer.UrlForNfo
+            If Not trailer.FileOriginal.HasMemoryStream Then Return
+        End If
+        tmpDBElement.Trailer = trailer
+        Trailer_Load(trailer)
     End Sub
 
     Private Sub Trailer_TextChanged(sender As Object, e As EventArgs) Handles txtLocalTrailer.TextChanged
@@ -2241,6 +2246,16 @@ Public Class dlgEdit_Movie
 
     Private Sub TrailerLink_Play_Click(ByVal sender As Object, ByVal e As EventArgs) Handles btnLinkTrailerPlay.Click
         Try
+            Dim link = txtLinkTrailer.Text.Trim()
+            If link.StartsWith("plugin://plugin.video.youtube", StringComparison.OrdinalIgnoreCase) Then
+                link = StringUtils.ConvertFromKodiTrailerFormatToYouTubeURL(link)
+            End If
+            Dim youtubeLink = YouTube.Scraper.CreateCandidate(link)
+            If youtubeLink IsNot Nothing Then
+                If Functions.Launch(youtubeLink.UrlWebsite) Then Return
+                Throw New InvalidOperationException("Could not open the YouTube watch page.")
+            End If
+
             Dim tPath As String = String.Empty
 
             If Not String.IsNullOrEmpty(txtLinkTrailer.Text) Then

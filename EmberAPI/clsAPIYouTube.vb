@@ -1,4 +1,4 @@
-﻿' ################################################################################
+' ################################################################################
 ' #                             EMBER MEDIA MANAGER                              #
 ' ################################################################################
 ' ################################################################################
@@ -19,7 +19,10 @@
 ' ################################################################################
 
 Imports NLog
-Imports VideoLibrary
+Imports Newtonsoft.Json
+Imports Newtonsoft.Json.Linq
+Imports System.IO
+Imports System.Threading
 Imports System.Runtime.CompilerServices
 Imports System.Text.RegularExpressions
 Imports System.Web
@@ -36,7 +39,7 @@ Namespace YouTube
 
         Shared _Logger As Logger = LogManager.GetCurrentClassLogger()
 
-        Private Shared _Client As New VideoLibrary.YouTube
+        Private Shared ReadOnly RequestTimeout As TimeSpan = TimeSpan.FromSeconds(8)
 
 #End Region 'Fields
 
@@ -63,122 +66,222 @@ Namespace YouTube
             End Select
         End Function
 
-        Private Shared Function ConvertAudioCodec(ByVal codec As AudioFormat) As Enums.AudioCodec
-            Select Case codec
-                Case AudioFormat.Aac
-                    Return Enums.AudioCodec.AAC
-                Case AudioFormat.Opus
-                    Return Enums.AudioCodec.Opus
-                Case AudioFormat.Vorbis
-                    Return Enums.AudioCodec.Vorbis
-                Case Else
-                    Return Enums.AudioCodec.UNKNOWN
-            End Select
+        Private Shared Function ConvertAudioCodec(mimeType As String) As Enums.AudioCodec
+            If mimeType.Contains("mp4a") Then Return Enums.AudioCodec.AAC
+            If mimeType.Contains("opus") Then Return Enums.AudioCodec.Opus
+            If mimeType.Contains("vorbis") Then Return Enums.AudioCodec.Vorbis
+            Return Enums.AudioCodec.UNKNOWN
         End Function
 
-        Public Shared Function GetVideoDetails(ByVal videoIdOrUrl As String) As MediaContainers.MediaFile
-            If String.IsNullOrEmpty(videoIdOrUrl) Then Return Nothing
+        Public Shared Function CreateCandidate(videoIdOrUrl As String, Optional title As String = Nothing) As MediaContainers.MediaFile
+            Dim id = If(videoIdOrUrl, String.Empty).Trim()
+            Dim urlId As String = Nothing
+            If UrlUtils.GetVideoIDFromURL(id, urlId) Then id = urlId
+            If Not Regex.IsMatch(id, "\A[A-Za-z0-9_-]{11}\z") Then Return Nothing
 
-            Dim strVideoId As String = String.Empty
-            If UrlUtils.IsYouTubeUrl(videoIdOrUrl) Then
-                UrlUtils.GetVideoIDFromURL(videoIdOrUrl, strVideoId)
-            Else
-                strVideoId = videoIdOrUrl
+            Return New MediaContainers.MediaFile With {
+                .Source = "YouTube",
+                .Title = If(String.IsNullOrWhiteSpace(title), id, title),
+                .UrlForNfo = "http://www.youtube.com/watch?v=" & id,
+                .UrlWebsite = "https://www.youtube.com/watch?v=" & id
+            }
+        End Function
+
+        Public Shared Function IsCandidate(file As MediaContainers.MediaFile) As Boolean
+            Return file IsNot Nothing AndAlso file.Source = "YouTube" AndAlso UrlUtils.IsYouTubeUrl(file.UrlWebsite)
+        End Function
+
+        ' Keep the existing entry point for callers that explicitly request details.
+        Public Shared Function GetVideoDetails(videoIdOrUrl As String) As MediaContainers.MediaFile
+            Dim file = CreateCandidate(videoIdOrUrl)
+            If file IsNot Nothing Then ResolveStreams(file, False, Nothing)
+            Return file
+        End Function
+
+        Public Shared Function ResolveStreams(file As MediaContainers.MediaFile, audioOnly As Boolean,
+                                              cancellationPending As Func(Of Boolean)) As Boolean
+            Return ResolveStreams(file, audioOnly, cancellationPending, RequestTimeout, AddressOf DownloadPage)
+        End Function
+
+        Friend Shared Function ResolveStreams(file As MediaContainers.MediaFile, audioOnly As Boolean,
+                                               cancellationPending As Func(Of Boolean), timeout As TimeSpan,
+                                               request As Func(Of String, CancellationToken, String)) As Boolean
+            ThrowIfCancelled(cancellationPending)
+            If Not IsCandidate(file) Then Return False
+            Dim kind = If(audioOnly, MediaContainers.MediaFile.StreamCollection.StreamType.Audio,
+                          MediaContainers.MediaFile.StreamCollection.StreamType.Video)
+            If file.Streams.Variants.Any(Function(item) item.StreamType = kind) Then Return True
+
+            Dim response = RunRequest(Function(token)
+                                          Dim page = request(file.UrlWebsite, token)
+                                          Return Task.FromResult(ReadStreams(page, token))
+                                      End Function, "stream resolution", cancellationPending, timeout)
+            If response Is Nothing Then Return False
+            response.Streams.BuildStreamVariants(audioOnly)
+            ThrowIfCancelled(cancellationPending)
+            If Not response.Streams.Variants.Any(Function(item) item.StreamType = kind) Then Return False
+            For Each item In response.Streams.Variants
+                item.UrlForNfo = file.UrlForNfo
+            Next
+            file.Streams = response.Streams
+            If Not String.IsNullOrWhiteSpace(response.Title) Then file.Title = response.Title
+            If Not String.IsNullOrWhiteSpace(response.Duration) Then file.Duration = response.Duration
+            Return True
+        End Function
+
+        Private NotInheritable Class StreamResponse
+            Public Property Title As String
+            Public Property Duration As String
+            Public Property Streams As MediaContainers.MediaFile.StreamCollection
+        End Class
+
+        Private Shared Function ReadStreams(page As String, token As CancellationToken) As StreamResponse
+            Dim data = ReadPageData(page, "ytInitialPlayerResponse")
+            Dim status = data?.SelectToken("playabilityStatus.status")?.Value(Of String)()
+            If Not String.Equals(status, "OK", StringComparison.Ordinal) Then
+                Dim reason = If(String.Equals(status, "LOGIN_REQUIRED", StringComparison.Ordinal), "sign-in required or bot check",
+                                If(status Is Nothing, "player response unavailable", "video is unavailable or restricted"))
+                _Logger.Warn("YouTube stream resolution: {0}", reason)
+                Return Nothing
             End If
 
+            ' Use direct HTTPS streams offered by the normal watch page. Ciphered entries and alternate
+            ' clients are outside this path. The watch URL remains available for browser playback.
+            Dim streams As New MediaContainers.MediaFile.StreamCollection
+            For Each entry In data.SelectTokens("streamingData.formats[*]").OfType(Of JObject)()
+                token.ThrowIfCancellationRequested()
+                AddStream(streams, entry, False)
+            Next
+            For Each entry In data.SelectTokens("streamingData.adaptiveFormats[*]").OfType(Of JObject)()
+                token.ThrowIfCancellationRequested()
+                AddStream(streams, entry, True)
+            Next
+            streams.AudioStreams.Sort()
+            streams.VideoStreams.Sort()
+            Return New StreamResponse With {
+                .Title = data.SelectToken("videoDetails.title")?.Value(Of String)(),
+                .Duration = StringUtils.SecondsToDuration(data.SelectToken("videoDetails.lengthSeconds")?.Value(Of String)()),
+                .Streams = streams
+            }
+        End Function
+
+        Public Shared Function SearchOnYouTube(searchString As String, audioStreamsOnly As Boolean) As List(Of MediaContainers.MediaFile)
+            Return SearchCandidates(searchString, Nothing)
+        End Function
+
+        Public Shared Function SearchCandidates(searchString As String,
+                                                cancellationPending As Func(Of Boolean)) As List(Of MediaContainers.MediaFile)
+            If String.IsNullOrWhiteSpace(searchString) Then Return New List(Of MediaContainers.MediaFile)
+            Dim url = "https://www.youtube.com/results?search_query=" & HttpUtility.UrlEncode(searchString) & "&sp=EgIQAQ%253D%253D"
+            Dim page = RunRequest(Function(token) Task.FromResult(DownloadPage(url, token)),
+                                  "search", cancellationPending, RequestTimeout)
+            Return ParseSearchResults(page, cancellationPending)
+        End Function
+
+        Private Shared Function DownloadPage(url As String, token As CancellationToken) As String
+            Using transport As New HTTP()
+                Return transport.DownloadYouTubePage(url, token)
+            End Using
+        End Function
+
+        Friend Shared Function ParseSearchResults(page As String, cancellationPending As Func(Of Boolean)) As List(Of MediaContainers.MediaFile)
+            Dim candidates As New List(Of MediaContainers.MediaFile)
+            If String.IsNullOrEmpty(page) Then Return candidates
             Try
-                Dim nResults = _Client.GetAllVideosAsync(String.Concat("https://www.youtube.com/watch?v=", strVideoId)).Result
-                If nResults IsNot Nothing AndAlso nResults.Count > 0 Then
-                    Dim nStreams = SetInformationByITag(nResults)
-                    If nStreams IsNot Nothing Then
-                        Return New MediaContainers.MediaFile With {
-                            .Duration = StringUtils.SecondsToDuration(nResults(0).Info.LengthSeconds.ToString),
-                            .Source = "YouTube",
-                            .Streams = nStreams,
-                            .Title = nResults(0).Title,
-                            .UrlForNfo = String.Concat("http://www.youtube.com/watch?v=", strVideoId),
-                            .UrlWebsite = String.Concat("http://www.youtube.com/watch?v=", strVideoId)
-                        }
+                Dim data = ReadPageData(page, "ytInitialData")
+                If data Is Nothing Then Return candidates
+                Dim ids As New HashSet(Of String)(StringComparer.Ordinal)
+                For Each video In data.SelectTokens("$..videoRenderer").OfType(Of JObject)()
+                    ThrowIfCancelled(cancellationPending)
+                    Dim id = video.Value(Of String)("videoId")
+                    If String.IsNullOrEmpty(id) OrElse Not ids.Add(id) Then Continue For
+                    Dim candidate = CreateCandidate(id, ReadSearchText(video("title")))
+                    If candidate Is Nothing Then Continue For
+                    candidate.Scraper = "Search"
+                    candidate.Duration = ReadSearchText(video("lengthText"))
+                    candidates.Add(candidate)
+                Next
+            Catch ex As Exception When TypeOf ex Is JsonException OrElse TypeOf ex Is RegexMatchTimeoutException
+                _Logger.Warn("YouTube search response could not be read: {0}", ex.GetType().Name)
+            End Try
+            Return candidates
+        End Function
+
+        Private Shared Function ReadPageData(page As String, variable As String) As JToken
+            If String.IsNullOrEmpty(page) Then Return Nothing
+            Dim marker = Regex.Match(page, "\b" & variable & "(?:[""']\])?\s*=\s*(?=\{)", RegexOptions.None, TimeSpan.FromSeconds(1))
+            If Not marker.Success Then Return Nothing
+            Using reader As New JsonTextReader(New StringReader(page.Substring(marker.Index + marker.Length)))
+                Return JToken.ReadFrom(reader)
+            End Using
+        End Function
+
+        Private Shared Function ReadSearchText(value As JToken) As String
+            Dim text = TryCast(value, JObject)
+            If text Is Nothing Then Return String.Empty
+            Dim simpleText = text.Value(Of String)("simpleText")
+            If simpleText IsNot Nothing Then Return simpleText
+            Return String.Concat(text.SelectTokens("runs[*].text").Values(Of String)())
+        End Function
+
+        Friend Shared Function RunRequest(Of T As Class)(request As Func(Of CancellationToken, Task(Of T)), operation As String,
+                                                         cancellationPending As Func(Of Boolean), timeout As TimeSpan) As T
+            ThrowIfCancelled(cancellationPending)
+            Using deadline As New CancellationTokenSource(timeout)
+                Dim token = deadline.Token
+                Dim pending = Task.Run(Function() request(token), token)
+                Try
+                    While Task.WaitAny({pending}, 50, token) = -1
+                        If If(cancellationPending?.Invoke(), False) Then deadline.Cancel()
+                    End While
+                    ThrowIfCancelled(cancellationPending)
+                    token.ThrowIfCancellationRequested()
+                    Return pending.GetAwaiter().GetResult()
+                Catch ex As Exception
+                    ' Observe a transport failure even if the bounded caller has already stopped waiting.
+                    If Not pending.IsCompleted Then
+                        Dim observe = pending.ContinueWith(Sub(failed) GC.KeepAlive(failed.Exception),
+                                                          CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default)
+                    ElseIf pending.IsFaulted Then
+                        GC.KeepAlive(pending.Exception)
                     End If
-                End If
-            Catch ex As Exception
-                _Logger.Error(ex, New StackFrame().GetMethod().Name)
-            End Try
-            Return Nothing
+                    ThrowIfCancelled(cancellationPending)
+                    Dim reason = If(token.IsCancellationRequested, "deadline exceeded", ex.GetType().Name)
+                    _Logger.Warn("YouTube {0}: {1}", operation, reason)
+                    Return Nothing
+                End Try
+            End Using
         End Function
 
-        'Private Shared Function GetVideoInfo(ByVal videoID As String) As VideoInfo
-        '    If String.IsNullOrEmpty(videoID) Then Return Nothing
-        '    Dim sHTTP As New HTTP
-        '    Dim rawResult As String = HttpUtility.UrlDecode(sHTTP.DownloadData(String.Concat("https://www.youtube.com/get_video_info?&video_id=", videoID)))
-        '    rawResult = Regex.Match(rawResult, "{.*}").Value
-        '    rawResult = Regex.Replace(rawResult, "\u0026", "&")
-        '    Dim videoInfo = JsonConvert.DeserializeObject(Of VideoInfo)(rawResult)
-        '    Return videoInfo
-        'End Function
-        ''' <summary>
-        ''' Search for the given string on YouTube
-        ''' </summary>
-        ''' <param name="searchString"><c>String</c> to search for</param>
-        ''' <returns></returns>
-        ''' <remarks></remarks>
-        Public Shared Function SearchOnYouTube(ByVal searchString As String, ByVal audioStreamsOnly As Boolean) As List(Of MediaContainers.MediaFile)
-            Dim tHTTP As New HTTP
-            Dim nVideoList As New List(Of MediaContainers.MediaFile)
+        Private Shared Sub ThrowIfCancelled(cancellationPending As Func(Of Boolean))
+            If If(cancellationPending?.Invoke(), False) Then Throw New OperationCanceledException()
+        End Sub
 
-            '&sp=EgIQAQ%253D%253D sets the filter to "video" only (no playlists, channels etc.)
-            Dim nHtml As String = tHTTP.DownloadData(String.Concat("http://www.youtube.com/results?search_query=", HttpUtility.UrlEncode(searchString), "&sp=EgIQAQ%253D%253D"))
-            If nHtml.ToLower.Contains("page not found") Then Return nVideoList
-
-            Dim strSearchResultsArea As String = "{""responseContext"":{.*?};"
-            Dim strVideoIdPattern As String = "{""videoId"":""(.*?)"""
-
-            Try
-                Dim regSearchResultsArea As MatchCollection = Regex.Matches(nHtml, strSearchResultsArea, RegexOptions.Singleline, TimeSpan.FromSeconds(1))
-                If regSearchResultsArea.Count = 1 Then
-                    Dim regSearchResults As MatchCollection = Regex.Matches(regSearchResultsArea.Item(0).Value, strVideoIdPattern, RegexOptions.Singleline, TimeSpan.FromSeconds(1))
-                    Dim lstVideoIds As New List(Of String)
-                    For ctr = 0 To regSearchResults.Count - 1
-                        Dim tId As String
-                        tId = regSearchResults.Item(ctr).Groups(1).Value
-                        'prevent duplicate entries
-                        If (Not lstVideoIds.Contains(tId)) Then lstVideoIds.Add(tId)
-                    Next
-                    Dim nVideoDict As New SortedDictionary(Of Long, MediaContainers.MediaFile)
-                    Dim parallelOptions = New ParallelOptions With {
-                        .MaxDegreeOfParallelism = 10
-                    }
-                    Dim nVideoDictLock As New Object
-                    Parallel.ForEach(lstVideoIds, parallelOptions,
-                                     Sub(tId As String, loopstate As ParallelLoopState, index As Long)
-                                         Dim nVideoDetails = GetVideoDetails(tId)
-
-                                         If nVideoDetails IsNot Nothing Then
-                                             SyncLock nVideoDictLock
-                                                 nVideoDict.Add(index, nVideoDetails)
-                                             End SyncLock
-                                         End If
-                                     End Sub)
-                    nVideoList = nVideoDict.Values.ToList()
-                    For Each tVideo In nVideoList
-                        tVideo.Streams.BuildStreamVariants(audioStreamsOnly)
-                        tVideo.Scraper = "Search"
-                    Next
-                End If
-            Catch ex As TimeoutException
-                _Logger.Error(ex, New StackFrame().GetMethod().Name)
-            End Try
-
-            Return nVideoList
-        End Function
-
-        Private Shared Function SetInformationByITag(ByVal streamList As IEnumerable(Of YouTubeVideo)) As MediaContainers.MediaFile.StreamCollection
-            Dim nStreams As New MediaContainers.MediaFile.StreamCollection
-            For Each tStream In streamList
+        Private Shared Sub AddStream(streams As MediaContainers.MediaFile.StreamCollection, entry As JObject, adaptive As Boolean)
+            Dim url As Uri = Nothing
+            Dim rawUrl = entry.Value(Of String)("url")
+            If Uri.TryCreate(rawUrl, UriKind.Absolute, url) AndAlso url.Scheme = Uri.UriSchemeHttps AndAlso
+                (url.IdnHost = "googlevideo.com" OrElse url.IdnHost.EndsWith(".googlevideo.com", StringComparison.OrdinalIgnoreCase)) Then
+                Dim mimeType = If(entry.Value(Of String)("mimeType"), String.Empty)
+                Dim extension As String
+                Select Case mimeType.Split(";"c)(0).Trim()
+                    Case "video/mp4"
+                        extension = ".mp4"
+                    Case "audio/mp4"
+                        extension = ".m4a"
+                    Case "video/webm", "audio/webm"
+                        extension = ".webm"
+                    Case "video/3gpp"
+                        extension = ".3gp"
+                    Case "video/x-flv"
+                        extension = ".flv"
+                    Case Else
+                        Return
+                End Select
                 Dim audioStream As MediaContainers.MediaFile.AudioStream = Nothing
                 Dim videoStream As MediaContainers.MediaFile.VideoStream = Nothing
-
-                Select Case tStream.FormatCode
+                Dim itag = entry.Value(Of Integer?)("itag").GetValueOrDefault()
+                Select Case itag
                     Case 5 'FLV
                         videoStream = New MediaContainers.MediaFile.VideoStream With {
                             .Codec = Enums.VideoCodec.H263,
@@ -545,39 +648,25 @@ Namespace YouTube
                             .Resolution = Enums.VideoResolution.HD2160p
                         }
                     Case Else
-                        _Logger.Warn(String.Format("Unknown YouTube ITAG: {0}, URL: {1}", tStream.FormatCode, tStream.Uri))
+                        _Logger.Trace("Unknown YouTube ITAG: {0}", itag)
                 End Select
 
                 If videoStream IsNot Nothing Then
-                    videoStream.FileExtension = tStream.FileExtension
-                    If tStream.IsEncrypted Then
-                        videoStream.YouTubeContainer = tStream
-                        nStreams.VideoStreams.Add(videoStream)
-                    Else
-                        videoStream.StreamUrl = tStream.Uri
-                        nStreams.VideoStreams.Add(videoStream)
+                    videoStream.FileExtension = extension
+                    videoStream.StreamUrl = rawUrl
+                    videoStream.IsAdaptive = adaptive
+                    If Not adaptive Then
+                        videoStream.AudioBitrate = ConvertAudioBitrate(If(entry.Value(Of Integer?)("audioBitrate"), 0))
+                        videoStream.AudioCodec = ConvertAudioCodec(mimeType)
                     End If
-                    If tStream.IsAdaptive Then
-                        videoStream.IsAdaptive = True
-                    Else
-                        videoStream.AudioBitrate = ConvertAudioBitrate(tStream.AudioBitrate)
-                        videoStream.AudioCodec = ConvertAudioCodec(tStream.AudioFormat)
-                    End If
+                    streams.VideoStreams.Add(videoStream)
                 ElseIf audioStream IsNot Nothing Then
-                    audioStream.FileExtension = tStream.FileExtension
-                    If tStream.IsEncrypted Then
-                        audioStream.YouTubeContainer = tStream
-                        nStreams.AudioStreams.Add(audioStream)
-                    Else
-                        audioStream.StreamUrl = tStream.Uri
-                        nStreams.AudioStreams.Add(audioStream)
-                    End If
+                    audioStream.FileExtension = extension
+                    audioStream.StreamUrl = rawUrl
+                    streams.AudioStreams.Add(audioStream)
                 End If
-            Next
-            nStreams.AudioStreams.Sort()
-            nStreams.VideoStreams.Sort()
-            Return nStreams
-        End Function
+            End If
+        End Sub
 
 #End Region 'Methods
 
@@ -682,26 +771,37 @@ Namespace YouTube
 
 #Region "Fields"
 
-        Private Shared ReadOnly YouTubeUrlRegex As Regex = New Regex("youtu(?:\.be|be\.com)/(?:(.*)v(/|=)|(.*/)?)([a-zA-Z0-9-_]+)", RegexOptions.IgnoreCase)
-
 #End Region 'Fields
 
 #Region "Methods"
 
-        Public Shared Function GetVideoIDFromURL(ByVal url As String, ByRef id As String) As Boolean
-            Dim ytMatch As Match = YouTubeUrlRegex.Match(url)
-            If ytMatch.Success Then
-                id = ytMatch.Groups(4).ToString
-                Return True
-            Else
-                id = String.Empty
-                Return False
+        Public Shared Function GetVideoIDFromURL(url As String, ByRef id As String) As Boolean
+            id = String.Empty
+            If String.IsNullOrWhiteSpace(url) Then Return False
+            Dim address As Uri = Nothing
+            If Not Uri.TryCreate(If(url.Contains("://"), url, "https://" & url), UriKind.Absolute, address) OrElse
+                (address.Scheme <> Uri.UriSchemeHttp AndAlso address.Scheme <> Uri.UriSchemeHttps) Then Return False
+            Dim host = address.IdnHost.ToLowerInvariant()
+            Dim path = address.AbsolutePath.Trim("/"c).Split("/"c)
+            Dim value As String = Nothing
+            If host = "youtu.be" AndAlso path.Length = 1 Then
+                value = path(0)
+            ElseIf host = "youtube.com" OrElse host = "www.youtube.com" OrElse host = "m.youtube.com" OrElse host = "music.youtube.com" OrElse
+                host = "www.youtube-nocookie.com" OrElse host = "youtube-nocookie.com" Then
+                If path.Length = 1 AndAlso path(0) = "watch" Then
+                    value = HttpUtility.ParseQueryString(address.Query)("v")
+                ElseIf path.Length = 2 AndAlso {"embed", "shorts", "live", "v"}.Contains(path(0)) Then
+                    value = path(1)
+                End If
             End If
+            If value Is Nothing OrElse Not Regex.IsMatch(value, "\A[A-Za-z0-9_-]{11}\z") Then Return False
+            id = value
+            Return True
         End Function
 
-        Public Shared Function IsYouTubeUrl(ByVal url As String) As Boolean
-            Dim result As Match = YouTubeUrlRegex.Match(url)
-            Return result.Success
+        Public Shared Function IsYouTubeUrl(url As String) As Boolean
+            Dim id As String = Nothing
+            Return GetVideoIDFromURL(url, id)
         End Function
 
 #End Region 'Methods

@@ -23,6 +23,7 @@ Imports NLog
 
 Public Class YouTube_Trailer
     Implements Interfaces.ScraperModule_Trailer_Movie
+    Implements Interfaces.CancellableMovieTrailerProvider
 
 
 #Region "Fields"
@@ -118,13 +119,19 @@ Public Class YouTube_Trailer
     End Sub
 
     Function Scraper_Movie(ByRef DBMovie As Database.DBElement, ByVal Type As Enums.ModifierType, ByRef TrailerList As List(Of MediaContainers.MediaFile)) As Interfaces.ModuleResult Implements Interfaces.ScraperModule_Trailer_Movie.Scraper
+        Return ScrapeMovieTrailers(DBMovie, Type, TrailerList, Nothing)
+    End Function
+
+    Private Function ScrapeMovieTrailers(ByRef DBMovie As Database.DBElement, Type As Enums.ModifierType,
+                                        ByRef TrailerList As List(Of MediaContainers.MediaFile),
+                                        cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult Implements Interfaces.CancellableMovieTrailerProvider.ScrapeMovieTrailers
         logger.Trace("[YouTube_Trailer] [Scraper_Movie] [Start]")
 
         LoadSettings()
 
         If DBMovie.Movie.TitleSpecified Then
             Dim _scraper As New Scraper()
-            TrailerList = _scraper.GetTrailers(DBMovie.Movie.Title)
+            TrailerList = _scraper.GetTrailers(DBMovie.Movie.Title, cancellationPending)
         End If
 
         logger.Trace("[YouTube_Trailer] [Scraper_Movie] [Done]")
