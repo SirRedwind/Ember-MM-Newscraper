@@ -62,6 +62,7 @@ Public Class dlgMediaFileSelect
 
     Private Sub Dialog_FormClosing(sender As Object, e As EventArgs) Handles Me.FormClosing
         If bwCompileList IsNot Nothing AndAlso bwCompileList.IsBusy Then bwCompileList.CancelAsync()
+        If bwDownloadMediaFile.IsBusy AndAlso Result?.ThemeDownload IsNot Nothing Then bwDownloadMediaFile.CancelAsync()
         RemoveHandler MediaFiles.ProgressUpdated, AddressOf DownloadProgressUpdated
     End Sub
 
@@ -325,15 +326,21 @@ Public Class dlgMediaFileSelect
     End Sub
 
     Private Sub bwDownloadMediaFile_DoWork(ByVal sender As Object, ByVal e As System.ComponentModel.DoWorkEventArgs) Handles bwDownloadMediaFile.DoWork
+        Dim worker = DirectCast(sender, ComponentModel.BackgroundWorker)
+        Dim selected = Result
         Try
-            Result.FileOriginal.LoadFromWeb(Result)
-            e.Result = Result.FileOriginal.HasMemoryStream
+            If selected.ThemeDownload IsNot Nothing Then
+                e.Result = MediaFiles.PrepareThemeDownload(selected, Function() worker.CancellationPending)
+            Else
+                selected.FileOriginal.LoadFromWeb(selected)
+                e.Result = selected.FileOriginal.HasMemoryStream
+            End If
         Catch ex As Exception
             _Logger.Error(ex, New StackFrame().GetMethod().Name)
             e.Result = False
         End Try
 
-        If bwDownloadMediaFile.CancellationPending Then
+        If worker.CancellationPending Then
             e.Cancel = True
         End If
     End Sub
@@ -358,6 +365,10 @@ Public Class dlgMediaFileSelect
                 DialogResult = DialogResult.OK
             Else
                 If _MediaType = Enums.ModifierType.MainTrailer AndAlso YouTube.Scraper.IsCandidate(Result) AndAlso OfferYouTubeTrailerLink(Result) Then Return
+                If Result?.ThemeDownload IsNot Nothing Then
+                    MessageBox.Show(Master.eLang.GetString(1500, "The theme could not be downloaded. Try another result or open the song in your browser."),
+                                    String.Empty, MessageBoxButtons.OK, MessageBoxIcon.Information)
+                End If
                 lblStatus.Visible = False
                 pbStatus.Visible = False
                 SetControlsEnabled(True)
@@ -557,7 +568,8 @@ Public Class dlgMediaFileSelect
                         Else
                             didCancel = True
                         End If
-                    ElseIf Result.UrlVideoStreamSpecified OrElse Result.UrlAudioStreamSpecified Then
+                    ElseIf Result.UrlVideoStreamSpecified OrElse Result.UrlAudioStreamSpecified OrElse
+                        (_MediaType = Enums.ModifierType.MainTheme AndAlso Result.ThemeDownload IsNot Nothing) Then
                         If _NoDownload Then
                             DialogResult = DialogResult.OK
                         Else

@@ -648,6 +648,9 @@ Namespace MediaContainers
 
 #Region "Properties"
 
+        <NonSerialized>
+        Public ThemeDownload As Func(Of MediaFile, Func(Of Boolean), Boolean)
+
         Public Property Duration As String = String.Empty
 
         Public Property FileOriginal As MediaFiles = New MediaFiles

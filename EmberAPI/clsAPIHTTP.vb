@@ -401,6 +401,46 @@ Public Class HTTP
         End Using
     End Function
 
+    Public Function DownloadBuffer(url As Uri, maxBytes As Integer, token As Threading.CancellationToken) As Byte()
+        Dim current = url
+        For redirects As Integer = 0 To 3
+            token.ThrowIfCancellationRequested()
+            Dim request = DirectCast(WebRequest.Create(current), HttpWebRequest)
+            wrRequest = request
+            request.AutomaticDecompression = DecompressionMethods.GZip Or DecompressionMethods.Deflate
+            request.AllowAutoRedirect = False
+            PrepareProxy()
+            Using registration = token.Register(Sub() request.Abort())
+                Using response = DirectCast(request.GetResponse(), HttpWebResponse)
+                    Select Case CInt(response.StatusCode)
+                        Case 301, 302, 303, 307, 308
+                            Dim target As Uri = Nothing
+                            If Not Uri.TryCreate(current, response.Headers(HttpResponseHeader.Location), target) OrElse
+                                target.Scheme <> url.Scheme OrElse target.IdnHost <> url.IdnHost OrElse target.Port <> url.Port Then Return Nothing
+                            current = target
+                        Case 200
+                            If response.ContentLength > maxBytes Then Return Nothing
+                            Using source = response.GetResponseStream(), buffer As New MemoryStream()
+                                Dim data(8191) As Byte
+                                Dim count = source.Read(data, 0, data.Length)
+                                While count > 0
+                                    token.ThrowIfCancellationRequested()
+                                    If buffer.Length + count > maxBytes Then Return Nothing
+                                    buffer.Write(data, 0, count)
+                                    count = source.Read(data, 0, data.Length)
+                                End While
+                                token.ThrowIfCancellationRequested()
+                                Return buffer.ToArray()
+                            End Using
+                        Case Else
+                            Return Nothing
+                    End Select
+                End Using
+            End Using
+        Next
+        Return Nothing
+    End Function
+
     Public Shared Function GetLatestVersionInfo() As String
         Try
             Dim address As String = "https://raw.github.com/DanCooper/Ember-MM-Newscraper/master/EmberMediaManager/My%20Project/AssemblyInfo.vb"

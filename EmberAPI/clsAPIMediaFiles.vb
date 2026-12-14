@@ -338,6 +338,13 @@ Public Class MediaFiles
 
     Public Shared Function PrepareThemeDownload(candidate As MediaContainers.MediaFile,
                                                 cancellationPending As Func(Of Boolean)) As Boolean
+        If candidate.ThemeDownload IsNot Nothing Then
+            Try
+                Return candidate.FileOriginal.HasMemoryStream OrElse candidate.ThemeDownload(candidate, cancellationPending)
+            Catch ex As OperationCanceledException When If(cancellationPending?.Invoke(), False)
+                Return False
+            End Try
+        End If
         If Not YouTube.Scraper.IsCandidate(candidate) OrElse candidate.UrlAudioStreamSpecified Then Return True
         Try
             If Not YouTube.Scraper.ResolveStreams(candidate, True, cancellationPending) Then Return False
@@ -352,13 +359,28 @@ Public Class MediaFiles
 
     Public Shared Function SelectThemeDownload(candidates As List(Of MediaContainers.MediaFile),
                                                 cancellationPending As Func(Of Boolean)) As MediaContainers.MediaFile
-        Dim selected As MediaContainers.MediaFile = Nothing
-        If Not GetPreferredMovieTheme(candidates, selected) Then Return Nothing
-        If PrepareThemeDownload(selected, cancellationPending) Then Return selected
-        If If(cancellationPending?.Invoke(), False) Then Return Nothing
-        Dim alternatives = candidates.Where(Function(file) Not YouTube.Scraper.IsCandidate(file)).ToList()
-        Return If(GetPreferredMovieTheme(alternatives, selected), selected, Nothing)
+        Dim elapsed = Stopwatch.StartNew()
+        Dim stopSelection As Func(Of Boolean) = Function() elapsed.Elapsed >= TimeSpan.FromSeconds(20) OrElse If(cancellationPending?.Invoke(), False)
+        Dim triedYouTube As Boolean
+        For Each candidate In candidates
+            If stopSelection() Then Exit For
+            Dim isYouTube = YouTube.Scraper.IsCandidate(candidate)
+            If isYouTube AndAlso triedYouTube Then Continue For
+            triedYouTube = triedYouTube OrElse isYouTube
+            If Not candidate.UrlAudioStreamSpecified AndAlso candidate.Streams.AudioStreams.Count > 0 Then
+                candidate.UrlAudioStream = candidate.Streams.AudioStreams(0).StreamUrl
+            End If
+            If PrepareThemeDownload(candidate, stopSelection) Then Return candidate
+        Next
+        Return Nothing
     End Function
+
+    Public Sub LoadFromBuffer(bytes As Byte(), extension As String)
+        If bytes Is Nothing OrElse bytes.Length = 0 Then Return
+        If _MS IsNot Nothing Then _MS.Dispose()
+        _MS = New MemoryStream(bytes, writable:=False)
+        _Ext = extension
+    End Sub
 
     ''' <summary>
     ''' Loads this trailer from the contents of the supplied file

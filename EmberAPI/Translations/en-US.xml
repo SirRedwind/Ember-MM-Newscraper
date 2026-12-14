@@ -1587,4 +1587,5 @@
   <string name="1497">Direct audio is unavailable. You can open the video in your browser or choose another theme.</string>
   <string name="1498">Load Streams</string>
   <string name="1499">Loading YouTube streams...</string>
+  <string name="1500">The theme could not be downloaded. Try another result or open the song in your browser.</string>
 </resources>

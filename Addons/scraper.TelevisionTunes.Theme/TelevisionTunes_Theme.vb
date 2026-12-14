@@ -25,6 +25,7 @@ Imports NLog
 Public Class TelevisionTunes_Theme
     Implements Interfaces.ScraperModule_Theme_Movie
     Implements Interfaces.ScraperModule_Theme_TV
+    Implements Interfaces.CancellableThemeProvider
 
 
 #Region "Fields"
@@ -203,28 +204,19 @@ Public Class TelevisionTunes_Theme
     End Sub
 
     Function Scraper_Movie(ByRef DBMovie As Database.DBElement, ByVal Type As Enums.ModifierType, ByRef ThemeList As List(Of MediaContainers.MediaFile)) As Interfaces.ModuleResult Implements Interfaces.ScraperModule_Theme_Movie.Scraper
-        logger.Trace("[TelevisionTunes_Theme] [Scraper_Movie] [Start]")
-
-        Dim tTelevisionTunes As New TelevisionTunes.Scraper(DBMovie.Movie.OriginalTitle)
-
-        If tTelevisionTunes.ThemeList.Count > 0 Then
-            ThemeList = tTelevisionTunes.ThemeList
-        End If
-
-        logger.Trace("[TelevisionTunes_Theme] [Scraper_Movie] [Done]")
-        Return New Interfaces.ModuleResult With {.breakChain = False}
+        Return ScrapeTheme(DBMovie, Type, ThemeList, Nothing)
     End Function
 
     Function Scraper_TV(ByRef DBTV As Database.DBElement, ByVal Type As Enums.ModifierType, ByRef ThemeList As List(Of MediaContainers.MediaFile)) As Interfaces.ModuleResult Implements Interfaces.ScraperModule_Theme_TV.Scraper
-        logger.Trace("[TelevisionTunes_Theme] [Scraper_TV] [Start]")
+        Return ScrapeTheme(DBTV, Type, ThemeList, Nothing)
+    End Function
 
-        Dim tTelevisionTunes As New TelevisionTunes.Scraper(DBTV.TVShow.Title)
-
-        If tTelevisionTunes.ThemeList.Count > 0 Then
-            ThemeList = tTelevisionTunes.ThemeList
-        End If
-
-        logger.Trace("[TelevisionTunes_Theme] [Scraper_TV] [Done]")
+    Private Function ScrapeTheme(ByRef item As Database.DBElement, type As Enums.ModifierType,
+                                 ByRef themes As List(Of MediaContainers.MediaFile),
+                                 cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult Implements Interfaces.CancellableThemeProvider.ScrapeTheme
+        Dim title = If(item.ContentType = Enums.ContentType.Movie, item.Movie.OriginalTitle, item.TVShow.Title)
+        Dim results = TelevisionTunes.Scraper.FindThemes(title, cancellationPending)
+        If results.Count > 0 Then themes = results
         Return New Interfaces.ModuleResult With {.breakChain = False}
     End Function
 
