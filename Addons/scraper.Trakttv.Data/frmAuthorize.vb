@@ -22,16 +22,6 @@ Imports EmberAPI
 
 Public Class frmAuthorize
 
-#Region "Properties"
-
-    Public ReadOnly Property Result As String
-        Get
-            Return txtPIN.Text.Trim
-        End Get
-    End Property
-
-#End Region 'Properties
-
 #Region "Dialog Methods"
 
     Public Sub New()
@@ -43,15 +33,18 @@ Public Class frmAuthorize
         StartPosition = FormStartPosition.Manual
     End Sub
 
-    Public Overloads Function ShowDialog(ByVal strAutorizeURL As String) As DialogResult
-        txtAutorizeURL.Text = strAutorizeURL
+    Public Function ShowDeviceCode(verificationUrl As Uri, userCode As String) As DialogResult
+        txtAutorizeURL.Text = verificationUrl.AbsoluteUri
+        txtPIN.ReadOnly = True
+        txtPIN.Text = userCode
+        btnOK.Enabled = True
         Return ShowDialog()
     End Function
 
     Private Sub Setup()
         btnOK.Text = Master.eLang.GetString(179, "OK")
         btnOpen.Text = Master.eLang.GetString(931, "Open In Browser")
-        lblInfo.Text = Master.eLang.GetString(1141, "The Trakt addon CAN NOT be used without authorizing it to access your trakt.tv account.")
+        lblInfo.Text = "Enter this code on the Trakt page, approve account access, then click OK."
         lblPIN.Text = Master.eLang.GetString(1142, "PIN Code")
     End Sub
 
@@ -70,10 +63,6 @@ Public Class frmAuthorize
 
     Private Sub txtAutorizeURL_Click(sender As Object, e As EventArgs) Handles txtAutorizeURL.Click
         txtAutorizeURL.SelectAll()
-    End Sub
-
-    Private Sub txtPIN_TextChanged(sender As Object, e As EventArgs) Handles txtPIN.TextChanged
-        btnOK.Enabled = Not String.IsNullOrEmpty(txtPIN.Text.Trim)
     End Sub
 
 #End Region 'Methods

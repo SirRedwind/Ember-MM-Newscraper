@@ -1,4 +1,4 @@
-﻿' ################################################################################
+' ################################################################################
 ' #                             EMBER MEDIA MANAGER                              #
 ' ################################################################################
 ' ################################################################################
@@ -20,11 +20,14 @@
 
 Imports EmberAPI
 Imports NLog
+Imports System.Threading
 Imports System.Threading.Tasks
 
 Public Class Addon
     Implements Interfaces.ScraperModule_Data_Movie
     Implements Interfaces.ScraperModule_Data_TV
+    Implements Interfaces.CancellableMovieMetadataProvider
+    Implements Interfaces.CancellableTVMetadataProvider
 
 
 #Region "Fields"
@@ -87,7 +90,8 @@ Public Class Addon
         Set(ByVal value As Boolean)
             _ScraperEnabled_Movie = value
             If _ScraperEnabled_Movie Then
-                Task.Run(Function() _TraktAPI_Movie.CreateAPI(_AddonSettings_Movie, "0679d762ec6de44d93e0ea42a3b7662cfd8c4e9f430e82550d83a2bc8e25072b", "0581ff6f5075003dbe4620c959e1200d06cce7de639f268f7182b588ffdaa1a1"))
+                _TraktAPI_Movie.Configure(_AddonSettings_Movie, "0679d762ec6de44d93e0ea42a3b7662cfd8c4e9f430e82550d83a2bc8e25072b", "0581ff6f5075003dbe4620c959e1200d06cce7de639f268f7182b588ffdaa1a1")
+                If If(_setup_Movie?.chkUserRating.Checked, ConfigScrapeOptions_Movie.bMainUserRating) Then _TraktAPI_Movie.OfferAuthorization()
             End If
         End Set
     End Property
@@ -99,7 +103,9 @@ Public Class Addon
         Set(ByVal value As Boolean)
             _ScraperEnabled_TV = value
             If _ScraperEnabled_TV Then
-                Task.Run(Function() _TraktAPI_TV.CreateAPI(_AddonSettings_TV, "f91af6501263371353f6d1f5d9ff924934c796b555c0341044336e94080021f1", "20ec71842c1da85dadb554d7920c22b4efb0aeb198fa606880a9e36ffd7c95c4"))
+                _TraktAPI_TV.Configure(_AddonSettings_TV, "f91af6501263371353f6d1f5d9ff924934c796b555c0341044336e94080021f1", "20ec71842c1da85dadb554d7920c22b4efb0aeb198fa606880a9e36ffd7c95c4")
+                If If(_setup_TV?.chkScraperShowUserRating.Checked, ConfigScrapeOptions_TV.bMainUserRating) OrElse
+                    If(_setup_TV?.chkScraperEpisodeUserRating.Checked, ConfigScrapeOptions_TV.bEpisodeUserRating) Then _TraktAPI_TV.OfferAuthorization()
             End If
         End Set
     End Property
@@ -263,10 +269,12 @@ Public Class Addon
         ConfigScrapeOptions_Movie.bMainUserRating = _setup_Movie.chkUserRating.Checked
 
         SaveSettings_Movie()
+        If _ScraperEnabled_Movie AndAlso ConfigScrapeOptions_Movie.bMainUserRating Then _TraktAPI_Movie.OfferAuthorization()
         If DoDispose Then
             RemoveHandler _setup_Movie.SetupScraperChanged, AddressOf Handle_SetupScraperChanged_Movie
             RemoveHandler _setup_Movie.ModuleSettingsChanged, AddressOf Handle_ModuleSettingsChanged_Movie
             _setup_Movie.Dispose()
+            _setup_Movie = Nothing
         End If
     End Sub
 
@@ -277,10 +285,12 @@ Public Class Addon
         ConfigScrapeOptions_TV.bMainUserRating = _setup_TV.chkScraperShowUserRating.Checked
 
         SaveSettings_TV()
+        If _ScraperEnabled_TV AndAlso (ConfigScrapeOptions_TV.bMainUserRating OrElse ConfigScrapeOptions_TV.bEpisodeUserRating) Then _TraktAPI_TV.OfferAuthorization()
         If DoDispose Then
             RemoveHandler _setup_TV.SetupScraperChanged, AddressOf Handle_SetupScraperChanged_TV
             RemoveHandler _setup_TV.ModuleSettingsChanged, AddressOf Handle_ModuleSettingsChanged_TV
             _setup_TV.Dispose()
+            _setup_TV = Nothing
         End If
     End Sub
     ''' <summary>
@@ -291,100 +301,80 @@ Public Class Addon
     ''' <param name="Options">What kind of data is being requested from the scrape(global scraper settings)</param>
     ''' <returns>Database.DBElement Object (nMovie) which contains the scraped data</returns>
     ''' <remarks></remarks>
-    Function Scraper_Movie(ByRef oDBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByRef ScrapeType As Enums.ScrapeType, ByRef ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_Movie Implements Interfaces.ScraperModule_Data_Movie.Scraper_Movie
-        logger.Trace("[Tracktv_Data] [Scraper_Movie] [Start]")
-
-        Dim nMovie As MediaContainers.Movie = Nothing
-        Dim nDBElement = oDBElement
-        If ScrapeModifiers.MainNFO Then
-            Dim FilteredOptions As Structures.ScrapeOptions = Functions.ScrapeOptionsAndAlso(ScrapeOptions, ConfigScrapeOptions_Movie)
-            Dim nResult = Task.Run(Function() _TraktAPI_Movie.GetInfo_Movie(_TraktAPI_Movie.GetID_Trakt(nDBElement), FilteredOptions))
-            If nResult.Exception Is Nothing AndAlso nResult.Result IsNot Nothing Then
-                nMovie = nResult.Result
-            ElseIf nResult.Exception IsNot Nothing Then
-                logger.Error(String.Concat("[Tracktv_Data] [Scraper_Movie]: ", nResult.Exception.InnerException.Message))
-                Task.Run(Function() _TraktAPI_Movie.RefreshAuthorization())
-                logger.Error("[Tracktv_Data] [Scraper_Movie] [Abort] API error")
-            End If
-        End If
-
-        logger.Trace("[Tracktv_Data] [Scraper_Movie] [Done]")
-        Return New Interfaces.ModuleResult_Data_Movie With {.Result = nMovie}
+    Function Scraper_Movie(ByRef oDBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers,
+                           ByRef ScrapeType As Enums.ScrapeType, ByRef ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_Movie Implements Interfaces.ScraperModule_Data_Movie.Scraper_Movie
+        Return ScrapeMovie(oDBElement, ScrapeModifiers, ScrapeType, ScrapeOptions, Nothing)
     End Function
 
-    ''' <summary>
-    '''  Scrape tv show details from Trakttv
-    ''' </summary>
-    ''' <param name="oDBElement">TV Show to be scraped. DBTV as ByRef to use existing data for identifing tv show and to fill with IMDB/TMDB/TVDB ID for next scraper</param>
-    ''' <param name="ScrapeModifiers">what additional data to scrape (images, episode details, season details...)</param>
-    ''' <param name="ScrapeOptions">What kind of data is being requested from the scrape(global scraper settings)</param>
-    ''' <returns>modifies Database.DBElement Object which contains the scraped data</returns>
-    ''' <remarks></remarks>
-    Function Scraper_TV(ByRef oDBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByRef ScrapeType As Enums.ScrapeType, ByRef ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_TVShow Implements Interfaces.ScraperModule_Data_TV.Scraper_TVShow
-        logger.Trace("[Tracktv_Data] [Scraper_TV] [Start]")
-
-        Dim nTVShow As New MediaContainers.TVShow
-
-        If Not ScrapeModifiers.DoSearch AndAlso
-            (ScrapeModifiers.MainNFO OrElse
-            (ScrapeModifiers.withEpisodes AndAlso ScrapeModifiers.EpisodeNFO) OrElse
-            (ScrapeModifiers.withSeasons AndAlso ScrapeModifiers.SeasonNFO)) Then
-            Dim FilteredOptions As Structures.ScrapeOptions = Functions.ScrapeOptionsAndAlso(ScrapeOptions, ConfigScrapeOptions_TV)
-            Dim nResult = _TraktAPI_TV.GetInfo_TVShow(_TraktAPI_TV.GetID_Trakt(oDBElement), FilteredOptions, ScrapeModifiers, oDBElement.Episodes)
-            While Not nResult.IsCompleted
-                Threading.Thread.Sleep(50)
-            End While
-            If nResult.Exception Is Nothing AndAlso nResult.Result IsNot Nothing Then
-                nTVShow = nResult.Result
-            ElseIf nResult.Exception IsNot Nothing Then
-                logger.Error(String.Concat("[Tracktv_Data] [Scraper_TV]: ", nResult.Exception.InnerException.Message))
-                Task.Run(Function() _TraktAPI_TV.RefreshAuthorization())
-                logger.Error("[Tracktv_Data] [Scraper_TV] [Abort] API error")
-            End If
-        End If
-
-        logger.Trace("[Tracktv_Data] [Scraper_TV] [Done]")
-        Return New Interfaces.ModuleResult_Data_TVShow With {.Result = nTVShow}
+    Public Function ScrapeMovie(ByRef item As Database.DBElement, ByRef modifiers As Structures.ScrapeModifiers,
+                                ByRef scrapeType As Enums.ScrapeType, ByRef options As Structures.ScrapeOptions,
+                                cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_Movie Implements Interfaces.CancellableMovieMetadataProvider.ScrapeMovie
+        Dim filtered = Functions.ScrapeOptionsAndAlso(options, ConfigScrapeOptions_Movie)
+        If Not modifiers.MainNFO OrElse Not (filtered.bMainRating OrElse filtered.bMainUserRating) Then Return New Interfaces.ModuleResult_Data_Movie
+        Dim candidate = item
+        Dim result = RunMetadata("movie", Function(token) _TraktAPI_Movie.GetMovie(candidate, filtered, token), cancellationPending)
+        Return New Interfaces.ModuleResult_Data_Movie With {.Result = result.Value, .Cancelled = result.Cancelled, .RetrievalFailed = result.Failed}
     End Function
-    ''' <summary>
-    '''  Scrape episode details from Trakttv
-    ''' </summary>
-    ''' <param name="oDBElement">TV Season to be scraped as ByRef to use existing data for identifing tv show and to fill with IMDB/TMDB/TVDB ID for next scraper</param>
-    ''' <param name="ScrapeOptions">What kind of data is being requested from the scrape(global scraper settings)</param>
-    ''' <returns>modifies Database.DBElement Object which contains the scraped data</returns>
-    ''' <remarks></remarks>
+
+    Function Scraper_TV(ByRef oDBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers,
+                        ByRef ScrapeType As Enums.ScrapeType, ByRef ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_TVShow Implements Interfaces.ScraperModule_Data_TV.Scraper_TVShow
+        Return ScrapeTVShow(oDBElement, ScrapeModifiers, ScrapeType, ScrapeOptions, Nothing)
+    End Function
+
+    Public Function ScrapeTVShow(ByRef item As Database.DBElement, ByRef modifiers As Structures.ScrapeModifiers,
+                                 ByRef scrapeType As Enums.ScrapeType, ByRef options As Structures.ScrapeOptions,
+                                 cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_TVShow Implements Interfaces.CancellableTVMetadataProvider.ScrapeTVShow
+        If modifiers.DoSearch Then Return New Interfaces.ModuleResult_Data_TVShow
+        Dim filtered = Functions.ScrapeOptionsAndAlso(options, ConfigScrapeOptions_TV)
+        filtered.bMainRating = filtered.bMainRating AndAlso modifiers.MainNFO
+        filtered.bMainUserRating = filtered.bMainUserRating AndAlso modifiers.MainNFO
+        Dim withEpisodes = modifiers.withEpisodes AndAlso modifiers.EpisodeNFO AndAlso item.Ordering <> Enums.EpisodeOrdering.DayOfYear AndAlso item.Episodes.Count > 0 AndAlso
+            (filtered.bEpisodeRating OrElse filtered.bEpisodeUserRating)
+        If Not (filtered.bMainRating OrElse filtered.bMainUserRating OrElse withEpisodes) Then Return New Interfaces.ModuleResult_Data_TVShow
+        Dim candidate = item
+        Dim result = RunMetadata("show", Function(token) _TraktAPI_TV.GetShow(candidate, filtered, withEpisodes, token), cancellationPending)
+        Return New Interfaces.ModuleResult_Data_TVShow With {.Result = result.Value, .Cancelled = result.Cancelled, .RetrievalFailed = result.Failed}
+    End Function
+
     Public Function Scraper_TVEpisode(ByRef oDBElement As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_TVEpisode Implements Interfaces.ScraperModule_Data_TV.Scraper_TVEpisode
-        logger.Trace("[Tracktv_Data] [Scraper_TVEpisode] [Start]")
-
-        Dim nTVEpisode As New MediaContainers.EpisodeDetails
-
-        Dim FilteredOptions As Structures.ScrapeOptions = Functions.ScrapeOptionsAndAlso(ScrapeOptions, ConfigScrapeOptions_TV)
-        If FilteredOptions.bEpisodeRating OrElse FilteredOptions.bEpisodeUserRating Then
-            Dim nResult = _TraktAPI_TV.GetInfo_TVEpisode(_TraktAPI_TV.GetID_Trakt(oDBElement, True), oDBElement.TVEpisode.Season, oDBElement.TVEpisode.Episode, FilteredOptions)
-            While Not nResult.IsCompleted
-                Threading.Thread.Sleep(50)
-            End While
-            If nResult.Exception Is Nothing AndAlso nResult.Result IsNot Nothing Then
-                nTVEpisode = nResult.Result
-            ElseIf nResult.Exception IsNot Nothing Then
-                logger.Error(String.Concat("[Tracktv_Data] [Scraper_TVEpisode]: ", nResult.Exception.InnerException.Message))
-                Task.Run(Function() _TraktAPI_TV.RefreshAuthorization())
-                logger.Error("[Tracktv_Data] [Scraper_TVEpisode] [Abort] API error")
-            End If
-        End If
-
-        logger.Trace("[Tracktv_Data] [Scraper_TVEpisode] [Done]")
-        Return New Interfaces.ModuleResult_Data_TVEpisode With {.Result = nTVEpisode}
+        Return ScrapeTVEpisode(oDBElement, ScrapeOptions, Nothing)
     End Function
-    ''' <summary>
-    '''  Scrape season details from Trakttv
-    ''' </summary>
-    ''' <param name="oDBElement">TV Season to be scraped as ByRef to use existing data for identifing tv show and to fill with IMDB/TMDB/TVDB ID for next scraper</param>
-    ''' <param name="ScrapeOptions">What kind of data is being requested from the scrape(global scraper settings)</param>
-    ''' <returns>Database.DBElement Object (nMovie) which contains the scraped data</returns>
-    ''' <remarks></remarks>
+
+    Public Function ScrapeTVEpisode(ByRef item As Database.DBElement, options As Structures.ScrapeOptions,
+                                    cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_TVEpisode Implements Interfaces.CancellableTVMetadataProvider.ScrapeTVEpisode
+        Dim filtered = Functions.ScrapeOptionsAndAlso(options, ConfigScrapeOptions_TV)
+        If Not (filtered.bEpisodeRating OrElse filtered.bEpisodeUserRating) Then Return New Interfaces.ModuleResult_Data_TVEpisode
+        Dim candidate = item
+        Dim result = RunMetadata("episode", Function(token) _TraktAPI_TV.GetEpisode(candidate, filtered, token), cancellationPending)
+        Return New Interfaces.ModuleResult_Data_TVEpisode With {.Result = result.Value, .Cancelled = result.Cancelled, .RetrievalFailed = result.Failed}
+    End Function
+
     Public Function Scraper_TVSeason(ByRef oDBElement As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_TVSeason Implements Interfaces.ScraperModule_Data_TV.Scraper_TVSeason
-        Return New Interfaces.ModuleResult_Data_TVSeason With {.Result = Nothing}
+        Return ScrapeTVSeason(oDBElement, ScrapeOptions, Nothing)
+    End Function
+
+    Public Function ScrapeTVSeason(ByRef item As Database.DBElement, options As Structures.ScrapeOptions,
+                                   cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_TVSeason Implements Interfaces.CancellableTVMetadataProvider.ScrapeTVSeason
+        Return New Interfaces.ModuleResult_Data_TVSeason
+    End Function
+
+    Private Shared Function RunMetadata(Of T)(operation As String, retrieve As Func(Of CancellationToken, Task(Of T)),
+                                              cancellationPending As Func(Of Boolean)) As (Value As T, Cancelled As Boolean, Failed As Boolean)
+        If If(cancellationPending?.Invoke(), False) Then Return (Nothing, True, False)
+        Using cancellation As New CancellationTokenSource()
+            Try
+                Dim pending = Task.Run(Function() retrieve(cancellation.Token))
+                While Task.WaitAny({pending}, 50) = -1
+                    If If(cancellationPending?.Invoke(), False) Then cancellation.Cancel()
+                End While
+                If cancellation.IsCancellationRequested OrElse If(cancellationPending?.Invoke(), False) Then Return (Nothing, True, False)
+                Return (pending.GetAwaiter().GetResult(), False, False)
+            Catch ex As Exception
+                If cancellation.IsCancellationRequested OrElse If(cancellationPending?.Invoke(), False) Then Return (Nothing, True, False)
+                clsAPITrakt.LogFailure(operation, ex)
+                Return (Nothing, False, True)
+            End Try
+        End Using
     End Function
 
     Function GetMovieStudio(ByRef DBMovie As Database.DBElement, ByRef studio As List(Of String)) As Interfaces.ModuleResult Implements Interfaces.ScraperModule_Data_Movie.GetMovieStudio

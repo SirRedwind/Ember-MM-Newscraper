@@ -1,4 +1,4 @@
-﻿' ################################################################################
+' ################################################################################
 ' #                             EMBER MEDIA MANAGER                              #
 ' ################################################################################
 ' ################################################################################
@@ -19,359 +19,490 @@
 ' ################################################################################
 
 Imports EmberAPI
+Imports Newtonsoft.Json
+Imports Newtonsoft.Json.Linq
 Imports NLog
-Imports TraktNet
-Imports TraktNet.Objects.Authentication
+Imports System.Net
+Imports System.Threading
 Imports System.Threading.Tasks
+Imports TraktNet
+Imports TraktNet.Enums
+Imports TraktNet.Exceptions
+Imports TraktNet.Objects.Authentication
+Imports TraktNet.Objects.Basic
+Imports TraktNet.Objects.Get.Ratings
+Imports TraktNet.Requests.Parameters
 
 Public Class clsAPITrakt
 
-#Region "Fields"
+    Private Shared ReadOnly Logger As Logger = LogManager.GetCurrentClassLogger()
+    Private ReadOnly _requestTimeout As TimeSpan
+    Private ReadOnly _episodeBudget As TimeSpan
+    Private ReadOnly _refreshLock As New SemaphoreSlim(1)
+    Private _publicClient As TraktClient
+    Private _userClient As TraktClient
+    Private _authorizing As Integer
+    Private _reauthorizationRequired As Boolean
 
-    Shared logger As Logger = LogManager.GetCurrentClassLogger()
-    Private _client As TraktClient
+    Public Sub New()
+        Me.New(TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(30))
+    End Sub
 
-#End Region 'Fields
-
-#Region "Properties"
-
-    ReadOnly Property AccessToken() As String
-        Get
-            Return _client.Authorization.AccessToken
-        End Get
-    End Property
-
-    ReadOnly Property Created() As Date
-        Get
-            Return _client.Authorization.CreatedAt
-        End Get
-    End Property
-
-    ReadOnly Property ExpiresInSeconds() As UInteger
-        Get
-            Return _client.Authorization.ExpiresInSeconds
-        End Get
-    End Property
-
-    ReadOnly Property RefreshToken() As String
-        Get
-            Return _client.Authorization.RefreshToken
-        End Get
-    End Property
-
-
-#End Region 'Properties
-
-#Region "Events"
+    Friend Sub New(requestTimeout As TimeSpan, episodeBudget As TimeSpan)
+        _requestTimeout = requestTimeout
+        _episodeBudget = episodeBudget
+    End Sub
 
     Public Event NewTokenCreated()
 
-#End Region 'Events 
+    Public ReadOnly Property AccessToken As String
+        Get
+            Return _userClient.Authorization.AccessToken
+        End Get
+    End Property
 
-#Region "Methods"
+    Public ReadOnly Property Created As Date
+        Get
+            Return _userClient.Authorization.CreatedAt
+        End Get
+    End Property
 
-    Public Async Function CheckConnection() As Task(Of Boolean)
-        Dim bGetError As Boolean
+    Public ReadOnly Property ExpiresInSeconds As UInteger
+        Get
+            Return _userClient.Authorization.ExpiresInSeconds
+        End Get
+    End Property
+
+    Public ReadOnly Property RefreshToken As String
+        Get
+            Return _userClient.Authorization.RefreshToken
+        End Get
+    End Property
+
+    Friend Sub Configure(settings As Addon.AddonSettings, clientId As String, clientSecret As String)
+        If _publicClient IsNot Nothing Then Return
+        Dim transport As New TraktHttpClientProvider(_requestTimeout)
+        ConfigureClients(settings, New TraktClient(clientId, transport), New TraktClient(clientId, clientSecret, transport))
+    End Sub
+
+    Friend Sub ConfigureClients(settings As Addon.AddonSettings, publicClient As TraktClient, userClient As TraktClient)
+        Dim created As Long
+        Dim expires As UInteger
+        userClient.Authorization = TraktAuthorization.CreateWith(settings.APIAccessToken, settings.APIRefreshToken)
+        If Long.TryParse(settings.APICreated, created) AndAlso created > 0 AndAlso created <= 253402300799L AndAlso
+            UInteger.TryParse(settings.APIExpiresInSeconds, expires) AndAlso expires > 0 Then
+            Dim createdUtc = DateTimeOffset.FromUnixTimeSeconds(created).UtcDateTime
+            If (DateTime.MaxValue - createdUtc).TotalSeconds >= expires Then
+                userClient.Authorization = TraktAuthorization.CreateWith(createdUtc, expires, settings.APIAccessToken, settings.APIRefreshToken)
+            End If
+        End If
+        _userClient = userClient
+        _publicClient = publicClient
+    End Sub
+
+    Friend Sub OfferAuthorization()
+        Dim client = _userClient
+        If client Is Nothing OrElse (Not _reauthorizationRequired AndAlso
+            (client.IsValidForUseWithAuthorization OrElse client.Authorization.IsRefreshPossible)) Then Return
+        If Interlocked.CompareExchange(_authorizing, 1, 0) <> 0 Then Return
+
+        ' Device authorization runs separately from metadata and public requests.
+        Task.Run(Async Function()
+                     Try
+                         Dim started = Stopwatch.StartNew()
+                         Dim device = (Await Request(Function(token) client.Authentication.GenerateDeviceAsync(token), CancellationToken.None).ConfigureAwait(False))?.Value
+                         Dim verification As Uri = Nothing
+                         If device Is Nothing OrElse String.IsNullOrWhiteSpace(device.UserCode) OrElse device.IntervalInSeconds = 0 OrElse
+                             Not Uri.TryCreate(device.VerificationUrl, UriKind.Absolute, verification) OrElse
+                             verification.Scheme <> Uri.UriSchemeHttps OrElse Not verification.IsDefaultPort OrElse
+                             verification.Host <> "auth.trakt.tv" Then Return
+
+                         Using dialog As New frmAuthorize
+                             If dialog.ShowDeviceCode(verification, device.UserCode) <> DialogResult.OK Then Return
+                         End Using
+
+                         Dim remaining = TimeSpan.FromSeconds(device.ExpiresInSeconds) - started.Elapsed
+                         If remaining <= TimeSpan.Zero Then Return
+                         Using expiry As New CancellationTokenSource(remaining)
+                             Dim response = Await client.Authentication.PollForAuthorizationAsync(device, expiry.Token).ConfigureAwait(False)
+                             If client Is _userClient AndAlso response?.Value?.IsValid = True Then
+                                 _reauthorizationRequired = False
+                                 RaiseEvent NewTokenCreated()
+                                 Logger.Info("Trakt device authorization succeeded.")
+                             End If
+                         End Using
+                     Catch ex As Exception
+                         LogFailure("device authorization", ex)
+                     Finally
+                         Interlocked.Exchange(_authorizing, 0)
+                     End Try
+                 End Function)
+    End Sub
+
+    Private Async Function Request(Of T)(operation As Func(Of CancellationToken, Task(Of T)), token As CancellationToken) As Task(Of T)
+        Using deadline = CancellationTokenSource.CreateLinkedTokenSource(token)
+            deadline.CancelAfter(_requestTimeout)
+            Try
+                deadline.Token.ThrowIfCancellationRequested()
+                Dim value = Await operation(deadline.Token).ConfigureAwait(False)
+                deadline.Token.ThrowIfCancellationRequested()
+                Return value
+            Catch ex As OperationCanceledException When Not token.IsCancellationRequested AndAlso deadline.IsCancellationRequested
+                Throw New TimeoutException("Trakt request exceeded its deadline.", ex)
+            End Try
+        End Using
+    End Function
+
+    Private Class PersonalRatingsAttempt
+        Public RefreshUsed As Boolean
+    End Class
+
+    Private Shared Function IsAuthenticationFailure(ex As TraktException) As Boolean
+        Return TypeOf ex Is TraktAuthorizationException OrElse ex.StatusCode = HttpStatusCode.Unauthorized
+    End Function
+
+    Private Shared Function IsInvalidGrant(ex As TraktException) As Boolean
+        If ex.StatusCode <> HttpStatusCode.BadRequest OrElse String.IsNullOrWhiteSpace(ex.Response) Then Return False
         Try
-            Dim authorizationcheck = Await Task.Run(Function() _client.Authentication.CheckIfAuthorizationIsExpiredOrWasRevokedAsync(True))
-            If authorizationcheck.First AndAlso authorizationcheck.Second IsNot Nothing Then
-                _client.Authorization = authorizationcheck.Second.Value
-                RaiseEvent NewTokenCreated()
-            ElseIf authorizationcheck.First OrElse _client.Authorization.IsExpired OrElse Not _client.Authorization.IsValid Then
-                Await CreateAPI(New Addon.AddonSettings, _client.ClientId, _client.ClientSecret)
-            End If
-        Catch ex As Exception
-            bGetError = True
+            Dim errorCode = JObject.Parse(ex.Response)("error")
+            Return errorCode IsNot Nothing AndAlso errorCode.Type = JTokenType.String AndAlso
+                String.Equals(errorCode.Value(Of String)(), "invalid_grant", StringComparison.Ordinal)
+        Catch exJson As JsonException
+            Return False
         End Try
-        If bGetError Then
-            Await CreateAPI(New Addon.AddonSettings, _client.ClientId, _client.ClientSecret)
-        End If
-        Return Not _client.Authorization.IsExpired AndAlso _client.Authorization.IsValid
     End Function
 
-    Public Async Function CreateAPI(ByVal tAddonSettings As Addon.AddonSettings, ByVal clientId As String, ByVal clientSecret As String) As Task
-        'Default lifetime of an AccessToken is 90 days. So we set the default CreatedAt age to 91 days to get shure that the default value is to old and a new AccessToken has to be created.
-        Dim dCreatedAt As Date = Date.Today.AddDays(-91)
-        Dim iCreatedAt As Long = 0
-        Dim iExpiresIn As Integer = 0
+    Private Async Function RefreshOnce(client As TraktClient, previous As ITraktAuthorization,
+                                       attempt As PersonalRatingsAttempt, kind As TraktRatingsItemType,
+                                       token As CancellationToken) As Task(Of Boolean)
+        If attempt.RefreshUsed Then Return False
+        attempt.RefreshUsed = True
+        Return Await Request(Async Function(refreshToken)
+                                 Await _refreshLock.WaitAsync(refreshToken).ConfigureAwait(False)
+                                 Try
+                                     If client IsNot _userClient Then Return False
+                                     If client.Authorization IsNot previous AndAlso client.IsValidForUseWithAuthorization Then Return True
+                                     If _reauthorizationRequired Then Return False
+                                     If Not client.Authorization.IsRefreshPossible Then
+                                         _reauthorizationRequired = True
+                                         Logger.Warn("Trakt {0} personal ratings require account authorization.", kind)
+                                         Return False
+                                     End If
+                                     Try
+                                         Dim response = Await client.Authentication.RefreshAuthorizationAsync(refreshToken).ConfigureAwait(False)
+                                         If response?.Value?.IsValid = True Then
+                                             ' A completed exchange consumes the old refresh token even if the scrape is cancelled.
+                                             client.Authorization = response.Value
+                                             _reauthorizationRequired = False
+                                             RaiseEvent NewTokenCreated()
+                                             Logger.Trace("Trakt OAuth refresh succeeded for {0} personal ratings.", kind)
+                                             Return True
+                                         End If
+                                         Logger.Warn("Trakt OAuth refresh returned no usable authorization for {0} personal ratings.", kind)
+                                         Return False
+                                     Catch ex As TraktException When IsInvalidGrant(ex)
+                                         _reauthorizationRequired = True
+                                         Logger.Warn("Trakt OAuth refresh rejected the saved grant for {0} personal ratings (HTTP 400, invalid_grant). Reauthorize in Trakttv settings.", kind)
+                                         Return False
+                                     End Try
+                                 Finally
+                                     _refreshLock.Release()
+                                 End Try
+                             End Function, token).ConfigureAwait(False)
+    End Function
 
-        Integer.TryParse(tAddonSettings.APIExpiresInSeconds, iExpiresIn)
-        If Long.TryParse(tAddonSettings.APICreated, iCreatedAt) Then
-            dCreatedAt = Functions.ConvertFromUnixTimestamp(iCreatedAt)
-        End If
+    Private Async Function ReadPersonalRatings(kind As TraktRatingsItemType, attempt As PersonalRatingsAttempt,
+                                               token As CancellationToken) As Task(Of List(Of ITraktRatingsItem))
+        Dim client = _userClient
+        If client Is Nothing OrElse _reauthorizationRequired Then Return Nothing
 
-        _client = New TraktClient(clientId, clientSecret) With {
-            .Authorization = TraktAuthorization.CreateWith(tAddonSettings.APIAccessToken, tAddonSettings.APIRefreshToken)
-        }
-
-        If Not _client.IsValidForUseWithAuthorization Then
-            If _client.Authorization.IsRefreshPossible Then
-                Await RefreshAuthorization()
+        Try
+            If Not client.IsValidForUseWithAuthorization Then
+                If Not Await TryRefreshForRatings(client, client.Authorization, attempt, kind, token).ConfigureAwait(False) Then Return Nothing
             End If
-        End If
 
-        If Not _client.IsValidForUseWithAuthorization Then
+            Dim previous = client.Authorization
             Try
-                Dim strActivationURL = _client.Authentication.CreateAuthorizationUrl()
-                Using dAuthorize As New frmAuthorize
-                    If dAuthorize.ShowDialog(strActivationURL) = DialogResult.OK Then
-                        Await _client.Authentication.GetAuthorizationAsync(dAuthorize.Result)
-                        If _client.IsValidForUseWithAuthorization Then
-                            RaiseEvent NewTokenCreated()
-                        End If
-                    End If
-                End Using
-            Catch ex As Exception
-                logger.Error(ex, New StackFrame().GetMethod().Name)
+                Return Await ReadPersonalPages(client, kind, token).ConfigureAwait(False)
+            Catch ex As TraktException When IsAuthenticationFailure(ex)
+                If attempt.RefreshUsed Then
+                    If client.Authorization Is previous Then _reauthorizationRequired = True
+                    Throw
+                End If
             End Try
-        End If
-    End Function
-
-    Public Async Function RefreshAuthorization() As Task(Of Boolean)
-        If _client.Authorization.IsRefreshPossible Then
-            Dim bGetError As Boolean
+            If Not Await TryRefreshForRatings(client, previous, attempt, kind, token).ConfigureAwait(False) Then Return Nothing
+            previous = client.Authorization
             Try
-                Dim authorization = Task.Run(Function() _client.Authentication.RefreshAuthorizationAsync)
-                If authorization.Result.Value.IsValid Then
-                    _client.Authorization = authorization.Result.Value
-                    RaiseEvent NewTokenCreated()
-                    Return True
-                End If
-            Catch ex As Exception
-                logger.Error(ex, New StackFrame().GetMethod().Name)
-                bGetError = True
+                Return Await ReadPersonalPages(client, kind, token).ConfigureAwait(False)
+            Catch ex As TraktException When IsAuthenticationFailure(ex)
+                If client.Authorization Is previous Then _reauthorizationRequired = True
+                Throw
             End Try
-            If bGetError Then
-                Await CreateAPI(New Addon.AddonSettings, _client.ClientId, _client.ClientSecret)
-            End If
-        Else
-            Await CreateAPI(New Addon.AddonSettings, String.Empty, String.Empty)
-        End If
-        Return False
-    End Function
-
-    Public Async Function GetID_Trakt(ByVal tDBElement As Database.DBElement, Optional bForceTVShowID As Boolean = False) As Task(Of UInteger)
-        Dim nSearchResults As Responses.TraktPagedResponse(Of Objects.Basic.ITraktSearchResult) = Nothing
-        Dim nContentType As Enums.ContentType = If(bForceTVShowID, Enums.ContentType.TVShow, tDBElement.ContentType)
-
-        If _client IsNot Nothing Then
-            Select Case nContentType
-                Case Enums.ContentType.Movie
-                    'search by IMDB ID
-                    If tDBElement.Movie.UniqueIDs.IMDbIdSpecified Then
-                        nSearchResults = Await _client.Search.GetIdLookupResultsAsync(TraktNet.Enums.TraktSearchIdType.ImDB, tDBElement.Movie.UniqueIDs.IMDbId, TraktNet.Enums.TraktSearchResultType.Movie)
-                        'If nSearchResults.Exception IsNot Nothing Then Return 0
-                    End If
-                    'search by TMDB ID
-                    If (nSearchResults Is Nothing OrElse nSearchResults.ItemCount = 0) AndAlso tDBElement.Movie.UniqueIDs.TMDbIdSpecified Then
-                        nSearchResults = Await _client.Search.GetIdLookupResultsAsync(TraktNet.Enums.TraktSearchIdType.TmDB, tDBElement.Movie.UniqueIDs.TMDbId.ToString, TraktNet.Enums.TraktSearchResultType.Movie)
-                        'If nSearchResults.Exception IsNot Nothing Then Return 0
-                    End If
-                    If nSearchResults IsNot Nothing AndAlso nSearchResults.ItemCount = 1 AndAlso nSearchResults(0).Movie IsNot Nothing Then
-                        Return nSearchResults(0).Movie.Ids.Trakt
-                    Else
-                        logger.Info(String.Format("[GetID_Trakt] Could not scrape TraktID from trakt.tv! IMDB: {0} / TMDB: {1}", tDBElement.Movie.UniqueIDs.IMDbId, tDBElement.Movie.UniqueIDs.TMDbId.ToString))
-                    End If
-                Case Enums.ContentType.TVEpisode
-                    'search by TVDB ID
-                    If tDBElement.TVEpisode.UniqueIDs.TVDbIdSpecified Then
-                        nSearchResults = Await _client.Search.GetIdLookupResultsAsync(TraktNet.Enums.TraktSearchIdType.TvDB, tDBElement.TVEpisode.UniqueIDs.TVDbId.ToString, TraktNet.Enums.TraktSearchResultType.Episode)
-                        'If nSearchResults.Exception IsNot Nothing Then Return 0
-                    End If
-                    'search by IMDB ID
-                    If (nSearchResults Is Nothing OrElse nSearchResults.ItemCount = 0) AndAlso tDBElement.TVEpisode.UniqueIDs.IMDbIdSpecified Then
-                        nSearchResults = Await _client.Search.GetIdLookupResultsAsync(TraktNet.Enums.TraktSearchIdType.ImDB, tDBElement.TVEpisode.UniqueIDs.IMDbId, TraktNet.Enums.TraktSearchResultType.Episode)
-                        'If nSearchResults.Exception IsNot Nothing Then Return 0
-                    End If
-                    'search by TMDB ID
-                    If (nSearchResults Is Nothing OrElse nSearchResults.ItemCount = 0) AndAlso tDBElement.TVEpisode.UniqueIDs.TMDbIdSpecified Then
-                        nSearchResults = Await _client.Search.GetIdLookupResultsAsync(TraktNet.Enums.TraktSearchIdType.TmDB, tDBElement.TVEpisode.UniqueIDs.TMDbId.ToString, TraktNet.Enums.TraktSearchResultType.Episode)
-                        'If nSearchResults.Exception IsNot Nothing Then Return 0
-                    End If
-                    If nSearchResults IsNot Nothing AndAlso nSearchResults.ItemCount = 1 AndAlso nSearchResults(0).Episode IsNot Nothing Then
-                        Return nSearchResults(0).Episode.Ids.Trakt
-                    Else
-                        logger.Info(String.Format("[GetID_Trakt] Could not scrape TraktID from trakt.tv! TVDB: {0} / IMDB: {1} / TMDB: {2}", tDBElement.TVEpisode.UniqueIDs.TVDbId, tDBElement.TVEpisode.UniqueIDs.IMDbId, tDBElement.TVEpisode.UniqueIDs.TMDbId))
-                    End If
-                Case Enums.ContentType.TVShow
-                    'search by TVDB ID
-                    If tDBElement.TVShow.UniqueIDs.TVDbIdSpecified Then
-                        nSearchResults = Await _client.Search.GetIdLookupResultsAsync(TraktNet.Enums.TraktSearchIdType.TvDB, tDBElement.TVShow.UniqueIDs.TVDbId.ToString, TraktNet.Enums.TraktSearchResultType.Show)
-                        'If nSearchResults.Exception IsNot Nothing Then Return 0
-                    End If
-                    'search by IMDB ID
-                    If (nSearchResults Is Nothing OrElse nSearchResults.ItemCount = 0) AndAlso tDBElement.TVShow.UniqueIDs.IMDbIdSpecified Then
-                        nSearchResults = Await _client.Search.GetIdLookupResultsAsync(TraktNet.Enums.TraktSearchIdType.ImDB, tDBElement.TVShow.UniqueIDs.IMDbId, TraktNet.Enums.TraktSearchResultType.Show)
-                        'If nSearchResults.Exception IsNot Nothing Then Return 0
-                    End If
-                    'search by TMDB ID
-                    If (nSearchResults Is Nothing OrElse nSearchResults.ItemCount = 0) AndAlso tDBElement.TVShow.UniqueIDs.TMDbIdSpecified Then
-                        nSearchResults = Await _client.Search.GetIdLookupResultsAsync(TraktNet.Enums.TraktSearchIdType.TmDB, tDBElement.TVShow.UniqueIDs.TMDbId.ToString, TraktNet.Enums.TraktSearchResultType.Show)
-                        'If nSearchResults.Exception IsNot Nothing Then Return 0
-                    End If
-                    If nSearchResults IsNot Nothing AndAlso nSearchResults.ItemCount = 1 AndAlso nSearchResults(0).Show IsNot Nothing Then
-                        Return nSearchResults(0).Show.Ids.Trakt
-                    Else
-                        logger.Info(String.Format("[GetID_Trakt] Could not scrape TraktID from trakt.tv! TVDB: {0} / IMDB: {1} / TMDB: {2}", tDBElement.TVShow.UniqueIDs.TVDbId, tDBElement.TVShow.UniqueIDs.IMDbId, tDBElement.TVShow.UniqueIDs.TMDbId))
-                    End If
-            End Select
-        End If
-
-        Return 0
-    End Function
-
-    Public Async Function GetInfo_Movie(ByVal uintTraktID As Task(Of UInteger), ByVal tFilteredOptions As Structures.ScrapeOptions) As Task(Of MediaContainers.Movie)
-        If uintTraktID.Result = 0 Then Return Nothing
-
-        Dim nMovie As New MediaContainers.Movie With {.Scrapersource = "Trakt.tv"}
-
-        If _client IsNot Nothing Then
-            'Rating
-            If tFilteredOptions.bMainRating Then
-                Dim nGlobalRating = Await _client.Movies.GetMovieRatingsAsync(CStr(uintTraktID.Result))
-                If nGlobalRating IsNot Nothing AndAlso nGlobalRating.Value.Rating IsNot Nothing AndAlso nGlobalRating.Value.Votes IsNot Nothing Then
-                    nMovie.Ratings.Add(New MediaContainers.RatingDetails With {
-                                       .Max = 10,
-                                       .Type = "trakt",
-                                       .Value = Math.Round(nGlobalRating.Value.Rating.Value, 1),
-                                       .Votes = CInt(nGlobalRating.Value.Votes)
-                                       })
-                End If
-            End If
-
-            'UserRating
-            If tFilteredOptions.bMainUserRating Then
-                Dim bCheck = CheckConnection()
-                If bCheck.Result Then
-                    Dim nPersonalRatedMovies = Await _client.Sync.GetRatingsAsync(TraktNet.Enums.TraktRatingsItemType.Movie)
-                    If nPersonalRatedMovies IsNot Nothing AndAlso nPersonalRatedMovies.Count > 0 Then
-                        Dim tMovie = nPersonalRatedMovies.FirstOrDefault(Function(f) f.Movie.Ids.Trakt = uintTraktID.Result)
-                        If tMovie IsNot Nothing Then
-                            nMovie.UserRating = CInt(tMovie.Rating)
-                        End If
-                    End If
-                End If
-            End If
-        End If
-
-        Return nMovie
-    End Function
-
-    Public Async Function GetInfo_TVEpisode(ByVal uintTVShowTraktID As Task(Of UInteger),
-                                            ByVal intSeason As Integer,
-                                            ByVal intEpisode As Integer,
-                                            ByVal tFilteredOptions As Structures.ScrapeOptions,
-                                            Optional ByVal tPersonalRatedTVEpisodes As IEnumerable(Of Objects.Get.Ratings.ITraktRatingsItem) = Nothing) As Task(Of MediaContainers.EpisodeDetails)
-        If uintTVShowTraktID.Result = 0 Then Return Nothing
-
-        Dim uintSeason As UInteger
-        Dim uintEpisode As UInteger
-
-        If Not UInteger.TryParse(intEpisode.ToString, uintEpisode) OrElse Not UInteger.TryParse(intSeason.ToString, uintSeason) Then
+        Catch ex As Exception When Not token.IsCancellationRequested
+            LogFailure(kind.ToString() & " personal ratings read", ex)
             Return Nothing
-        End If
-
-        Dim nTVEpisode As New MediaContainers.EpisodeDetails With {.Scrapersource = "Trakt.tv", .Episode = intEpisode, .Season = intSeason}
-
-        If _client IsNot Nothing Then
-            'Rating
-            If tFilteredOptions.bEpisodeRating Then
-                Dim nGlobalRating = Await _client.Episodes.GetEpisodeRatingsAsync(CStr(uintTVShowTraktID.Result), uintSeason, uintEpisode)
-                If nGlobalRating IsNot Nothing AndAlso nGlobalRating.Value.Rating IsNot Nothing AndAlso nGlobalRating.Value.Votes IsNot Nothing Then
-                    nTVEpisode.Ratings.Add(New MediaContainers.RatingDetails With {
-                                           .Max = 10,
-                                           .Type = "trakt",
-                                           .Value = Math.Round(nGlobalRating.Value.Rating.Value, 1),
-                                           .Votes = CInt(nGlobalRating.Value.Votes)
-                                           })
-                End If
-            End If
-
-            'UserRating
-            If tFilteredOptions.bEpisodeUserRating Then
-                Dim nPersonalRatedTVEpisodes = tPersonalRatedTVEpisodes
-                If nPersonalRatedTVEpisodes Is Nothing Then
-                    Dim bCheck = CheckConnection()
-                    If bCheck.Result Then
-                        nPersonalRatedTVEpisodes = Await _client.Sync.GetRatingsAsync(TraktNet.Enums.TraktRatingsItemType.Episode)
-                    End If
-                End If
-                If nPersonalRatedTVEpisodes IsNot Nothing AndAlso nPersonalRatedTVEpisodes.Count > 0 Then
-                    Dim tTVEpisode = nPersonalRatedTVEpisodes.FirstOrDefault(Function(f) f.Show.Ids.Trakt = uintTVShowTraktID.Result AndAlso
-                                                                                 f.Episode.Number IsNot Nothing AndAlso
-                                                                                 CInt(f.Episode.Number) = intEpisode AndAlso
-                                                                                 f.Episode.SeasonNumber IsNot Nothing AndAlso
-                                                                                 CInt(f.Episode.SeasonNumber) = intSeason)
-                    If tTVEpisode IsNot Nothing Then
-                        nTVEpisode.UserRating = CInt(tTVEpisode.Rating)
-                    End If
-                End If
-            End If
-        End If
-
-        Return nTVEpisode
+        End Try
     End Function
 
-    Public Async Function GetInfo_TVShow(ByVal uintTraktID As Task(Of UInteger), ByVal FilteredOptions As Structures.ScrapeOptions, ByVal tScrapeModifiers As Structures.ScrapeModifiers, ByVal lstEpisodes As List(Of Database.DBElement)) As Task(Of MediaContainers.TVShow)
-        If uintTraktID.Result = 0 Then Return Nothing
-
-        Dim nTVShow As New MediaContainers.TVShow With {.Scrapersource = "Trakt.tv"}
-
-        If _client IsNot Nothing Then
-            'Rating
-            If FilteredOptions.bMainRating Then
-                Dim nGlobalRating = Await _client.Shows.GetShowRatingsAsync(CStr(uintTraktID.Result))
-                If nGlobalRating IsNot Nothing AndAlso nGlobalRating.Value.Rating IsNot Nothing AndAlso nGlobalRating.Value.Votes IsNot Nothing Then
-                    nTVShow.Ratings.Add(New MediaContainers.RatingDetails With {
-                                        .Max = 10,
-                                        .Type = "trakt",
-                                        .Value = Math.Round(nGlobalRating.Value.Rating.Value, 1),
-                                        .Votes = CInt(nGlobalRating.Value.Votes)
-                                        })
-                End If
-            End If
-
-            'UserRating
-            If FilteredOptions.bMainUserRating Then
-                Dim bCheck = CheckConnection()
-                If bCheck.Result Then
-                    Dim nPersonalRatedTVShows = Await _client.Sync.GetRatingsAsync(TraktNet.Enums.TraktRatingsItemType.Show)
-                    If nPersonalRatedTVShows IsNot Nothing AndAlso nPersonalRatedTVShows.Count > 0 Then
-                        Dim tTVShow = nPersonalRatedTVShows.FirstOrDefault(Function(f) f.Show.Ids.Trakt = uintTraktID.Result)
-                        If tTVShow IsNot Nothing Then
-                            nTVShow.UserRating = CInt(tTVShow.Rating)
-                        End If
-                    End If
-                End If
-            End If
-
-            'Episodes
-            If tScrapeModifiers.withEpisodes AndAlso lstEpisodes.Count > 0 AndAlso (FilteredOptions.bEpisodeRating OrElse FilteredOptions.bEpisodeUserRating) Then
-                'looks like there is no way to get all episodes for a tv show. so we scrape only local existing episodes
-                'reduce the API call and get all rated episodes before
-                Dim nPersonalRatedTVEpisodes As IEnumerable(Of Objects.Get.Ratings.ITraktRatingsItem) = Nothing
-                If FilteredOptions.bEpisodeUserRating Then
-                    Dim bCheck = CheckConnection()
-                    If bCheck.Result Then
-                        nPersonalRatedTVEpisodes = Await _client.Sync.GetRatingsAsync(TraktNet.Enums.TraktRatingsItemType.Episode)
-                    End If
-                End If
-                For Each nDBElement As Database.DBElement In lstEpisodes
-                    Try
-                        Dim nEpisode As MediaContainers.EpisodeDetails = Await GetInfo_TVEpisode(uintTraktID, nDBElement.TVEpisode.Season, nDBElement.TVEpisode.Episode, FilteredOptions, nPersonalRatedTVEpisodes)
-                        If nEpisode IsNot Nothing Then
-                            nTVShow.KnownEpisodes.Add(nEpisode)
-                        End If
-                    Catch ex As Exception
-                        logger.Info(String.Format("[TrakttvScraper] [GetInfo_TVShow] S{0}E{1}: {2}", nDBElement.TVEpisode.Season, nDBElement.TVEpisode.Episode, ex.Message))
-                    End Try
-                Next
-            End If
-        End If
-
-        Return nTVShow
+    Private Async Function TryRefreshForRatings(client As TraktClient, previous As ITraktAuthorization,
+                                                attempt As PersonalRatingsAttempt, kind As TraktRatingsItemType,
+                                                token As CancellationToken) As Task(Of Boolean)
+        Try
+            Return Await RefreshOnce(client, previous, attempt, kind, token).ConfigureAwait(False)
+        Catch ex As Exception When Not token.IsCancellationRequested
+            LogFailure("OAuth refresh for " & kind.ToString() & " personal ratings", ex)
+            Return False
+        End Try
     End Function
 
-#End Region 'Methods
+    Private Async Function ReadPersonalPages(client As TraktClient, kind As TraktRatingsItemType,
+                                             token As CancellationToken) As Task(Of List(Of ITraktRatingsItem))
+        Using budget = CancellationTokenSource.CreateLinkedTokenSource(token)
+            budget.CancelAfter(_requestTimeout)
+            Dim items As New List(Of ITraktRatingsItem)
+            Dim page As UInteger = 1
+            Do
+                Dim response = Await Request(Function(ct) client.Sync.GetRatingsAsync(kind, pagedParameters:=New TraktPagedParameters(page, 100UI),
+                                                                                       cancellationToken:=ct), budget.Token).ConfigureAwait(False)
+                If response Is Nothing Then Return Nothing
+                items.AddRange(response)
+                If page >= response.PageCount.GetValueOrDefault(1UI) Then Return items
+                page += 1UI
+            Loop
+        End Using
+    End Function
+
+    Private Async Function Lookup(kind As TraktSearchResultType, idType As TraktSearchIdType, id As String,
+                                  token As CancellationToken) As Task(Of Responses.TraktPagedResponse(Of ITraktSearchResult))
+        Try
+            Return Await Request(Function(ct) _publicClient.Search.GetIdLookupResultsAsync(idType, id, kind, cancellationToken:=ct), token).ConfigureAwait(False)
+        Catch ex As TraktException When ex.StatusCode = HttpStatusCode.NotFound
+            Return Nothing
+        End Try
+    End Function
+
+    Private Async Function Resolve(kind As TraktSearchResultType, ids As MediaContainers.UniqueidContainer,
+                                   token As CancellationToken) As Task(Of ITraktSearchResult)
+        Dim keys As New List(Of (Kind As TraktSearchIdType, Id As String))
+        If kind <> TraktSearchResultType.Movie AndAlso ids.TVDbIdSpecified Then keys.Add((TraktSearchIdType.TvDB, ids.TVDbId.ToString()))
+        If ids.IMDbIdSpecified Then keys.Add((TraktSearchIdType.ImDB, ids.IMDbId))
+        If ids.TMDbIdSpecified Then keys.Add((TraktSearchIdType.TmDB, ids.TMDbId.ToString()))
+        For Each key In keys
+            Dim matches = Await Lookup(kind, key.Kind, key.Id, token).ConfigureAwait(False)
+            If matches Is Nothing OrElse matches.Count = 0 Then Continue For
+            If matches.Count = 1 AndAlso matches.PageCount.GetValueOrDefault(1UI) = 1UI Then Return matches(0)
+            ' Keep ambiguous ID matches out of the library.
+            Return Nothing
+        Next
+        Return Nothing
+    End Function
+
+    Private Shared Function Rating(value As Double?, votes As Integer?) As MediaContainers.RatingDetails
+        If Not value.HasValue OrElse Not votes.HasValue OrElse votes.Value < 0 Then Return Nothing
+        Return New MediaContainers.RatingDetails With {.Max = 10, .Type = "trakt", .Value = Math.Round(value.Value, 1), .Votes = votes.Value}
+    End Function
+
+    Friend Async Function GetMovie(item As Database.DBElement, options As Structures.ScrapeOptions,
+                                   token As CancellationToken) As Task(Of MediaContainers.Movie)
+        If _publicClient Is Nothing Then Return Nothing
+        Dim match = Await Resolve(TraktSearchResultType.Movie, item.Movie.UniqueIDs, token).ConfigureAwait(False)
+        Dim id = If(match?.Movie?.Ids?.Trakt, 0UI)
+        If id = 0UI Then Return Nothing
+        Dim movie As New MediaContainers.Movie With {.Scrapersource = "Trakt.tv"}
+        Dim failed As Exception = Nothing
+        If options.bMainRating Then
+            Try
+                Dim response = Await Request(Function(ct) _publicClient.Movies.GetMovieRatingsAsync(id.ToString(), ct), token).ConfigureAwait(False)
+                Dim community = Rating(response?.Value?.Rating, response?.Value?.Votes)
+                If community IsNot Nothing Then
+                    movie.Ratings.Add(community)
+                    LogPublicRating("movie", community)
+                End If
+            Catch ex As Exception When Not token.IsCancellationRequested
+                failed = ex
+            End Try
+        End If
+        If options.bMainUserRating Then
+            Dim personal = Await ReadPersonalRatings(TraktRatingsItemType.Movie, New PersonalRatingsAttempt, token).ConfigureAwait(False)
+            movie.UserRating = If(personal?.FirstOrDefault(Function(entry) If(entry?.Movie?.Ids?.Trakt, 0UI) = id)?.Rating, 0)
+        End If
+        If failed IsNot Nothing AndAlso Not movie.UserRatingSpecified Then Throw failed
+        If failed IsNot Nothing Then LogFailure("movie community rating", failed)
+        If Not movie.RatingsSpecified AndAlso Not movie.UserRatingSpecified Then Return Nothing
+        Return movie
+    End Function
+
+    Friend Async Function GetShow(item As Database.DBElement, options As Structures.ScrapeOptions, withEpisodes As Boolean,
+                                  token As CancellationToken) As Task(Of MediaContainers.TVShow)
+        If _publicClient Is Nothing Then Return Nothing
+        Dim match = Await Resolve(TraktSearchResultType.Show, item.TVShow.UniqueIDs, token).ConfigureAwait(False)
+        Dim id = If(match?.Show?.Ids?.Trakt, 0UI)
+        If id = 0UI Then Return Nothing
+        Dim show As New MediaContainers.TVShow With {.Scrapersource = "Trakt.tv"}
+        Dim attempt As New PersonalRatingsAttempt
+        Dim failed As Exception = Nothing
+        If options.bMainRating Then
+            Try
+                Dim response = Await Request(Function(ct) _publicClient.Shows.GetShowRatingsAsync(id.ToString(), ct), token).ConfigureAwait(False)
+                Dim community = Rating(response?.Value?.Rating, response?.Value?.Votes)
+                If community IsNot Nothing Then
+                    show.Ratings.Add(community)
+                    LogPublicRating("show", community)
+                End If
+            Catch ex As Exception When Not token.IsCancellationRequested
+                failed = ex
+            End Try
+        End If
+        If options.bMainUserRating Then
+            Dim personal = Await ReadPersonalRatings(TraktRatingsItemType.Show, attempt, token).ConfigureAwait(False)
+            show.UserRating = If(personal?.FirstOrDefault(Function(entry) If(entry?.Show?.Ids?.Trakt, 0UI) = id)?.Rating, 0)
+        End If
+
+        Dim wantsPersonalEpisodes = options.bEpisodeUserRating AndAlso _userClient IsNot Nothing AndAlso
+            Not _reauthorizationRequired AndAlso (_userClient.IsValidForUseWithAuthorization OrElse _userClient.Authorization.IsRefreshPossible)
+        If withEpisodes AndAlso (options.bEpisodeRating OrElse wantsPersonalEpisodes) Then
+            Dim verified As New List(Of (Details As MediaContainers.EpisodeDetails, Id As UInteger))
+            Using traversal = CancellationTokenSource.CreateLinkedTokenSource(token)
+                traversal.CancelAfter(_episodeBudget)
+                Try
+                    For Each episode In item.Episodes
+                        traversal.Token.ThrowIfCancellationRequested()
+                        Try
+                            Dim result = Await GetEpisode(id, episode.TVEpisode, item.Ordering, options.bEpisodeRating, traversal.Token).ConfigureAwait(False)
+                            If result.Details IsNot Nothing Then verified.Add((result.Details, result.Id))
+                        Catch ex As Exception When Not traversal.IsCancellationRequested
+                            LogFailure("episode rating", ex)
+                        End Try
+                    Next
+                    If wantsPersonalEpisodes AndAlso verified.Count > 0 Then
+                        Dim personal = Await ReadPersonalRatings(TraktRatingsItemType.Episode, attempt, traversal.Token).ConfigureAwait(False)
+                        For Each episode In verified
+                            traversal.Token.ThrowIfCancellationRequested()
+                            episode.Details.UserRating = PersonalEpisodeRating(personal, id, episode.Id)
+                        Next
+                    End If
+                Catch ex As OperationCanceledException When Not token.IsCancellationRequested AndAlso traversal.IsCancellationRequested
+                    Logger.Warn("Trakt episode traversal exceeded its deadline after {0} verified episodes.", verified.Count)
+                End Try
+            End Using
+            show.KnownEpisodes.AddRange(verified.Select(Function(episode) episode.Details).
+                                        Where(Function(details) details.RatingsSpecified OrElse details.UserRatingSpecified))
+            Dim publicCount = show.KnownEpisodes.Where(Function(details) details.RatingsSpecified).Count()
+            If publicCount > 0 Then Logger.Trace("Trakt public ratings retrieved for {0} episodes in the show scrape.", publicCount)
+        End If
+        If failed IsNot Nothing Then
+            If Not show.UserRatingSpecified AndAlso show.KnownEpisodes.Count = 0 Then Throw failed
+            LogFailure("show community rating", failed)
+        End If
+        If Not show.RatingsSpecified AndAlso Not show.UserRatingSpecified AndAlso show.KnownEpisodes.Count = 0 Then Return Nothing
+        Return show
+    End Function
+
+    Friend Async Function GetEpisode(item As Database.DBElement, options As Structures.ScrapeOptions,
+                                     token As CancellationToken) As Task(Of MediaContainers.EpisodeDetails)
+        If _publicClient Is Nothing OrElse item.Ordering = Enums.EpisodeOrdering.DayOfYear Then Return Nothing
+        Dim match = Await Resolve(TraktSearchResultType.Show, item.TVShow.UniqueIDs, token).ConfigureAwait(False)
+        Dim id = If(match?.Show?.Ids?.Trakt, 0UI)
+        If id = 0UI Then Return Nothing
+        Dim result = Await GetEpisode(id, item.TVEpisode, item.Ordering, options.bEpisodeRating, token).ConfigureAwait(False)
+        If result.Details Is Nothing Then Return Nothing
+        Dim community = result.Details.Ratings.Items.FirstOrDefault()
+        If community IsNot Nothing Then LogPublicRating("episode", community)
+        If options.bEpisodeUserRating Then
+            Dim personal = Await ReadPersonalRatings(TraktRatingsItemType.Episode, New PersonalRatingsAttempt, token).ConfigureAwait(False)
+            result.Details.UserRating = PersonalEpisodeRating(personal, id, result.Id)
+        End If
+        If Not result.Details.UserRatingSpecified AndAlso result.Failure IsNot Nothing Then Throw result.Failure
+        If Not result.Details.UserRatingSpecified AndAlso Not result.Details.RatingsSpecified Then Return Nothing
+        Return result.Details
+    End Function
+
+    Private Shared Sub LogPublicRating(kind As String, rating As MediaContainers.RatingDetails)
+        Logger.Trace("Trakt public {0} rating retrieved. Rating={1:0.0}; votes={2}.", kind, rating.Value, rating.Votes)
+    End Sub
+
+    Private Async Function GetEpisode(showId As UInteger, local As MediaContainers.EpisodeDetails, ordering As Enums.EpisodeOrdering,
+                                      communityRequested As Boolean, token As CancellationToken) As Task(Of (Details As MediaContainers.EpisodeDetails,
+                                                                                                            Id As UInteger, Failure As Exception))
+        If local.Season < 0 OrElse local.Episode < 0 Then Return Nothing
+        Dim season = CUInt(local.Season)
+        Dim number = CUInt(local.Episode)
+        Dim mappedId As UInteger = 0UI
+        If ordering <> Enums.EpisodeOrdering.Standard Then
+            Dim match = Await Resolve(TraktSearchResultType.Episode, local.UniqueIDs, token).ConfigureAwait(False)
+            If match?.Episode?.SeasonNumber Is Nothing OrElse match.Episode.Number Is Nothing OrElse
+                match.Episode.SeasonNumber.Value < 0 OrElse match.Episode.Number.Value < 0 Then Return Nothing
+            Dim mappedShow = If(match.Show?.Ids?.Trakt, 0UI)
+            If mappedShow <> 0UI AndAlso mappedShow <> showId Then Return Nothing
+            mappedId = If(match.Episode.Ids?.Trakt, 0UI)
+            If mappedId = 0UI Then Return Nothing
+            season = CUInt(match.Episode.SeasonNumber.Value)
+            number = CUInt(match.Episode.Number.Value)
+        End If
+
+        Dim route = showId.ToString()
+        Dim confirmed As Objects.Get.Episodes.ITraktEpisode
+        Try
+            Dim extended As TraktExtendedInfo = Nothing
+            If communityRequested Then
+                extended = New TraktExtendedInfo()
+                extended.SetFull()
+            End If
+            Dim response = Await Request(Function(ct) _publicClient.Episodes.GetEpisodeAsync(route, season, number, extended, ct), token).ConfigureAwait(False)
+            confirmed = response?.Value
+        Catch ex As TraktException When ex.StatusCode = HttpStatusCode.NotFound
+            Return Nothing
+        End Try
+        Dim id = If(confirmed?.Ids?.Trakt, 0UI)
+        If id = 0UI OrElse confirmed.SeasonNumber.GetValueOrDefault(-1) <> season OrElse confirmed.Number.GetValueOrDefault(-1) <> number OrElse
+            (mappedId <> 0UI AndAlso id <> mappedId) OrElse Not MatchingEpisodeIds(local.UniqueIDs, confirmed.Ids) Then Return Nothing
+
+        Dim episode As New MediaContainers.EpisodeDetails With {.Scrapersource = "Trakt.tv", .Season = CInt(season), .Episode = CInt(number)}
+        If ordering = Enums.EpisodeOrdering.DVD Then
+            episode.SeasonDVD = local.Season
+            episode.EpisodeDVD = local.Episode
+        ElseIf ordering = Enums.EpisodeOrdering.Absolute Then
+            episode.EpisodeAbsolute = local.Episode
+        End If
+        Dim failed As Exception = Nothing
+        If communityRequested Then
+            Dim community = Rating(confirmed.Rating, confirmed.Votes)
+            If community Is Nothing Then
+                Try
+                    Dim response = Await Request(Function(ct) _publicClient.Episodes.GetEpisodeRatingsAsync(route, season, number, ct), token).ConfigureAwait(False)
+                    community = Rating(response?.Value?.Rating, response?.Value?.Votes)
+                Catch ex As Exception When Not token.IsCancellationRequested
+                    failed = ex
+                End Try
+            End If
+            If community IsNot Nothing Then episode.Ratings.Add(community)
+        End If
+        If failed IsNot Nothing Then LogFailure("episode community rating", failed)
+        Return (episode, id, failed)
+    End Function
+
+    Private Shared Function PersonalEpisodeRating(personal As List(Of ITraktRatingsItem), showId As UInteger, episodeId As UInteger) As Integer
+        Return If(personal?.FirstOrDefault(Function(entry) If(entry?.Show?.Ids?.Trakt, 0UI) = showId AndAlso
+                                              If(entry?.Episode?.Ids?.Trakt, 0UI) = episodeId)?.Rating, 0)
+    End Function
+
+    Private Shared Function MatchingEpisodeIds(local As MediaContainers.UniqueidContainer, remote As Objects.Get.Episodes.ITraktEpisodeIds) As Boolean
+        Dim tvdb = local.TVDbIdSpecified AndAlso remote.Tvdb.GetValueOrDefault() > 0UI
+        Dim imdb = local.IMDbIdSpecified AndAlso Not String.IsNullOrEmpty(remote.Imdb)
+        Dim tmdb = local.TMDbIdSpecified AndAlso remote.Tmdb.GetValueOrDefault() > 0UI
+        If tvdb AndAlso local.TVDbId <> remote.Tvdb.Value Then Return False
+        If imdb AndAlso Not String.Equals(local.IMDbId, remote.Imdb, StringComparison.OrdinalIgnoreCase) Then Return False
+        If tmdb AndAlso local.TMDbId <> remote.Tmdb.Value Then Return False
+        Return tvdb OrElse imdb OrElse tmdb OrElse Not (local.TVDbIdSpecified OrElse local.IMDbIdSpecified OrElse local.TMDbIdSpecified)
+    End Function
+
+    Friend Shared Sub LogFailure(operation As String, ex As Exception)
+        Dim failure = TryCast(ex, TraktException)
+        If failure IsNot Nothing AndAlso CInt(failure.StatusCode) > 0 Then
+            Logger.Warn("Trakt {0} failed (HTTP {1}).", operation, CInt(failure.StatusCode))
+        Else
+            Logger.Warn("Trakt {0} failed ({1}).", operation, ex.GetType().Name)
+        End If
+    End Sub
 
 End Class

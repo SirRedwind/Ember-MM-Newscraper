@@ -1046,7 +1046,7 @@ Public Class NFO
             End If
 
             'Ratings
-            If ScrapeOptions.bMainRating AndAlso scrapedepisode.RatingsSpecified AndAlso Master.eSettings.TVScraperEpisodeRating Then
+            If ScrapeOptions.bEpisodeRating AndAlso scrapedepisode.RatingsSpecified AndAlso Master.eSettings.TVScraperEpisodeRating Then
                 'remove old entries that cannot be assigned to a source
                 DBTVEpisode.TVEpisode.Ratings.Items.RemoveAll(Function(f) f.Type = "default")
                 'add new ratings
