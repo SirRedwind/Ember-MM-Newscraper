@@ -27,6 +27,7 @@ Public Class Addon
     Implements Interfaces.ScraperModule_Data_Movie
     Implements Interfaces.ScraperModule_Data_TV
     Implements Interfaces.CancellableMovieMetadataProvider
+    Implements Interfaces.MovieMetadataByConfirmedIds
     Implements Interfaces.CancellableTVMetadataProvider
 
 
@@ -314,6 +315,19 @@ Public Class Addon
         Dim candidate = item
         Dim result = RunMetadata("movie", Function(token) _TraktAPI_Movie.GetMovie(candidate, filtered, token), cancellationPending)
         Return New Interfaces.ModuleResult_Data_Movie With {.Result = result.Value, .Cancelled = result.Cancelled, .RetrievalFailed = result.Failed}
+    End Function
+
+    Private Function PrepareMovieFetch(imdbId As String, tmdbId As Integer, options As Structures.ScrapeOptions,
+                                       cancellationPending As Func(Of Boolean)) As Func(Of Interfaces.ModuleResult_Data_Movie) Implements Interfaces.MovieMetadataByConfirmedIds.PrepareMovieFetch
+        Dim filtered = Functions.ScrapeOptionsAndAlso(options, ConfigScrapeOptions_Movie)
+        ' Personal ratings may refresh authorization and update provider settings.
+        If Not filtered.bMainRating OrElse filtered.bMainUserRating Then Return Nothing
+        Dim ids As New MediaContainers.UniqueidContainer(Enums.ContentType.Movie) With {.IMDbId = imdbId, .TMDbId = tmdbId}
+        Dim scraper = _TraktAPI_Movie
+        Return Function()
+                   Dim result = RunMetadata("movie", Function(token) scraper.GetMovieByIds(ids, filtered, token), cancellationPending)
+                   Return New Interfaces.ModuleResult_Data_Movie With {.Result = result.Value, .Cancelled = result.Cancelled, .RetrievalFailed = result.Failed}
+               End Function
     End Function
 
     Function Scraper_TV(ByRef oDBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers,

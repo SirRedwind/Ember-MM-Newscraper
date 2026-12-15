@@ -365,10 +365,15 @@ Public Class clsAPITrakt
         Return result
     End Function
 
-    Friend Async Function GetMovie(item As Database.DBElement, options As Structures.ScrapeOptions,
-                                   token As CancellationToken) As Task(Of MediaContainers.Movie)
+    Friend Function GetMovie(item As Database.DBElement, options As Structures.ScrapeOptions,
+                             token As CancellationToken) As Task(Of MediaContainers.Movie)
+        Return GetMovieByIds(item.Movie.UniqueIDs, options, token)
+    End Function
+
+    Friend Async Function GetMovieByIds(ids As MediaContainers.UniqueidContainer, options As Structures.ScrapeOptions,
+                                       token As CancellationToken) As Task(Of MediaContainers.Movie)
         If _publicClient Is Nothing Then Return Nothing
-        Dim match = Await Resolve(TraktSearchResultType.Movie, item.Movie.UniqueIDs, token).ConfigureAwait(False)
+        Dim match = Await Resolve(TraktSearchResultType.Movie, ids, token).ConfigureAwait(False)
         Dim id = If(match?.Movie?.Ids?.Trakt, 0UI)
         If id = 0UI Then Return Nothing
         Dim movie As New MediaContainers.Movie With {.Scrapersource = "Trakt.tv"}

@@ -4,6 +4,17 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## December 14 unified movie metadata parallel option
+
+- Production accepted automatic scheduling with all six movie data providers enabled. Four December 14 movie rescrapes logged automatic OMDb/TMDb overlap, successful TMDb and OFDb retrieval, and successful metadata outcomes. Metadata retrieval took 656–1,696 ms from coordinator start. These were opted-in production runs. Serial equivalence, failure handling, and timing comparisons were verified in loopback fixtures.
+- Recovery checkpoint 31 is `fernando-1.11.2-x86-automatic-movie-parallel`. The portable `EmberMM - Release - x86 - 1.11.2-automatic-movie-parallel` matched the standard release and production by SHA-256 across all 1,842 shipped files.
+
+- **Run eligible movie scrapers in parallel** replaces the two pair checkboxes under **Edit → Settings → Movies → Scrapers - Data → Scraper Fields - Global**. New profiles default to off. Existing profiles inherit a previous pair opt-in unless they already specify the global value. Provider enablement and order are preserved.
+- The coordinator groups consecutive providers that can fetch independently from confirmed IDs, with two retrieval slots and cancellable waits. OMDb, OFDb, confirmed-ID TMDb, and public-only Trakt retrieval can participate. IMDb, MoviepilotDE, title search, and Trakt personal ratings use the serial path. A TMDb lookup may run alongside earlier independent providers, then its identity is applied before any later provider is prepared. This avoids speculative fetches against an obsolete ID.
+- Results are applied once in configured order. Provider failures allow subsequent work, cancellation discards staged results, and database and NFO saves remain on the existing serialized path. Intelligent field merging is deferred.
+- With all six compiled providers enabled against loopback responses, serial retrieval took 2,229 ms and parallel retrieval took 1,448 ms. Both made ten requests and produced the same metadata. Reversing completion order and injecting OMDb and MoviepilotDE failures preserved serial merge behavior. The coordinator, Trakt, and ratings-lock fixtures passed 227, 97, and 41 assertions. The settings smoke test verified the single checkbox and configuration round-trip. Release x86 built with zero errors and seven existing Kodi warnings. All 1,842 release files passed SHA-256 verification.
+- For production verification, keep all functional movie data providers enabled and their configured order intact. Compare one known movie with both IDs using **(Re)Scrape Movie** with the global option off and on. Look for `Fetching movie metadata concurrently` in the opted-in run. Compare metadata outcomes and elapsed time, then cancel both previews.
+
 ## December 14 opt-in TMDb and OFDb parallel movie retrieval
 
 - Production accepted the opt-in pair on *Interstellar* with all six movie data providers enabled. From TMDb dispatch to the following IMDb dispatch, the serial run took 903 ms and the parallel run took 800 ms. Both runs completed successfully and logged one TMDb and two OFDb requests. The parallel marker appeared only on the second run. Both workers were cancelled after metadata retrieval. Production verified dispatch, success, and timing. Metadata equivalence and lock behavior were verified in fixtures.

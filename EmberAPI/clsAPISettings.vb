@@ -396,8 +396,20 @@ Public Class Settings
     End Property
     Public Property MovieScraperMetaDataIFOScan() As Boolean = True
     Public Property MovieScraperMetaDataScan() As Boolean = True
-    Public Property MovieScraperParallelOMDbOFDb() As Boolean = False
-    Public Property MovieScraperParallelTMDbOFDb() As Boolean = False
+    Private _movieScraperParallel As Boolean?
+
+    Public Property MovieScraperParallel As Boolean
+        Get
+            Return If(_movieScraperParallel, MovieScraperParallelOMDbOFDb OrElse MovieScraperParallelTMDbOFDb)
+        End Get
+        Set(value As Boolean)
+            _movieScraperParallel = value
+        End Set
+    End Property
+
+    ' Retain legacy XML properties for migration and rollback.
+    Public Property MovieScraperParallelOMDbOFDb As Boolean
+    Public Property MovieScraperParallelTMDbOFDb As Boolean
     Public Property MovieScraperOriginalTitle() As Boolean = True
     Public Property MovieScraperOriginalTitleAsTitle() As Boolean = False
     Public Property MovieScraperOutline() As Boolean = True

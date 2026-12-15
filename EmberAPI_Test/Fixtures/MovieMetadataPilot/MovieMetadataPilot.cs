@@ -1,4 +1,5 @@
 extern alias TMDbData;
+extern alias IMDbData;
 
 using System;
 using System.Collections.Generic;
@@ -12,9 +13,14 @@ using System.Reflection;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Xml.Serialization;
 using EmberAPI;
+using Newtonsoft.Json;
 using ScraperModule;
 using TMDbLib.Client;
+using TraktNet;
+using TraktNet.Requests.Handler;
+using IMDB_Data = IMDbData::ScraperModule.IMDB_Data;
 using TMDB_Data = TMDbData::ScraperModule.TMDB_Data;
 using TMDbScraper = TMDbData::ScraperModule.Scraper;
 using Movie = EmberAPI.MediaContainers.Movie;
@@ -23,7 +29,7 @@ using Outcome = EmberAPI.ModulesManager.MetadataScrapeOutcome;
 
 // Run against Release x86 assemblies in a disposable directory with Translations,
 // Profiles/Default, and the application's assembly binding redirects.
-// Reference scraper.Data.TMDB.dll with the TMDbData alias.
+// Reference the TMDb and IMDb provider assemblies with TMDbData and IMDbData aliases.
 static class MovieMetadataPilot
 {
     const string ImdbId = "tt1234567";
@@ -37,8 +43,8 @@ static class MovieMetadataPilot
     static void Main()
     {
         Check("x86 runtime", Environment.Is64BitProcess, false);
-        Check("disabled by default", Master.eSettings.MovieScraperParallelOMDbOFDb, false);
-        Check("TMDb/OFDb disabled by default", Master.eSettings.MovieScraperParallelTMDbOFDb, false);
+        Check("parallel disabled by default", Master.eSettings.MovieScraperParallel, false);
+        VerifySettingsMigration();
         WebRequest.DefaultWebProxy = null;
         Master.eSettings.MovieScraperTitle = true;
         Master.eSettings.MovieScraperGenre = true;
@@ -105,7 +111,101 @@ static class MovieMetadataPilot
 
         Console.WriteLine("Passed {0} assertions. Serial {1} ms, parallel {2} ms.", checks, serial.Elapsed, parallel.Elapsed);
         VerifyTMDbPair();
+        VerifyFullProviderChain();
         Console.WriteLine("Passed {0} total assertions.", checks);
+    }
+
+    static void VerifyFullProviderChain()
+    {
+        var imdbRoute = new LocalIMDbRoute();
+        Check("installed the in-process IMDb fixture route", WebRequest.RegisterPrefix("https://www.imdb.com/", imdbRoute), true);
+        var serial = FullChain(imdbRoute, false, false, false);
+        var parallel = FullChain(imdbRoute, true, false, false);
+        var reversed = FullChain(imdbRoute, true, true, false);
+        Check("all providers agree with the serial merge", parallel.Metadata, serial.Metadata);
+        Check("reversed completion produces identical metadata", reversed.Metadata, serial.Metadata);
+        Check("serial request order", serial.FirstCompleted, "OMDb");
+        Check("TMDb can finish first even when configured second", parallel.FirstCompleted, "TMDb");
+        Check("OMDb can finish first with the same settings", reversed.FirstCompleted, "OMDb");
+        Check("all providers use the same request count", parallel.Requests, serial.Requests);
+        Check("reversed completion uses the same request count", reversed.Requests, serial.Requests);
+        Check("all-enabled parallel run overlaps requests", parallel.Peak, 2);
+        Check("all-enabled fixture improves elapsed time", parallel.Elapsed < serial.Elapsed, true);
+
+        var serialFailure = FullChain(imdbRoute, false, false, true);
+        var parallelFailure = FullChain(imdbRoute, true, false, true);
+        Check("parallel failures keep the serial merge", parallelFailure.Metadata, serialFailure.Metadata);
+        Check("parallel failures do not duplicate requests", parallelFailure.Requests, serialFailure.Requests);
+        Check("later Trakt ratings survive upstream errors", parallelFailure.Metadata.Contains("trakt:7.4:214"), true);
+        Console.WriteLine("All six providers: serial {0} ms, parallel {1} ms, {2} requests each.",
+            serial.Elapsed, parallel.Elapsed, parallel.Requests);
+    }
+
+    static RunResult FullChain(LocalIMDbRoute route, bool parallel, bool reverse, bool fail)
+    {
+        using (var server = new Loopback(fail, false, false, false, null) { FullChain = true, ReverseMovieCompletion = reverse, FailMoviepilot = fail })
+        using (var omdbHttp = new HttpClient(new LoopbackOMDb(server.Port)))
+        using (var traktHttp = new LoopbackTrakt(server.Port))
+        {
+            route.Port = server.Port;
+            Master.eSettings.MovieScraperParallel = parallel;
+            Master.eSettings.ProxyPort = server.Port;
+            var fields = Fields;
+            fields.bMainOriginalTitle = true;
+            fields.bMainPlot = true;
+            fields.bMainCollectionID = true;
+            TMDB_Data.ConfigScrapeOptions_Movie = fields;
+            var omdb = CreateOMDb(omdbHttp, true);
+            var tmdb = CreateTMDb(server);
+            var imdb = new IMDB_Data { ScraperEnabled_Movie = true };
+            var moviepilot = new MoviepilotDE_Data { ScraperEnabled = true };
+            GetField(moviepilot, "_scraper").SetValue(moviepilot, Activator.CreateInstance(typeof(ScraperModule.MoviepilotDE.Scraper),
+                BindingFlags.Instance | BindingFlags.NonPublic, null,
+                new object[] { new Uri("http://127.0.0.1:" + server.Port + "/"), TimeSpan.FromSeconds(5) }, null));
+            var trakt = new Addon { ScraperEnabled_Movie = true };
+            var traktApi = GetField(trakt, "_TraktAPI_Movie").GetValue(trakt);
+            var publicClient = new TraktClient(new string('a', 64), traktHttp);
+            traktApi.GetType().GetMethod("ConfigureClients", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(traktApi, new object[] { new Addon.AddonSettings { APIAccessToken = "", APIRefreshToken = "" }, publicClient, publicClient });
+            Addon.ConfigScrapeOptions_Movie = new Structures.ScrapeOptions { bMainRating = true };
+            var manager = new ModulesManager();
+            foreach (var provider in new Interfaces.ScraperModule_Data_Movie[] { omdb, tmdb, imdb, moviepilot, CreateOFDb(server), trakt })
+            {
+                Check(provider.ModuleName + " is enabled", provider.ScraperEnabled, true);
+                Add(manager, provider);
+            }
+            var item = KnownMovie();
+            item.Movie.Year = "2026";
+            var timer = Stopwatch.StartNew();
+            var result = Fetch(manager, item, fields);
+            var elapsed = timer.ElapsedMilliseconds;
+            if (server.Error != null) throw new Exception("Full-chain loopback failed", server.Error);
+            foreach (var name in new[] { "OMDb", "TMDb", "IMDb", "MoviepilotDE", "OFDb", "Trakt" })
+                Check(name + " was contacted", server.ProviderRequests.Contains(name), true);
+            Check("one initial OMDb fetch", server.ProviderRequests.Count(name => name == "OMDb"), 1);
+            Check("one TMDb details and one collection", server.ProviderRequests.Count(name => name == "TMDb"), 2);
+            Check("one OFDb identification", server.OFDbLookupIds.Count, 1);
+            Check("one Trakt lookup and one ratings request", server.ProviderRequests.Count(name => name == "Trakt"), 2);
+            Check("one Moviepilot search with details only on success", server.ProviderRequests.Count(name => name == "MoviepilotDE"), fail ? 1 : 2);
+            Check("MoviepilotDE was reached after the IMDb barrier", server.ProviderRequests.IndexOf("IMDb") < server.ProviderRequests.IndexOf("MoviepilotDE"), true);
+            return new RunResult
+            {
+                Metadata = MovieSignature(result), Requests = server.Requests, Peak = server.Peak, Elapsed = elapsed,
+                FirstCompleted = server.CompletionOrder.First()
+            };
+        }
+    }
+
+    static OMDb_Data CreateOMDb(HttpClient http, bool ready)
+    {
+        var module = new OMDb_Data { ScraperEnabled_Movie = true };
+        OMDb_Data.ConfigScrapeOptions_Movie = new Structures.ScrapeOptions { bMainRating = true };
+        if (!ready) return module;
+        var scraper = (Scraper)Activator.CreateInstance(typeof(Scraper), BindingFlags.Instance | BindingFlags.NonPublic,
+            null, new object[] { http, TimeSpan.FromSeconds(5) }, null);
+        scraper.CreateAPI(new OMDb_Data.SpecialSettings { APIKey = "fixture", IMDb = true, Tomatometer = true });
+        GetField(module, "_OMDbAPI_Movie").SetValue(module, scraper);
+        return module;
     }
 
     static void VerifyTMDbPair()
@@ -114,7 +214,7 @@ static class MovieMetadataPilot
         fields.bMainCollectionID = true;
         fields.bMainPlot = true;
         TMDB_Data.ConfigScrapeOptions_Movie = fields;
-        Master.eSettings.MovieScraperParallelOMDbOFDb = false;
+        Master.eSettings.MovieScraperParallel = false;
         Master.eSettings.MovieLockRating = false;
         Master.eSettings.MovieScraperPlot = true;
         Master.eSettings.MovieScraperCollectionID = true;
@@ -125,8 +225,8 @@ static class MovieMetadataPilot
             var ofdb = CreateOFDb(server);
             Master.eSettings.ProxyPort = server.Port;
             var manager = new ModulesManager();
-            Add(manager, tmdb);
             Add(manager, ofdb);
+            Add(manager, tmdb);
             Fetch(manager, KnownMovie(), fields);
             server.ResetCounts();
 
@@ -135,10 +235,10 @@ static class MovieMetadataPilot
             var serialTime = elapsed.ElapsedMilliseconds;
             Check("TMDb/OFDb disabled stays serial", server.Peak, 1);
             Check("serial TMDb, collection and OFDb request count", server.Requests, 4);
-            Check("TMDb first supplies title", serial.Title, "TMDb de-DE");
+            Check("OFDb first supplies title", serial.Title, "Fixture title");
             server.ResetCounts();
 
-            Master.eSettings.MovieScraperParallelTMDbOFDb = true;
+            Master.eSettings.MovieScraperParallel = true;
             elapsed.Restart();
             var parallel = Fetch(manager, KnownMovie(), fields);
             var parallelTime = elapsed.ElapsedMilliseconds;
@@ -150,15 +250,15 @@ static class MovieMetadataPilot
 
             server.ResetCounts();
             var reverse = new ModulesManager();
-            Add(reverse, ofdb);
             Add(reverse, tmdb);
-            Check("OFDb first supplies title", Fetch(reverse, KnownMovie(), fields).Title, "Fixture title");
-            Check("reversed pair overlaps", server.Peak, 2);
+            Add(reverse, ofdb);
+            Check("TMDb first supplies title", Fetch(reverse, KnownMovie(), fields).Title, "TMDb de-DE");
+            Check("TMDb identity is applied before later IMDb readers run", server.Peak, 1);
             server.ResetCounts();
             var ordered = new ModulesManager();
-            Add(ordered, tmdb);
-            Add(ordered, new Probe(movie => default(Interfaces.ModuleResult_Data_Movie)));
             Add(ordered, ofdb);
+            Add(ordered, new Probe(movie => default(Interfaces.ModuleResult_Data_Movie)));
+            Add(ordered, tmdb);
             Check("separated pair preserves metadata", MovieSignature(Fetch(ordered, KnownMovie(), fields)), MovieSignature(serial));
             Check("separated TMDb/OFDb stays serial", server.Peak, 1);
             server.ResetCounts();
@@ -186,10 +286,9 @@ static class MovieMetadataPilot
 
             server.ResetCounts();
             server.MovieImdbId = "tt7654321";
-            var revised = Fetch(manager, KnownMovie(), fields);
+            var revised = Fetch(reverse, KnownMovie(), fields);
             Check("TMDb's corrected ID is kept", revised.UniqueIDs.IMDbId, "tt7654321");
-            Check("OFDb re-fetches the corrected ID", server.OFDbLookupIds.Last(), "tt7654321");
-            Check("corrected ID causes one OFDb replay", server.OFDbLookupIds.Count, 2);
+            Check("OFDb only looks up the corrected ID", server.OFDbLookupIds.Single(), "tt7654321");
             server.MovieImdbId = ImdbId;
 
             server.ResetCounts();
@@ -215,8 +314,8 @@ static class MovieMetadataPilot
         using (var server = new Loopback(false, false, false, false, cancel))
         {
             var manager = new ModulesManager();
-            Add(manager, CreateTMDb(server));
             Add(manager, CreateOFDb(server));
+            Add(manager, CreateTMDb(server));
             Master.eSettings.ProxyPort = server.Port;
             var item = KnownMovie();
             var modifiers = new Structures.ScrapeModifiers { MainNFO = true };
@@ -230,8 +329,8 @@ static class MovieMetadataPilot
         using (var server = new Loopback(false, false, false, false, null))
         {
             var manager = new ModulesManager();
-            Add(manager, CreateTMDb(server, 140));
             Add(manager, CreateOFDb(server));
+            Add(manager, CreateTMDb(server, 140));
             Master.eSettings.ProxyPort = server.Port;
             Check("OFDb still supplies metadata after TMDb deadline", Fetch(manager, KnownMovie(), fields).Title, "Fixture title");
         }
@@ -247,10 +346,10 @@ static class MovieMetadataPilot
             var ofdb = CreateOFDb(server);
             var first = new ModulesManager();
             var second = new ModulesManager();
-            Add(first, tmdb);
             Add(first, ofdb);
-            Add(second, tmdb);
+            Add(first, tmdb);
             Add(second, ofdb);
+            Add(second, tmdb);
             Master.eSettings.ProxyPort = server.Port;
             var running = Task.Run(() => Fetch(first, KnownMovie(), fields));
             try
@@ -276,6 +375,18 @@ static class MovieMetadataPilot
                 running.GetAwaiter().GetResult();
             }
             Check("process-wide paired traffic stays within two requests", server.Peak, 2);
+        }
+    }
+
+    static void VerifySettingsMigration()
+    {
+        var serializer = new XmlSerializer(typeof(Settings));
+        foreach (var name in new[] { "MovieScraperParallelOMDbOFDb", "MovieScraperParallelTMDbOFDb" })
+        {
+            using (var xml = new StringReader("<Settings><" + name + ">true</" + name + "></Settings>"))
+                Check("legacy opt-in migrates: " + name, ((Settings)serializer.Deserialize(xml)).MovieScraperParallel, true);
+            using (var xml = new StringReader("<Settings><MovieScraperParallel>false</MovieScraperParallel><" + name + ">true</" + name + "></Settings>"))
+                Check("explicit global opt-out wins: " + name, ((Settings)serializer.Deserialize(xml)).MovieScraperParallel, false);
         }
     }
 
@@ -333,21 +444,13 @@ static class MovieMetadataPilot
         using (var http = new HttpClient(new LoopbackOMDb(server.Port)))
         {
             if (preCancelled) cancellation.Cancel();
-            Master.eSettings.MovieScraperParallelOMDbOFDb = enabled;
+            Master.eSettings.MovieScraperParallel = enabled;
             Master.eSettings.MovieLockTitle = lockTitle;
             Master.eSettings.MovieLockRating = lockRatings;
             Master.eSettings.ProxyURI = "127.0.0.1";
             Master.eSettings.ProxyPort = server.Port;
 
-            var omdb = new OMDb_Data { ScraperEnabled_Movie = true };
-            OMDb_Data.ConfigScrapeOptions_Movie = new Structures.ScrapeOptions { bMainRating = true };
-            if (omdbReady)
-            {
-                var omdbScraper = (Scraper)Activator.CreateInstance(typeof(Scraper), BindingFlags.Instance | BindingFlags.NonPublic,
-                    null, new object[] { http, TimeSpan.FromSeconds(5) }, null);
-                omdbScraper.CreateAPI(new OMDb_Data.SpecialSettings { APIKey = "fixture", IMDb = true, Tomatometer = true });
-                GetField(omdb, "_OMDbAPI_Movie").SetValue(omdb, omdbScraper);
-            }
+            var omdb = CreateOMDb(http, omdbReady);
 
             var ofdb = new OFDB_Data { ScraperEnabled = true };
             var ofdbScraper = Activator.CreateInstance(typeof(ScraperModule.OFDB.Scraper), BindingFlags.Instance | BindingFlags.NonPublic,
@@ -434,11 +537,34 @@ static class MovieMetadataPilot
 
     sealed class RunResult
     {
-        public string Metadata, DownstreamTitle;
+        public string Metadata, DownstreamTitle, FirstCompleted;
         public Outcome Outcome;
         public long Elapsed;
         public int Requests, Peak;
         public bool CorrectId;
+    }
+
+    sealed class LocalIMDbRoute : IWebRequestCreate
+    {
+        public int Port;
+        public WebRequest Create(Uri uri) => WebRequest.CreateHttp("http://127.0.0.1:" + Port + uri.PathAndQuery);
+    }
+
+    sealed class LoopbackTrakt : DelegatingHandler, IHttpClientProvider
+    {
+        readonly int port;
+        readonly HttpClient client;
+        public LoopbackTrakt(int port) : base(new HttpClientHandler { UseProxy = false })
+        {
+            this.port = port;
+            client = new HttpClient(this);
+        }
+        public HttpClient GetHttpClient() => client;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            request.RequestUri = new Uri("http://127.0.0.1:" + port + "/trakt" + request.RequestUri.PathAndQuery);
+            return base.SendAsync(request, token);
+        }
     }
 
     // The real OMDb client still sends HTTP. Redirect its requests to the fixture.
@@ -468,6 +594,9 @@ static class MovieMetadataPilot
         public string MovieImdbId = ImdbId;
         public readonly List<string> OFDbLookupIds = new List<string>();
         public ManualResetEventSlim PairStarted, ReleaseRequests;
+        public readonly List<string> ProviderRequests = new List<string>();
+        public readonly List<string> CompletionOrder = new List<string>();
+        public bool FullChain, ReverseMovieCompletion, FailMoviepilot;
 
         public void ResetCounts()
         {
@@ -519,18 +648,26 @@ static class MovieMetadataPilot
                     bool tmdb = request.Contains("/movie/");
                     bool collection = request.Contains("/collection/");
                     bool revised = request.Contains("tt7654321") || request.Contains("/film/43,Fixture/");
+                    bool imdb = request.Contains("/title/");
+                    bool moviepilotSearch = request.Contains("/api/search_module?");
+                    bool moviepilotDetail = request.Contains("/movies/moviepilot-fixture");
+                    bool trakt = request.Contains("/trakt/");
                     if (config)
                     {
                         Reply(stream, "{\"images\":{\"base_url\":\"https://images.example/\"}}", "application/json", false);
                         return;
                     }
                     if ((omdb || search) && !request.Contains(ImdbId)) CorrectId = false;
-                    if (!omdb && !search && !tmdb && !collection && !request.Contains("/film/42,Fixture/") && !revised)
+                    if (!omdb && !search && !tmdb && !collection && !imdb && !moviepilotSearch && !moviepilotDetail && !trakt &&
+                        !request.Contains("/film/42,Fixture/") && !revised)
                         throw new Exception("Unexpected request path");
+                    var provider = omdb ? "OMDb" : tmdb || collection ? "TMDb" : imdb ? "IMDb" :
+                        moviepilotSearch || moviepilotDetail ? "MoviepilotDE" : trakt ? "Trakt" : "OFDb";
 
                     lock (sync)
                     {
                         Requests++;
+                        ProviderRequests.Add(provider);
                         Active++;
                         Peak = Math.Max(Active, Peak);
                         if (search) OFDbLookupIds.Add(revised ? "tt7654321" : ImdbId);
@@ -538,13 +675,21 @@ static class MovieMetadataPilot
                         if (Active == 2 && cancellation != null) cancellation.Cancel();
                     }
                     ReleaseRequests?.Wait(5000);
-                    Thread.Sleep(omdb ? (reverse ? 600 : 350) : tmdb ? 350 : 200);
-                    var failed = omdb ? failOMDb : !tmdb && !collection && failOFDb;
+                    int delay = omdb ? (reverse ? 600 : 350) : tmdb ? 350 : 200;
+                    if (FullChain && omdb) delay = ReverseMovieCompletion ? 120 : 420;
+                    if (FullChain && (tmdb || collection)) delay = ReverseMovieCompletion ? 280 : 90;
+                    Thread.Sleep(delay);
+                    var failed = omdb ? failOMDb : provider == "OFDb" ? failOFDb : provider == "MoviepilotDE" && FailMoviepilot;
                     var language = request.Contains("language=fr-FR") ? "fr-FR" : request.Contains("language=de-DE") ? "de-DE" : "en-US";
                     var body = failed ? "" : tmdb ?
                         "{\"id\":42,\"imdb_id\":\"" + MovieImdbId + "\",\"title\":\"TMDb " + language
                         + "\",\"overview\":\"TMDb plot\",\"vote_average\":7.5,\"vote_count\":123,\"belongs_to_collection\":{\"id\":9}}"
                         : collection ? "{\"id\":9,\"name\":\"Collection " + language + "\",\"overview\":\"Collection plot\"}"
+                        : imdb ? "<h3 itemprop='name'>IMDb fixture</h3><section class='titlereference-section-overview'><div>IMDb outline</div></section>"
+                        : moviepilotSearch ? MoviepilotSearchResult(request)
+                        : moviepilotDetail ? "<script id='__NEXT_DATA__'>{\"props\":{\"initialProps\":{\"pageProps\":{\"type\":\"movie\",\"id\":\"42\",\"imdbId\":\"tt1234567\",\"description\":\"<p>Moviepilot plot.</p>\"}}}}</script>"
+                        : trakt ? (request.Contains("/ratings") ? "{\"rating\":7.4,\"votes\":214}" :
+                            "[{\"type\":\"movie\",\"movie\":{\"title\":\"Fixture\",\"ids\":{\"trakt\":21,\"imdb\":\"tt1234567\"}}}]")
                         : omdb
                         ? (malformedOMDb ? "{" : "{\"Title\":\"Fixture\",\"imdbID\":\"" + ImdbId + "\",\"imdbRating\":\"8.2\",\"imdbVotes\":\"1,000\",\"Ratings\":null,\"Response\":\"True\"}")
                         : search ? "[{\"category\":\"Titel\",\"url\":\"/film/" + (revised ? "43" : "42") + ",Fixture/\"}]"
@@ -554,7 +699,8 @@ static class MovieMetadataPilot
                     lock (sync)
                     {
                         Active--;
-                        Reply(stream, body, omdb || search || tmdb || collection ? "application/json" : "text/html", failed);
+                        CompletionOrder.Add(provider);
+                        Reply(stream, body, omdb || search || tmdb || collection || moviepilotSearch || trakt ? "application/json" : "text/html", failed);
                     }
                 }
             }
@@ -569,6 +715,18 @@ static class MovieMetadataPilot
                 "\r\nContent-Type: " + type + "\r\nContent-Length: " + bytes.Length + "\r\nConnection: close\r\n\r\n");
             stream.Write(headers, 0, headers.Length);
             stream.Write(bytes, 0, bytes.Length);
+        }
+
+        static string MoviepilotSearchResult(string request)
+        {
+            var target = request.Split(' ')[1];
+            var query = target.Substring(target.IndexOf("?q=", StringComparison.Ordinal) + 3).Split('&')[0];
+            var title = Uri.UnescapeDataString(query.Replace("+", " "));
+            return JsonConvert.SerializeObject(new
+            {
+                items = new[] { new { id = "42", title, meta = "DE 2026", path = "/movies/moviepilot-fixture", item_class = "Movie" } },
+                pages_count = 1
+            });
         }
 
         public void Dispose()

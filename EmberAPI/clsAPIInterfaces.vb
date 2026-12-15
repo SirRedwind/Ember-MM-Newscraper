@@ -96,8 +96,8 @@ Public Class Interfaces
 
     End Interface
 
-    ' Optional contract for the OMDb and OFDb pilot. Prepare on the coordinator
-    ' and return a fetch that uses only captured inputs and returns a private result.
+    ' Prepared fetches use captured inputs and return a private result without affecting the scrape chain.
+    ' An IMDb or confirmed-ID fetch cannot publish identity changes. A TMDb-ID fetch may publish IDs.
     Public Interface MovieMetadataByIMDbId
         Function PrepareMovieFetch(imdbId As String, language As String, options As Structures.ScrapeOptions,
                                    cancellationPending As Func(Of Boolean)) As Func(Of ModuleResult_Data_Movie)
@@ -105,6 +105,11 @@ Public Class Interfaces
 
     Public Interface MovieMetadataByTMDbId
         Function PrepareMovieFetch(tmdbId As Integer, language As String, options As Structures.ScrapeOptions,
+                                   cancellationPending As Func(Of Boolean)) As Func(Of ModuleResult_Data_Movie)
+    End Interface
+
+    Public Interface MovieMetadataByConfirmedIds
+        Function PrepareMovieFetch(imdbId As String, tmdbId As Integer, options As Structures.ScrapeOptions,
                                    cancellationPending As Func(Of Boolean)) As Func(Of ModuleResult_Data_Movie)
     End Interface
 

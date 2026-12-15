@@ -1423,8 +1423,7 @@ Partial Class dlgSettings
         Me.chkMovieLockUserRating = New System.Windows.Forms.CheckBox()
         Me.txtMovieScraperCountryLimit = New System.Windows.Forms.TextBox()
         Me.chkMovieScraperTrailerFromTrailerScrapers = New System.Windows.Forms.CheckBox()
-        Me.chkMovieScraperParallelOMDbOFDb = New System.Windows.Forms.CheckBox()
-        Me.chkMovieScraperParallelTMDbOFDb = New System.Windows.Forms.CheckBox()
+        Me.chkMovieScraperParallel = New System.Windows.Forms.CheckBox()
         Me.gbMovieScraperMiscOpts = New System.Windows.Forms.GroupBox()
         Me.tblMovieScraperMiscOpts = New System.Windows.Forms.TableLayoutPanel()
         Me.chkMovieScraperCleanPlotOutline = New System.Windows.Forms.CheckBox()
@@ -19211,15 +19210,13 @@ Partial Class dlgSettings
         Me.tblMovieScraperGlobalOpts.Controls.Add(Me.chkMovieLockUserRating, 2, 8)
         Me.tblMovieScraperGlobalOpts.Controls.Add(Me.txtMovieScraperCountryLimit, 3, 19)
         Me.tblMovieScraperGlobalOpts.Controls.Add(Me.chkMovieScraperTrailerFromTrailerScrapers, 3, 14)
-        Me.tblMovieScraperGlobalOpts.Controls.Add(Me.chkMovieScraperParallelOMDbOFDb, 0, 25)
-        Me.tblMovieScraperGlobalOpts.SetColumnSpan(Me.chkMovieScraperParallelOMDbOFDb, 4)
-        Me.tblMovieScraperGlobalOpts.Controls.Add(Me.chkMovieScraperParallelTMDbOFDb, 0, 26)
-        Me.tblMovieScraperGlobalOpts.SetColumnSpan(Me.chkMovieScraperParallelTMDbOFDb, 4)
+        Me.tblMovieScraperGlobalOpts.Controls.Add(Me.chkMovieScraperParallel, 0, 25)
+        Me.tblMovieScraperGlobalOpts.SetColumnSpan(Me.chkMovieScraperParallel, 4)
         Me.tblMovieScraperGlobalOpts.Dock = System.Windows.Forms.DockStyle.Fill
         Me.tblMovieScraperGlobalOpts.Font = New System.Drawing.Font("Segoe UI", 8.25!)
         Me.tblMovieScraperGlobalOpts.Location = New System.Drawing.Point(3, 18)
         Me.tblMovieScraperGlobalOpts.Name = "tblMovieScraperGlobalOpts"
-        Me.tblMovieScraperGlobalOpts.RowCount = 27
+        Me.tblMovieScraperGlobalOpts.RowCount = 26
         Me.tblMovieScraperGlobalOpts.RowStyles.Add(New System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 20.0!))
         Me.tblMovieScraperGlobalOpts.RowStyles.Add(New System.Windows.Forms.RowStyle())
         Me.tblMovieScraperGlobalOpts.RowStyles.Add(New System.Windows.Forms.RowStyle())
@@ -19229,7 +19226,6 @@ Partial Class dlgSettings
         Me.tblMovieScraperGlobalOpts.RowStyles.Add(New System.Windows.Forms.RowStyle())
         Me.tblMovieScraperGlobalOpts.RowStyles.Add(New System.Windows.Forms.RowStyle())
         Me.tblMovieScraperGlobalOpts.RowStyles.Add(New System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 20.0!))
-        Me.tblMovieScraperGlobalOpts.RowStyles.Add(New System.Windows.Forms.RowStyle())
         Me.tblMovieScraperGlobalOpts.RowStyles.Add(New System.Windows.Forms.RowStyle())
         Me.tblMovieScraperGlobalOpts.RowStyles.Add(New System.Windows.Forms.RowStyle())
         Me.tblMovieScraperGlobalOpts.RowStyles.Add(New System.Windows.Forms.RowStyle())
@@ -20084,21 +20080,14 @@ Partial Class dlgSettings
         Me.chkMovieScraperTrailerFromTrailerScrapers.Text = "also use Trailer Scrapers"
         Me.chkMovieScraperTrailerFromTrailerScrapers.UseVisualStyleBackColor = True
         '
-        'chkMovieScraperParallelOMDbOFDb
+        'chkMovieScraperParallel
         '
-        Me.chkMovieScraperParallelOMDbOFDb.Anchor = System.Windows.Forms.AnchorStyles.Left
-        Me.chkMovieScraperParallelOMDbOFDb.AutoSize = True
-        Me.chkMovieScraperParallelOMDbOFDb.Name = "chkMovieScraperParallelOMDbOFDb"
-        Me.chkMovieScraperParallelOMDbOFDb.Text = "Fetch OMDb and OFDb in parallel"
-        Me.chkMovieScraperParallelOMDbOFDb.UseVisualStyleBackColor = True
+        Me.chkMovieScraperParallel.Anchor = System.Windows.Forms.AnchorStyles.Left
+        Me.chkMovieScraperParallel.AutoSize = True
+        Me.chkMovieScraperParallel.Name = "chkMovieScraperParallel"
+        Me.chkMovieScraperParallel.Text = "Run eligible movie scrapers in parallel"
+        Me.chkMovieScraperParallel.UseVisualStyleBackColor = True
         '
-        'chkMovieScraperParallelTMDbOFDb
-        '
-        Me.chkMovieScraperParallelTMDbOFDb.Anchor = System.Windows.Forms.AnchorStyles.Left
-        Me.chkMovieScraperParallelTMDbOFDb.AutoSize = True
-        Me.chkMovieScraperParallelTMDbOFDb.Name = "chkMovieScraperParallelTMDbOFDb"
-        Me.chkMovieScraperParallelTMDbOFDb.Text = "Fetch TMDb and OFDb in parallel"
-        Me.chkMovieScraperParallelTMDbOFDb.UseVisualStyleBackColor = True
         '
         'gbMovieScraperMiscOpts
         '
@@ -26571,8 +26560,7 @@ End Sub
     Friend WithEvents chkGeneralNotificationScraped_TVShow As CheckBox
     Friend WithEvents chkGeneralNotificationWarning As CheckBox
     Friend WithEvents chkMovieScraperTrailerFromTrailerScrapers As CheckBox
-    Friend WithEvents chkMovieScraperParallelOMDbOFDb As CheckBox
-    Friend WithEvents chkMovieScraperParallelTMDbOFDb As CheckBox
+    Friend WithEvents chkMovieScraperParallel As CheckBox
     Friend WithEvents lblTVScraperGlobalHeaderSeasonsLimit As Label
     Friend WithEvents btnTVScraperSeasonTitleBlacklist As Button
 End Class
