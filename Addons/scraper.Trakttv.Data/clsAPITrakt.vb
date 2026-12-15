@@ -399,10 +399,20 @@ Public Class clsAPITrakt
         Return movie
     End Function
 
-    Friend Async Function GetShow(item As Database.DBElement, options As Structures.ScrapeOptions, localEpisodes As Database.DBElement(),
-                                  token As CancellationToken) As Task(Of MediaContainers.TVShow)
+    Friend Function GetShow(item As Database.DBElement, options As Structures.ScrapeOptions, localEpisodes As Database.DBElement(),
+                            token As CancellationToken) As Task(Of MediaContainers.TVShow)
+        Return GetShowByIds(item.TVShow.UniqueIDs, options, localEpisodes, item.Ordering, token)
+    End Function
+
+    Friend Function GetShowPublicRatings(ids As MediaContainers.UniqueidContainer, token As CancellationToken) As Task(Of MediaContainers.TVShow)
+        Return GetShowByIds(ids, New Structures.ScrapeOptions With {.bMainRating = True}, Array.Empty(Of Database.DBElement)(), Enums.EpisodeOrdering.Standard, token)
+    End Function
+
+    Private Async Function GetShowByIds(ids As MediaContainers.UniqueidContainer, options As Structures.ScrapeOptions,
+                                        localEpisodes As Database.DBElement(), ordering As Enums.EpisodeOrdering,
+                                        token As CancellationToken) As Task(Of MediaContainers.TVShow)
         If _publicClient Is Nothing Then Return Nothing
-        Dim match = Await Resolve(TraktSearchResultType.Show, item.TVShow.UniqueIDs, token).ConfigureAwait(False)
+        Dim match = Await Resolve(TraktSearchResultType.Show, ids, token).ConfigureAwait(False)
         Dim id = If(match?.Show?.Ids?.Trakt, 0UI)
         If id = 0UI Then Return Nothing
         Dim show As New MediaContainers.TVShow With {.Scrapersource = "Trakt.tv"}
@@ -441,8 +451,8 @@ Public Class clsAPITrakt
                         traversal.Token.ThrowIfCancellationRequested()
                         Try
                             Dim batch = options.bEpisodeRating AndAlso (multiEpisodeSeasons.Contains(episode.TVEpisode.Season) OrElse
-                                (item.Ordering <> Enums.EpisodeOrdering.Standard AndAlso localEpisodes.Length > 1))
-                            Dim result = Await GetEpisode(id, episode.TVEpisode, item.Ordering, options.bEpisodeRating, traversal.Token,
+                                (ordering <> Enums.EpisodeOrdering.Standard AndAlso localEpisodes.Length > 1))
+                            Dim result = Await GetEpisode(id, episode.TVEpisode, ordering, options.bEpisodeRating, traversal.Token,
                                                           If(batch, catalogs, Nothing)).ConfigureAwait(False)
                             If result.Details IsNot Nothing Then verified.Add((result.Details, result.Id))
                         Catch ex As Exception When Not traversal.IsCancellationRequested

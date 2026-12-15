@@ -3259,6 +3259,7 @@ Public Class dlgSettings
             chkTVScraperShowPlot.Checked = .TVScraperShowPlot
             chkTVScraperShowPremiered.Checked = .TVScraperShowPremiered
             chkTVScraperShowRatings.Checked = .TVScraperShowRating
+            chkTVScraperParallel.Checked = .TVScraperParallel
             chkTVScraperShowRuntime.Checked = .TVScraperShowRuntime
             chkTVScraperShowStatus.Checked = .TVScraperShowStatus
             chkTVScraperShowStudio.Checked = .TVScraperShowStudio
@@ -5331,6 +5332,7 @@ Public Class dlgSettings
             .TVScraperShowPlot = chkTVScraperShowPlot.Checked
             .TVScraperShowPremiered = chkTVScraperShowPremiered.Checked
             .TVScraperShowRating = chkTVScraperShowRatings.Checked
+            .TVScraperParallel = chkTVScraperParallel.Checked
             .TVScraperRatingDefaultType = txtTVScraperRatingDefaultType.Text
             .TVScraperShowRuntime = chkTVScraperShowRuntime.Checked
             .TVScraperShowStatus = chkTVScraperShowStatus.Checked
@@ -8242,6 +8244,7 @@ Public Class dlgSettings
         chkTVScraperShowPlot.CheckedChanged,
         chkTVScraperShowPremiered.CheckedChanged,
         chkTVScraperShowRatings.CheckedChanged,
+        chkTVScraperParallel.CheckedChanged,
         chkTVScraperShowStatus.CheckedChanged,
         chkTVScraperShowTagline.CheckedChanged,
         chkTVScraperShowTitle.CheckedChanged,

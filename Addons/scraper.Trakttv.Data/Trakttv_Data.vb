@@ -29,6 +29,7 @@ Public Class Addon
     Implements Interfaces.CancellableMovieMetadataProvider
     Implements Interfaces.MovieMetadataByConfirmedIds
     Implements Interfaces.CancellableTVMetadataProvider
+    Implements Interfaces.TVShowPublicRatingsByConfirmedIds
 
 
 #Region "Fields"
@@ -352,6 +353,20 @@ Public Class Addon
         Dim candidate = item
         Dim result = RunMetadata("show", Function(token) _TraktAPI_TV.GetShow(candidate, filtered, localEpisodes, token), cancellationPending)
         Return New Interfaces.ModuleResult_Data_TVShow With {.Result = result.Value, .Cancelled = result.Cancelled, .RetrievalFailed = result.Failed}
+    End Function
+
+    Private Function PrepareTVShowRatingsFetch(ids As MediaContainers.UniqueidContainer, options As Structures.ScrapeOptions,
+                                               cancellationPending As Func(Of Boolean)) As Func(Of Interfaces.ModuleResult_Data_TVShow) Implements Interfaces.TVShowPublicRatingsByConfirmedIds.PrepareTVShowRatingsFetch
+        Dim filtered = Functions.ScrapeOptionsAndAlso(options, ConfigScrapeOptions_TV)
+        If Not filtered.bMainRating OrElse filtered.bMainUserRating Then Return Nothing
+        Dim scraper = _TraktAPI_TV
+        Dim confirmedIds As New MediaContainers.UniqueidContainer(Enums.ContentType.TVShow) With {
+            .IMDbId = ids.IMDbId, .TVDbId = ids.TVDbId, .TMDbId = ids.TMDbId
+        }
+        Return Function()
+                   Dim result = RunMetadata("show", Function(token) scraper.GetShowPublicRatings(confirmedIds, token), cancellationPending)
+                   Return New Interfaces.ModuleResult_Data_TVShow With {.Result = result.Value, .Cancelled = result.Cancelled, .RetrievalFailed = result.Failed}
+               End Function
     End Function
 
     Public Function Scraper_TVEpisode(ByRef oDBElement As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_TVEpisode Implements Interfaces.ScraperModule_Data_TV.Scraper_TVEpisode

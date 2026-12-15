@@ -64,6 +64,7 @@ Public Class ModulesManager
     'Singleton Instace for module manager .. allways use this one
     Private Shared Singleton As ModulesManager = Nothing
     Private Shared ReadOnly MovieMetadataFetchSlots As New SemaphoreSlim(2, 2)
+    Private Shared ReadOnly TVMetadataFetchSlots As New SemaphoreSlim(2, 2)
 
     Private moduleLocation As String = Path.Combine(Functions.AppPath, "Modules")
     Private Shared ReadOnly RetiredTrailerAssemblies As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {
@@ -1431,17 +1432,23 @@ Public Class ModulesManager
     Public Function ScrapeData_TVShowWithOutcome(ByRef DBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByVal ScrapeType As Enums.ScrapeType, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal showMessage As Boolean,
                                                 cancellationPending As Func(Of Boolean)) As MetadataScrapeOutcome
         logger.Trace(String.Format("[ModulesManager] [ScrapeData_TVShow] [Start] {0}", DBElement.TVShow.Title))
+        Dim elapsed = Diagnostics.Stopwatch.StartNew()
         ScrapeModifiers.TVShowIdentityEstablished = False
         Try
             If DBElement.IsOnline OrElse FileUtils.Common.CheckOnlineStatus_TVShow(DBElement, showMessage) Then
-            Dim modules As IEnumerable(Of _externalScraperModuleClass_Data_TV) = externalScrapersModules_Data_TV.Where(Function(e) e.ProcessorModule.ScraperEnabled).OrderBy(Function(e) e.ModuleOrder)
+            Dim modules = externalScrapersModules_Data_TV.Where(Function(e) e.ProcessorModule.ScraperEnabled).
+                OrderBy(Function(e) e.ModuleOrder).Select(Function(e) e.ProcessorModule).ToArray()
             Dim ret As Interfaces.ModuleResult_Data_TVShow
             Dim ScrapedList As New List(Of MediaContainers.TVShow)
             Dim retrievalFailed As Boolean = False
+            Dim parallelRatings = Master.eSettings.TVScraperParallel AndAlso cancellationPending IsNot Nothing AndAlso
+                ScrapeModifiers.MainNFO AndAlso Not ScrapeModifiers.DoSearch AndAlso Not ScrapeModifiers.withEpisodes AndAlso Not ScrapeModifiers.withSeasons AndAlso
+                ScrapeOptions.bMainRating AndAlso Not ScrapeOptions.bMainUserRating
 
             While Not ModulesLoaded
                 Application.DoEvents()
             End While
+            If If(cancellationPending?.Invoke(), False) Then Return MetadataScrapeOutcome.Cancelled
 
             'clean DBTV if the tv show is to be changed. For this, all existing (incorrect) information must be deleted and the images triggers set to remove.
             If (ScrapeType = Enums.ScrapeType.SingleScrape OrElse ScrapeType = Enums.ScrapeType.SingleAuto) AndAlso ScrapeModifiers.DoSearch Then
@@ -1468,25 +1475,35 @@ Public Class ModulesManager
             'create a clone of DBTV
             Dim oShow As Database.DBElement = CType(DBElement.CloneDeep, Database.DBElement)
 
-            If (modules.Count() <= 0) Then
+            If modules.Length = 0 Then
                 logger.Warn("[ModulesManager] [ScrapeData_TVShow] [Abort] No scrapers enabled")
             Else
-                For Each _externalScraperModule As _externalScraperModuleClass_Data_TV In modules
-                    logger.Trace(String.Format("[ModulesManager] [ScrapeData_TVShow] [Using] {0}", _externalScraperModule.ProcessorModule.ModuleName))
-                    AddHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_TV
+                Dim pending As New Queue(Of Interfaces.ModuleResult_Data_TVShow)
+                For index = 0 To modules.Length - 1
+                    If If(cancellationPending?.Invoke(), False) Then Return MetadataScrapeOutcome.Cancelled
+                    Dim provider = modules(index)
+                    logger.Trace("[ModulesManager] [ScrapeData_TVShow] [Using] {0}", provider.ModuleName)
+                    If pending.Count = 0 AndAlso parallelRatings AndAlso index + 1 < modules.Length Then
+                        pending = FetchTVShowRatingsBatch(provider, modules(index + 1), oShow.TVShow.UniqueIDs, ScrapeOptions, cancellationPending)
+                    End If
 
-                    Try
-                        Dim provider = _externalScraperModule.ProcessorModule
-                        Dim cancellable = TryCast(provider, Interfaces.CancellableTVMetadataProvider)
-                        ret = If(cancellable IsNot Nothing AndAlso cancellationPending IsNot Nothing,
-                                 cancellable.ScrapeTVShow(oShow, ScrapeModifiers, ScrapeType, ScrapeOptions, cancellationPending),
-                                 provider.Scraper_TVShow(oShow, ScrapeModifiers, ScrapeType, ScrapeOptions))
-                    Finally
-                        RemoveHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_TV
-                    End Try
+                    If pending.Count > 0 Then
+                        ret = pending.Dequeue()
+                    Else
+                        If If(cancellationPending?.Invoke(), False) Then Return MetadataScrapeOutcome.Cancelled
+                        AddHandler provider.ScraperEvent, AddressOf Handler_ScraperEvent_TV
+                        Try
+                            Dim cancellable = TryCast(provider, Interfaces.CancellableTVMetadataProvider)
+                            ret = If(cancellable IsNot Nothing AndAlso cancellationPending IsNot Nothing,
+                                     cancellable.ScrapeTVShow(oShow, ScrapeModifiers, ScrapeType, ScrapeOptions, cancellationPending),
+                                     provider.Scraper_TVShow(oShow, ScrapeModifiers, ScrapeType, ScrapeOptions))
+                        Finally
+                            RemoveHandler provider.ScraperEvent, AddressOf Handler_ScraperEvent_TV
+                        End Try
+                    End If
 
-                    If ret.Cancelled Then
-                    logger.Trace("[ModulesManager] [ScrapeData_TVShow] Cancelled by provider")
+                    If ret.Cancelled OrElse If(cancellationPending?.Invoke(), False) Then
+                        logger.Trace("[ModulesManager] [ScrapeData_TVShow] Cancelled during provider retrieval")
                         Return MetadataScrapeOutcome.Cancelled
                     End If
                     retrievalFailed = retrievalFailed OrElse ret.RetrievalFailed
@@ -1528,6 +1545,52 @@ Public Class ModulesManager
             End If
         Finally
             ScrapeModifiers.TVShowIdentityEstablished = False
+            logger.Trace("[ModulesManager] [ScrapeData_TVShow] elapsedMs={0}", elapsed.ElapsedMilliseconds)
+        End Try
+    End Function
+
+    Private Shared Function FetchTVShowRatingsBatch(first As Interfaces.ScraperModule_Data_TV, second As Interfaces.ScraperModule_Data_TV,
+                                                    ids As MediaContainers.UniqueidContainer, options As Structures.ScrapeOptions,
+                                                    cancellationPending As Func(Of Boolean)) As Queue(Of Interfaces.ModuleResult_Data_TVShow)
+        Dim results As New Queue(Of Interfaces.ModuleResult_Data_TVShow)
+        Dim firstRatings = TryCast(first, Interfaces.TVShowPublicRatingsByConfirmedIds)
+        Dim secondRatings = TryCast(second, Interfaces.TVShowPublicRatingsByConfirmedIds)
+        ' A provider outside this capability may identify the show, correct an ID, or stop the chain.
+        If firstRatings Is Nothing OrElse secondRatings Is Nothing OrElse first Is second OrElse
+            Not System.Text.RegularExpressions.Regex.IsMatch(If(ids.IMDbId, ""), "\Att[0-9]{7,}\z", System.Text.RegularExpressions.RegexOptions.IgnoreCase) Then Return results
+
+        Dim jobs As (Name As String, Fetch As Func(Of Interfaces.ModuleResult_Data_TVShow))()
+        Try
+            Dim firstFetch = firstRatings.PrepareTVShowRatingsFetch(ids, options, cancellationPending)
+            If firstFetch Is Nothing Then Return results
+            Dim secondFetch = secondRatings.PrepareTVShowRatingsFetch(ids, options, cancellationPending)
+            If secondFetch Is Nothing Then Return results
+            jobs = {(first.ModuleName, firstFetch), (second.ModuleName, secondFetch)}
+        Catch ex As Exception
+            logger.Warn("[ModulesManager] [ScrapeData_TVShow] Parallel ratings preparation failed: {0}", ex.GetType().Name)
+            Return results
+        End Try
+
+        If cancellationPending() Then Return results
+        logger.Trace("[ModulesManager] [ScrapeData_TVShow] Fetching show ratings concurrently: {0}, {1}", first.ModuleName, second.ModuleName)
+        Dim tasks = jobs.Select(Function(job) Task.Run(Function() FetchTVShowRatings(job.Name, job.Fetch, cancellationPending))).ToArray()
+        ' Drain both operations before merging in the configured order or observing cancellation.
+        Return New Queue(Of Interfaces.ModuleResult_Data_TVShow)(Task.WhenAll(tasks).GetAwaiter().GetResult())
+    End Function
+
+    Private Shared Function FetchTVShowRatings(name As String, fetch As Func(Of Interfaces.ModuleResult_Data_TVShow),
+                                              cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_TVShow
+        Do
+            If cancellationPending() Then Return New Interfaces.ModuleResult_Data_TVShow With {.Cancelled = True}
+        Loop Until TVMetadataFetchSlots.Wait(50)
+        Try
+            If cancellationPending() Then Return New Interfaces.ModuleResult_Data_TVShow With {.Cancelled = True}
+            Return fetch()
+        Catch ex As Exception
+            logger.Warn("[ModulesManager] [ScrapeData_TVShow] {0} failed: {1}", name, ex.GetBaseException().GetType().Name)
+            Return New Interfaces.ModuleResult_Data_TVShow With {.RetrievalFailed = True}
+        Finally
+            TVMetadataFetchSlots.Release()
         End Try
     End Function
     ''' <summary>

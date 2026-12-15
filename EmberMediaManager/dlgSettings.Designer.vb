@@ -1230,6 +1230,7 @@ Partial Class dlgSettings
         Me.chkTVScraperEpisodeRatings = New System.Windows.Forms.CheckBox()
         Me.chkTVScraperShowActors = New System.Windows.Forms.CheckBox()
         Me.chkTVScraperShowRatings = New System.Windows.Forms.CheckBox()
+        Me.chkTVScraperParallel = New System.Windows.Forms.CheckBox()
         Me.chkTVScraperShowStudio = New System.Windows.Forms.CheckBox()
         Me.lblTVScraperGlobalHeaderEpisodes = New System.Windows.Forms.Label()
         Me.lblTVScraperGlobalHeaderShowsLock = New System.Windows.Forms.Label()
@@ -17513,6 +17514,8 @@ Partial Class dlgSettings
         Me.tblTVScraperGlobalOpts.Controls.Add(Me.txtTVScraperShowCountryLimit, 3, 5)
         Me.tblTVScraperGlobalOpts.Controls.Add(Me.lblTVScraperGlobalHeaderSeasonsLimit, 6, 1)
         Me.tblTVScraperGlobalOpts.Controls.Add(Me.btnTVScraperSeasonTitleBlacklist, 6, 22)
+        Me.tblTVScraperGlobalOpts.Controls.Add(Me.chkTVScraperParallel, 0, 25)
+        Me.tblTVScraperGlobalOpts.SetColumnSpan(Me.chkTVScraperParallel, 10)
         Me.tblTVScraperGlobalOpts.Dock = System.Windows.Forms.DockStyle.Fill
         Me.tblTVScraperGlobalOpts.Font = New System.Drawing.Font("Segoe UI", 8.25!)
         Me.tblTVScraperGlobalOpts.Location = New System.Drawing.Point(3, 18)
@@ -17546,6 +17549,14 @@ Partial Class dlgSettings
         Me.tblTVScraperGlobalOpts.RowStyles.Add(New System.Windows.Forms.RowStyle())
         Me.tblTVScraperGlobalOpts.Size = New System.Drawing.Size(446, 557)
         Me.tblTVScraperGlobalOpts.TabIndex = 6
+        '
+        'chkTVScraperParallel
+        '
+        Me.chkTVScraperParallel.Anchor = System.Windows.Forms.AnchorStyles.Left
+        Me.chkTVScraperParallel.AutoSize = True
+        Me.chkTVScraperParallel.Name = "chkTVScraperParallel"
+        Me.chkTVScraperParallel.Text = "Run eligible TV scrapers in parallel"
+        Me.chkTVScraperParallel.UseVisualStyleBackColor = True
         '
         'chkTVLockEpisodeRuntime
         '
@@ -25178,6 +25189,7 @@ End Sub
     Friend WithEvents chkTVScraperShowTitle As System.Windows.Forms.CheckBox
     Friend WithEvents chkTVScraperEpisodeTitle As System.Windows.Forms.CheckBox
     Friend WithEvents chkTVScraperShowRatings As System.Windows.Forms.CheckBox
+    Friend WithEvents chkTVScraperParallel As System.Windows.Forms.CheckBox
     Friend WithEvents chkTVScraperShowActors As System.Windows.Forms.CheckBox
     Friend WithEvents chkTVScraperShowStudio As System.Windows.Forms.CheckBox
     Friend WithEvents chkTVScraperShowPremiered As System.Windows.Forms.CheckBox

@@ -27,6 +27,7 @@ Public Class OMDb_Data
     Implements Interfaces.CancellableMovieMetadataProvider
     Implements Interfaces.ScraperModule_Data_TV
     Implements Interfaces.CancellableTVMetadataProvider
+    Implements Interfaces.TVShowPublicRatingsByConfirmedIds
 
 
 #Region "Fields"
@@ -330,14 +331,22 @@ Public Class OMDb_Data
             Scraper.LogSkip(Enums.ContentType.TVShow, If(modifiers.DoSearch, "search mode", "main metadata not requested"))
             Return New Interfaces.ModuleResult_Data_TVShow()
         End If
-        Dim fetch = _OMDbAPI_TV.PrepareRatingsFetch(show.TVShow.UniqueIDs.IMDbId, show.ContentType, options,
-                                                   cancellationPending, ConfigScrapeOptions_TV.bMainRating)
-        If fetch Is Nothing Then Return New Interfaces.ModuleResult_Data_TVShow()
-        Dim result = fetch()
-        Return New Interfaces.ModuleResult_Data_TVShow With {
-            .Result = If(result.Ratings Is Nothing, Nothing, New MediaContainers.TVShow With {.Ratings = result.Ratings}),
-            .Cancelled = result.Cancelled, .RetrievalFailed = result.Failed
-        }
+        Return If(PrepareTVShowRatingsFetch(show.TVShow.UniqueIDs, options, cancellationPending)?.Invoke(),
+                  New Interfaces.ModuleResult_Data_TVShow())
+    End Function
+
+    Private Function PrepareTVShowRatingsFetch(ids As MediaContainers.UniqueidContainer, options As Structures.ScrapeOptions,
+                                               cancellationPending As Func(Of Boolean)) As Func(Of Interfaces.ModuleResult_Data_TVShow) Implements Interfaces.TVShowPublicRatingsByConfirmedIds.PrepareTVShowRatingsFetch
+        Dim fetch = _OMDbAPI_TV.PrepareRatingsFetch(ids.IMDbId, Enums.ContentType.TVShow, options,
+                                                    cancellationPending, ConfigScrapeOptions_TV.bMainRating)
+        If fetch Is Nothing Then Return Nothing
+        Return Function()
+                   Dim result = fetch()
+                   Return New Interfaces.ModuleResult_Data_TVShow With {
+                       .Result = If(result.Ratings Is Nothing, Nothing, New MediaContainers.TVShow With {.Ratings = result.Ratings}),
+                       .Cancelled = result.Cancelled, .RetrievalFailed = result.Failed
+                   }
+               End Function
     End Function
 
     Private Function ScrapeTVEpisode(ByRef episode As Database.DBElement, options As Structures.ScrapeOptions,

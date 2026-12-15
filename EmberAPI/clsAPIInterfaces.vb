@@ -225,6 +225,13 @@ Public Class Interfaces
                                 cancellationPending As Func(Of Boolean)) As ModuleResult_Data_TVSeason
     End Interface
 
+    ' Preparation captures request inputs without fetching. The delegate returns only public show ratings
+    ' and must not change identity, stop the provider chain, or interact with the UI.
+    Public Interface TVShowPublicRatingsByConfirmedIds
+        Function PrepareTVShowRatingsFetch(ids As MediaContainers.UniqueidContainer, options As Structures.ScrapeOptions,
+                                           cancellationPending As Func(Of Boolean)) As Func(Of ModuleResult_Data_TVShow)
+    End Interface
+
     Public Interface CancellableArtworkProvider
         Function ScrapeArtwork(ByRef item As Database.DBElement, ByRef images As MediaContainers.SearchResultsContainer,
                                modifiers As Structures.ScrapeModifiers, cancellationPending As Func(Of Boolean)) As ModuleResult
