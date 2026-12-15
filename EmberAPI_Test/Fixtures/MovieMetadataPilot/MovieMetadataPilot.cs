@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
@@ -12,6 +13,7 @@ using System.Threading.Tasks;
 using EmberAPI;
 using ScraperModule;
 using Movie = EmberAPI.MediaContainers.Movie;
+using Rating = EmberAPI.MediaContainers.RatingDetails;
 using Outcome = EmberAPI.ModulesManager.MetadataScrapeOutcome;
 
 // Run against Release x86 assemblies in a disposable directory with Translations,
@@ -56,6 +58,11 @@ static class MovieMetadataPilot
         Check("downstream still sees latest title", reverse.DownstreamTitle, "Fixture title");
         Check("title protection", Run("locked title", true, lockTitle: true).Metadata, ExistingTitle + "|Thriller|8.2|tt1234567");
 
+        var lockedSerial = Run("serial with locked ratings", false, lockRatings: true);
+        var lockedParallel = Run("parallel with locked ratings", true, lockRatings: true);
+        Check("locked ratings keep the same merged metadata", lockedParallel.Metadata, lockedSerial.Metadata);
+        Check("ratings lock keeps real requests concurrent", lockedParallel.Peak, 2);
+
         var omdbFailure = Run("OMDb HTTP failure", true, failOMDb: true);
         var ofdbFailure = Run("OFDb HTTP failure", true, failOFDb: true);
         Check("OFDb survives OMDb failure", omdbFailure.Metadata, "Fixture title|Thriller||tt1234567");
@@ -94,7 +101,7 @@ static class MovieMetadataPilot
     static RunResult Run(string label, bool enabled, bool reverse = false, bool failOMDb = false, bool failOFDb = false,
         bool cancelOnOverlap = false, bool preCancelled = false, bool separated = false, bool hasId = true, bool identify = false,
         bool doSearch = false, bool hasCancellation = true, bool breakChain = false, string initialTitle = null,
-        bool lockTitle = false, bool omdbReady = true, bool malformedOMDb = false)
+        bool lockTitle = false, bool omdbReady = true, bool malformedOMDb = false, bool lockRatings = false)
     {
         using (var cancellation = new CancellationTokenSource())
         using (var server = new Loopback(failOMDb, failOFDb, malformedOMDb, reverse, cancelOnOverlap ? cancellation : null))
@@ -103,6 +110,7 @@ static class MovieMetadataPilot
             if (preCancelled) cancellation.Cancel();
             Master.eSettings.MovieScraperParallelOMDbOFDb = enabled;
             Master.eSettings.MovieLockTitle = lockTitle;
+            Master.eSettings.MovieLockRating = lockRatings;
             Master.eSettings.ProxyURI = "127.0.0.1";
             Master.eSettings.ProxyPort = server.Port;
 
@@ -143,6 +151,16 @@ static class MovieMetadataPilot
                 IsOnline = true, Language = "de-DE", Movie = new Movie { Title = ExistingTitle }
             };
             if (hasId) element.Movie.UniqueIDs.IMDbId = ImdbId;
+            Rating[] originalRatings = null;
+            if (lockRatings)
+            {
+                originalRatings = new[]
+                {
+                    new Rating { Type = "default", Value = 7.5, Votes = 30, Max = 10 },
+                    new Rating { Type = "imdb", Value = 6.5, Votes = 42, Max = 10, IsDefault = true }
+                };
+                element.Movie.Ratings.Items.AddRange(originalRatings);
+            }
             var modifiers = new Structures.ScrapeModifiers { MainNFO = true, DoSearch = doSearch };
             var stopwatch = Stopwatch.StartNew();
             var outcome = manager.ScrapeData_MovieWithOutcome(ref element, ref modifiers, Enums.ScrapeType.AllAuto, Fields, false, true,
@@ -153,6 +171,12 @@ static class MovieMetadataPilot
                 Check(label + " succeeds", outcome, Outcome.Success);
             var movieResult = element.Movie;
             var ratings = movieResult.Ratings.Items;
+            if (lockRatings)
+            {
+                Check(label + " preserves all entries", ratings.SequenceEqual(originalRatings), true);
+                Check(label + " preserves IMDb value, votes and default",
+                    ratings.Any(r => r.Type == "imdb" && r.Value == 6.5 && r.Votes == 42 && r.IsDefault), true);
+            }
             var metadata = string.Join("|", movieResult.Title, string.Join(",", movieResult.Genres),
                 ratings.Count == 0 ? "" : ratings[0].Value.ToString(System.Globalization.CultureInfo.InvariantCulture), movieResult.UniqueIDs.IMDbId);
             Console.WriteLine("{0}: {1} ms, {2} HTTP requests, peak {3}", label, stopwatch.ElapsedMilliseconds, server.Requests, server.Peak);

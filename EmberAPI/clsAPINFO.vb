@@ -46,6 +46,9 @@ Public Class NFO
     ''' </remarks>
     Public Shared Function MergeDataScraperResults_Movie(ByVal DBMovie As Database.DBElement, ByVal ScrapedList As List(Of MediaContainers.Movie), ByVal ScrapeType As Enums.ScrapeType, ByVal ScrapeOptions As Structures.ScrapeOptions) As Database.DBElement
 
+        'A ratings lock protects the existing list while allowing an empty list to be filled by multiple providers.
+        Dim preserveRatings = Master.eSettings.MovieLockRating AndAlso DBMovie.Movie.RatingsSpecified
+
         'protects the first scraped result against overwriting
         Dim new_Actors As Boolean = False
         Dim new_Certification As Boolean = False
@@ -246,7 +249,7 @@ Public Class NFO
             End If
 
             'Ratings
-            If ScrapeOptions.bMainRating AndAlso scrapedmovie.RatingsSpecified AndAlso Master.eSettings.MovieScraperRating Then
+            If Not preserveRatings AndAlso ScrapeOptions.bMainRating AndAlso scrapedmovie.RatingsSpecified AndAlso Master.eSettings.MovieScraperRating Then
                 'remove old entries that cannot be assigned to a source
                 DBMovie.Movie.Ratings.Items.RemoveAll(Function(f) f.Type = "default")
                 'add new ratings
@@ -374,7 +377,7 @@ Public Class NFO
         End If
 
         'sort Ratings by Default and Type (name)
-        DBMovie.Movie.Ratings.Items.Sort()
+        If Not preserveRatings Then DBMovie.Movie.Ratings.Items.Sort()
 
         'sort UniqueIds by Default and Type (name)
         DBMovie.Movie.UniqueIDs.Items.Sort()
@@ -446,6 +449,8 @@ Public Class NFO
     ''' 2014/09/01 Cocotus - First implementation: Moved all global lock settings in various data scrapers to this function, only apply them once and not in every data scraper module! Should be more maintainable!
     ''' </remarks>
     Public Shared Function MergeDataScraperResults_TV(ByVal DBTV As Database.DBElement, ByVal ScrapedList As List(Of MediaContainers.TVShow), ByVal ScrapeType As Enums.ScrapeType, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal withEpisodes As Boolean) As Database.DBElement
+
+        Dim preserveRatings = Master.eSettings.TVLockShowRating AndAlso DBTV.TVShow.RatingsSpecified
 
         'protects the first scraped result against overwriting
         Dim new_Actors As Boolean = False
@@ -600,7 +605,7 @@ Public Class NFO
             End If
 
             'Ratings
-            If ScrapeOptions.bMainRating AndAlso scrapedshow.RatingsSpecified AndAlso Master.eSettings.TVScraperShowRating Then
+            If Not preserveRatings AndAlso ScrapeOptions.bMainRating AndAlso scrapedshow.RatingsSpecified AndAlso Master.eSettings.TVScraperShowRating Then
                 'remove old entries that cannot be assigned to a source
                 DBTV.TVShow.Ratings.Items.RemoveAll(Function(f) f.Type = "default")
                 'add new ratings
@@ -731,7 +736,7 @@ Public Class NFO
         End If
 
         'sort Ratings by Default and Type (name)
-        DBTV.TVShow.Ratings.Items.Sort()
+        If Not preserveRatings Then DBTV.TVShow.Ratings.Items.Sort()
 
         'sort UniqueIds by Default and Type (name)
         DBTV.TVShow.UniqueIDs.Items.Sort()
@@ -937,6 +942,8 @@ Public Class NFO
     ''' </remarks>
     Private Shared Function MergeDataScraperResults_TVEpisode(ByRef DBTVEpisode As Database.DBElement, ByVal ScrapedList As List(Of MediaContainers.EpisodeDetails), ByVal ScrapeOptions As Structures.ScrapeOptions) As Database.DBElement
 
+        Dim preserveRatings = Master.eSettings.TVLockEpisodeRating AndAlso DBTVEpisode.TVEpisode.RatingsSpecified
+
         'protects the first scraped result against overwriting
         Dim new_Actors As Boolean = False
         Dim new_Aired As Boolean = False
@@ -1050,7 +1057,7 @@ Public Class NFO
             End If
 
             'Ratings
-            If ScrapeOptions.bEpisodeRating AndAlso scrapedepisode.RatingsSpecified AndAlso Master.eSettings.TVScraperEpisodeRating Then
+            If Not preserveRatings AndAlso ScrapeOptions.bEpisodeRating AndAlso scrapedepisode.RatingsSpecified AndAlso Master.eSettings.TVScraperEpisodeRating Then
                 'remove old entries that cannot be assigned to a source
                 DBTVEpisode.TVEpisode.Ratings.Items.RemoveAll(Function(f) f.Type = "default")
                 'add new ratings
@@ -1105,7 +1112,7 @@ Public Class NFO
         End If
 
         'sort Ratings by Default and Type (name)
-        DBTVEpisode.TVEpisode.Ratings.Items.Sort()
+        If Not preserveRatings Then DBTVEpisode.TVEpisode.Ratings.Items.Sort()
 
         'sort UniqueIds by Default and Type (name)
         DBTVEpisode.TVEpisode.UniqueIDs.Items.Sort()

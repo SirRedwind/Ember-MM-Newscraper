@@ -50,5 +50,6 @@ The current local release line is **1.11.2 x86 / .NET Framework 4.8**. The [deve
 
 - Move TV show saving to a serialized background writer with progress and cancellation boundaries. Address the user's feedback that bottom-right progress messages are difficult to notice.
 - Further IMDb modernization, including additional JSON fields, search and episode mapping, and alternate retrieval. Revisit licensed access if IMDb plot or outline becomes a requirement. [IMDb transport investigation](IMDB-SCRAPER-EVOLUTION.md#december-8-transport-follow-up)
-- Resume parallel metadata scraping after the participating providers pass individual reliability and performance validation. Keep the existing OMDb/OFDb pilot opt-in. Use confirmed identities, bounded concurrency, private request state, and configured merge order when evaluating any new pair.
+- Production accepted the opt-in OMDb/OFDb pilot's execution and timing on *Interstellar*. Serial and parallel metadata equivalence remains fixture-verified. The user accepted the Movie, TV show, and TV episode ratings-lock correction based on an isolated production database replay and verified deployment. Recovery checkpoint 29 preserves the accepted release.
+- Keep parallel metadata execution opt-in. Use confirmed identities, bounded concurrency, private request state, and configured merge order when evaluating any new pair. Intelligent merging remains deferred.
 - Evaluate the remaining trailer providers separately. Embedded YouTube playback remains a possible follow-up using the official IFrame Player.
