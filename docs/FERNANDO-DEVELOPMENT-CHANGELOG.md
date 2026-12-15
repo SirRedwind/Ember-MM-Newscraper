@@ -4,6 +4,14 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## December 15 movie metadata merge diagnostic preview
+
+- Production accepted the diagnostic preview after five successful movie scrapes. The log contains 96 matches and 12 raw differences. Production verified diagnostic execution, and fixtures established unchanged serialized metadata. Recovery checkpoint 32 is `fernando-1.11.2-x86-movie-merge-preview`. The portable `EmberMM - Release - x86 - 1.11.2-movie-merge-preview` matched the accepted deployment and standard Release x86 by SHA-256 across all 1,842 shipped files.
+
+- **Log movie metadata merge preview** under **Edit → Settings → Movies → Scrapers - Data → Scraper Fields - Global** defaults off. It records `[Movie Merge Preview]` trace lines with configured provider priority, field locks, language evidence, candidate completeness, ID conflicts, and per-source rating decisions. TMDb records its requested and fallback languages. German-only OFDb and Moviepilot text is marked German, and fields without language evidence are marked unknown.
+- The preview prefers suitable language, complete text over visibly truncated text, and configured provider priority. It retains existing IDs on conflicts and defers conflicting new IDs. Ratings are compared independently by source, including value, scale, votes, and default designation. Comparison lines list all matching providers when several return the same value, and identify derived or normalized values when there is no direct match. Candidate values and IDs are excluded from the diagnostic.
+- The current merge remains the source of saved metadata. The preview captures candidates before the merge and compares them with its result. The x86 fixtures passed 346 assertions across field decisions, serialized output, all-six-provider scheduling, TMDb language attribution, and ratings locks. Reversed provider completion produced identical preview decisions. Release x86 built with zero errors and seven existing Kodi warnings. All 1,842 release files passed SHA-256 verification.
+
 ## December 14 unified movie metadata parallel option
 
 - Production accepted automatic scheduling with all six movie data providers enabled. Four December 14 movie rescrapes logged automatic OMDb/TMDb overlap, successful TMDb and OFDb retrieval, and successful metadata outcomes. Metadata retrieval took 656–1,696 ms from coordinator start. These were opted-in production runs. Serial equivalence, failure handling, and timing comparisons were verified in loopback fixtures.

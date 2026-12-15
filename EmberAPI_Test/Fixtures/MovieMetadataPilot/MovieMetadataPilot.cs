@@ -124,6 +124,9 @@ static class MovieMetadataPilot
         var reversed = FullChain(imdbRoute, true, true, false);
         Check("all providers agree with the serial merge", parallel.Metadata, serial.Metadata);
         Check("reversed completion produces identical metadata", reversed.Metadata, serial.Metadata);
+        Check("merge preview traces are captured", serial.Preview.Length > 0, true);
+        Check("serial and parallel preview decisions agree", serial.Preview.SequenceEqual(parallel.Preview), true);
+        Check("reversed provider completion leaves preview decisions stable", serial.Preview.SequenceEqual(reversed.Preview), true);
         Check("serial request order", serial.FirstCompleted, "OMDb");
         Check("TMDb can finish first even when configured second", parallel.FirstCompleted, "TMDb");
         Check("OMDb can finish first with the same settings", reversed.FirstCompleted, "OMDb");
@@ -137,11 +140,14 @@ static class MovieMetadataPilot
         Check("parallel failures keep the serial merge", parallelFailure.Metadata, serialFailure.Metadata);
         Check("parallel failures do not duplicate requests", parallelFailure.Requests, serialFailure.Requests);
         Check("later Trakt ratings survive upstream errors", parallelFailure.Metadata.Contains("trakt:7.4:214"), true);
+        var disabled = FullChain(imdbRoute, true, false, false, preview: false);
+        Check("disabled preview does not emit diagnostics", disabled.Preview.Length, 0);
+        Check("preview toggle preserves all-provider result", disabled.Metadata, parallel.Metadata);
         Console.WriteLine("All six providers: serial {0} ms, parallel {1} ms, {2} requests each.",
             serial.Elapsed, parallel.Elapsed, parallel.Requests);
     }
 
-    static RunResult FullChain(LocalIMDbRoute route, bool parallel, bool reverse, bool fail)
+    static RunResult FullChain(LocalIMDbRoute route, bool parallel, bool reverse, bool fail, bool preview = true)
     {
         using (var server = new Loopback(fail, false, false, false, null) { FullChain = true, ReverseMovieCompletion = reverse, FailMoviepilot = fail })
         using (var omdbHttp = new HttpClient(new LoopbackOMDb(server.Port)))
@@ -149,6 +155,11 @@ static class MovieMetadataPilot
         {
             route.Port = server.Port;
             Master.eSettings.MovieScraperParallel = parallel;
+            Master.eSettings.MovieScraperMergePreview = preview;
+            var previewLog = new NLog.Targets.MemoryTarget { Layout = "$" + "{message}" };
+            var logging = new NLog.Config.LoggingConfiguration();
+            logging.AddRuleForAllLevels(previewLog, "*MovieMergePreview");
+            NLog.LogManager.Configuration = logging;
             Master.eSettings.ProxyPort = server.Port;
             var fields = Fields;
             fields.bMainOriginalTitle = true;
@@ -191,7 +202,8 @@ static class MovieMetadataPilot
             return new RunResult
             {
                 Metadata = MovieSignature(result), Requests = server.Requests, Peak = server.Peak, Elapsed = elapsed,
-                FirstCompleted = server.CompletionOrder.First()
+                FirstCompleted = server.CompletionOrder.First(),
+                Preview = previewLog.Logs.Where(line => line.StartsWith("[Movie Merge Preview] field=", StringComparison.Ordinal)).ToArray()
             };
         }
     }
@@ -538,6 +550,7 @@ static class MovieMetadataPilot
     sealed class RunResult
     {
         public string Metadata, DownstreamTitle, FirstCompleted;
+        public string[] Preview;
         public Outcome Outcome;
         public long Elapsed;
         public int Requests, Peak;

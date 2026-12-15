@@ -68,6 +68,7 @@ static class TMDbInitialization
 
     static void VerifyReadiness()
     {
+        Master.eSettings.MovieScraperMergePreview = true;
         using (var server = new Loopback(false))
         {
             var module = CreateModule(server, "fixture", true);
@@ -80,12 +81,15 @@ static class TMDbInitialization
             Check("known movie returns a result", result.Result.Title, "Fixture title");
             Check("actor artwork uses configured image URL", result.Result.Actors[0].URLOriginal, "https://images.example/original/actor.jpg");
             Check("English client can fetch fallback plot", result.Result.Plot, "Fallback plot");
+            Check("localized title retains the requested language", result.Result.ScrapedFieldLanguages["Title"], "requested:de-DE");
+            Check("English fallback plot records the fallback language", result.Result.ScrapedFieldLanguages["Plot"], "fallback:en-US");
             Check("one config request covers both clients", server.ConfigRequests, 1);
             Check("both preferred and English details fetched", server.MovieRequests, 2);
             Check("no retrieval failure", result.RetrievalFailed, false);
             Check("next lookup reuses configuration", Scrape(module).Result.Title, "Fixture title");
             Check("config acquired only once", server.ConfigRequests, 1);
         }
+        Master.eSettings.MovieScraperMergePreview = false;
     }
 
     static void VerifyUnavailable()

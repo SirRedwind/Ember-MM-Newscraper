@@ -538,6 +538,13 @@ Public Class Scraper
             Function() If(useEnglish, ResolveRequest(Function(token) englishClient.GetMovieAsync(result.Id, englishLanguage, englishCountry, fallbackMethods, token),
                                                      "GetMovie (English fallback)"), Nothing))
         Dim nMovie As New MediaContainers.Movie With {.Scrapersource = "TMDB"}
+        Dim preferredLanguage = If(String.IsNullOrEmpty(language), "unknown", "requested:" & language)
+        Dim fallbackLanguage = "fallback:" & englishLanguage
+        Dim fieldLanguages As Dictionary(Of String, String) = Nothing
+        If Master.eSettings.MovieScraperMergePreview Then
+            fieldLanguages = New Dictionary(Of String, String)(StringComparer.Ordinal)
+            nMovie.ScrapedFieldLanguages = fieldLanguages
+        End If
 
         'IDs
         nMovie.UniqueIDs.TMDbId = Result.Id
@@ -629,8 +636,10 @@ Public Class Scraper
         If FilteredOptions.bMainGenres Then
             If If(Result.Genres?.Count, 0) > 0 Then
                 nMovie.Genres.AddRange(Result.Genres.Select(Function(f) f.Name))
+                If fieldLanguages IsNot Nothing Then fieldLanguages("Genres") = preferredLanguage
             ElseIf fallback.Value IsNot Nothing AndAlso If(fallback.Value.Genres?.Count, 0) > 0 Then
                 nMovie.Genres.AddRange(fallback.Value.Genres.Select(Function(f) f.Name))
+                If fieldLanguages IsNot Nothing Then fieldLanguages("Genres") = fallbackLanguage
             End If
         End If
 
@@ -647,8 +656,10 @@ Public Class Scraper
         If FilteredOptions.bMainPlot Then
             If Result.Overview IsNot Nothing AndAlso Not String.IsNullOrEmpty(Result.Overview) Then
                 nMovie.Plot = Result.Overview
+                If fieldLanguages IsNot Nothing Then fieldLanguages("Plot") = preferredLanguage
             ElseIf fallback.Value IsNot Nothing AndAlso fallback.Value.Overview IsNot Nothing AndAlso Not String.IsNullOrEmpty(fallback.Value.Overview) Then
                 nMovie.Plot = fallback.Value.Overview
+                If fieldLanguages IsNot Nothing Then fieldLanguages("Plot") = fallbackLanguage
             End If
         End If
 
@@ -717,8 +728,10 @@ Public Class Scraper
         If FilteredOptions.bMainTagline Then
             If Result.Tagline IsNot Nothing AndAlso Not String.IsNullOrEmpty(Result.Tagline) Then
                 nMovie.Tagline = Result.Tagline
+                If fieldLanguages IsNot Nothing Then fieldLanguages("Tagline") = preferredLanguage
             ElseIf fallback.Value IsNot Nothing AndAlso fallback.Value.Tagline IsNot Nothing AndAlso Not String.IsNullOrEmpty(fallback.Value.Tagline) Then
                 nMovie.Tagline = fallback.Value.Tagline
+                If fieldLanguages IsNot Nothing Then fieldLanguages("Tagline") = fallbackLanguage
             End If
         End If
 
@@ -728,8 +741,10 @@ Public Class Scraper
         If FilteredOptions.bMainTitle Then
             If Not String.IsNullOrEmpty(Result.Title) Then
                 nMovie.Title = Result.Title
+                If fieldLanguages IsNot Nothing Then fieldLanguages("Title") = preferredLanguage
             ElseIf fallback.Value IsNot Nothing AndAlso Not String.IsNullOrEmpty(fallback.Value.Title) Then
                 nMovie.Title = fallback.Value.Title
+                If fieldLanguages IsNot Nothing Then fieldLanguages("Title") = fallbackLanguage
             End If
         End If
 

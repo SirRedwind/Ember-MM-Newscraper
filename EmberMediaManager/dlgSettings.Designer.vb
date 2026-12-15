@@ -1424,6 +1424,7 @@ Partial Class dlgSettings
         Me.txtMovieScraperCountryLimit = New System.Windows.Forms.TextBox()
         Me.chkMovieScraperTrailerFromTrailerScrapers = New System.Windows.Forms.CheckBox()
         Me.chkMovieScraperParallel = New System.Windows.Forms.CheckBox()
+        Me.chkMovieScraperMergePreview = New System.Windows.Forms.CheckBox()
         Me.gbMovieScraperMiscOpts = New System.Windows.Forms.GroupBox()
         Me.tblMovieScraperMiscOpts = New System.Windows.Forms.TableLayoutPanel()
         Me.chkMovieScraperCleanPlotOutline = New System.Windows.Forms.CheckBox()
@@ -19212,11 +19213,13 @@ Partial Class dlgSettings
         Me.tblMovieScraperGlobalOpts.Controls.Add(Me.chkMovieScraperTrailerFromTrailerScrapers, 3, 14)
         Me.tblMovieScraperGlobalOpts.Controls.Add(Me.chkMovieScraperParallel, 0, 25)
         Me.tblMovieScraperGlobalOpts.SetColumnSpan(Me.chkMovieScraperParallel, 4)
+        Me.tblMovieScraperGlobalOpts.Controls.Add(Me.chkMovieScraperMergePreview, 0, 26)
+        Me.tblMovieScraperGlobalOpts.SetColumnSpan(Me.chkMovieScraperMergePreview, 4)
         Me.tblMovieScraperGlobalOpts.Dock = System.Windows.Forms.DockStyle.Fill
         Me.tblMovieScraperGlobalOpts.Font = New System.Drawing.Font("Segoe UI", 8.25!)
         Me.tblMovieScraperGlobalOpts.Location = New System.Drawing.Point(3, 18)
         Me.tblMovieScraperGlobalOpts.Name = "tblMovieScraperGlobalOpts"
-        Me.tblMovieScraperGlobalOpts.RowCount = 26
+        Me.tblMovieScraperGlobalOpts.RowCount = 27
         Me.tblMovieScraperGlobalOpts.RowStyles.Add(New System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 20.0!))
         Me.tblMovieScraperGlobalOpts.RowStyles.Add(New System.Windows.Forms.RowStyle())
         Me.tblMovieScraperGlobalOpts.RowStyles.Add(New System.Windows.Forms.RowStyle())
@@ -19226,6 +19229,7 @@ Partial Class dlgSettings
         Me.tblMovieScraperGlobalOpts.RowStyles.Add(New System.Windows.Forms.RowStyle())
         Me.tblMovieScraperGlobalOpts.RowStyles.Add(New System.Windows.Forms.RowStyle())
         Me.tblMovieScraperGlobalOpts.RowStyles.Add(New System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 20.0!))
+        Me.tblMovieScraperGlobalOpts.RowStyles.Add(New System.Windows.Forms.RowStyle())
         Me.tblMovieScraperGlobalOpts.RowStyles.Add(New System.Windows.Forms.RowStyle())
         Me.tblMovieScraperGlobalOpts.RowStyles.Add(New System.Windows.Forms.RowStyle())
         Me.tblMovieScraperGlobalOpts.RowStyles.Add(New System.Windows.Forms.RowStyle())
@@ -20087,6 +20091,14 @@ Partial Class dlgSettings
         Me.chkMovieScraperParallel.Name = "chkMovieScraperParallel"
         Me.chkMovieScraperParallel.Text = "Run eligible movie scrapers in parallel"
         Me.chkMovieScraperParallel.UseVisualStyleBackColor = True
+        '
+        'chkMovieScraperMergePreview
+        '
+        Me.chkMovieScraperMergePreview.Anchor = System.Windows.Forms.AnchorStyles.Left
+        Me.chkMovieScraperMergePreview.AutoSize = True
+        Me.chkMovieScraperMergePreview.Name = "chkMovieScraperMergePreview"
+        Me.chkMovieScraperMergePreview.Text = "Log movie metadata merge preview"
+        Me.chkMovieScraperMergePreview.UseVisualStyleBackColor = True
         '
         '
         'gbMovieScraperMiscOpts
@@ -26561,6 +26573,7 @@ End Sub
     Friend WithEvents chkGeneralNotificationWarning As CheckBox
     Friend WithEvents chkMovieScraperTrailerFromTrailerScrapers As CheckBox
     Friend WithEvents chkMovieScraperParallel As CheckBox
+    Friend WithEvents chkMovieScraperMergePreview As CheckBox
     Friend WithEvents lblTVScraperGlobalHeaderSeasonsLimit As Label
     Friend WithEvents btnTVScraperSeasonTitleBlacklist As Button
 End Class

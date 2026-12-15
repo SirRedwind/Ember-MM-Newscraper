@@ -1154,6 +1154,19 @@ Namespace MediaContainers
         Implements ICloneable
         Implements IComparable(Of Movie)
 
+        <NonSerialized>
+        Private _scrapedFieldLanguages As Dictionary(Of String, String)
+
+        <XmlIgnore>
+        Public Property ScrapedFieldLanguages As Dictionary(Of String, String)
+            Get
+                Return _scrapedFieldLanguages
+            End Get
+            Set(value As Dictionary(Of String, String))
+                _scrapedFieldLanguages = value
+            End Set
+        End Property
+
 #Region "Fields"
 
         Shared _Logger As Logger = LogManager.GetCurrentClassLogger()

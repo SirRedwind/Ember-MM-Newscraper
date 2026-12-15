@@ -964,6 +964,10 @@ Public Class ModulesManager
         If DBElement.IsOnline OrElse FileUtils.Common.CheckOnlineStatus_Movie(DBElement, showMessage) Then
             Dim ret As Interfaces.ModuleResult_Data_Movie
             Dim ScrapedList As New List(Of MediaContainers.Movie)
+            Dim previewSources As List(Of (Name As String, Priority As Integer, Movie As MediaContainers.Movie)) = Nothing
+            If Master.eSettings.MovieScraperMergePreview Then
+                previewSources = New List(Of (Name As String, Priority As Integer, Movie As MediaContainers.Movie))
+            End If
             Dim retrievalFailed As Boolean = False
 
             While Not ModulesLoaded
@@ -1030,6 +1034,7 @@ Public Class ModulesManager
 
                     If ret.Result IsNot Nothing Then
                         ScrapedList.Add(ret.Result)
+                        previewSources?.Add((provider.ModuleName, index + 1, ret.Result))
 
                         'set new informations for following scrapers
                         If ret.Result.UniqueIDsSpecified Then
@@ -1061,10 +1066,12 @@ Public Class ModulesManager
                         Dim newPreferredTrailer As New MediaContainers.MediaFile
                         If MediaFiles.GetPreferredMovieTrailer(nTrailerList, newPreferredTrailer) Then
                             If newPreferredTrailer IsNot Nothing AndAlso newPreferredTrailer.UrlForNfoSpecified Then
-                                ScrapedList.Add(New MediaContainers.Movie With {
+                                Dim trailerMovie As New MediaContainers.Movie With {
                                                 .Scrapersource = newPreferredTrailer.Scraper,
                                                 .Trailer = newPreferredTrailer.UrlForNfo
-                                                })
+                                                }
+                                ScrapedList.Add(trailerMovie)
+                                previewSources?.Add((newPreferredTrailer.Scraper, modules.Length + 1, trailerMovie))
                             End If
                         End If
                     End If
@@ -1073,7 +1080,9 @@ Public Class ModulesManager
                 If If(cancellationPending?.Invoke(), False) Then Return MetadataScrapeOutcome.Cancelled
 
                 'Merge scraperresults considering global datascraper settings
+                Dim preview = MovieMergePreview.TryCapture(DBElement.Movie, DBElement.Language, ScrapeOptions, previewSources)
                 DBElement = NFO.MergeDataScraperResults_Movie(DBElement, ScrapedList, ScrapeType, ScrapeOptions)
+                preview?.LogComparison(DBElement.Movie)
 
                 'create cache paths for Actor Thumbs
                 DBElement.Movie.CreateCachePaths_ActorsThumbs()
