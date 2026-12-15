@@ -232,6 +232,13 @@ Public Class Interfaces
                                            cancellationPending As Func(Of Boolean)) As Func(Of ModuleResult_Data_TVShow)
     End Interface
 
+    ' A confirmed-ID show fetch may return new IDs and title information. It runs last in a batch
+    ' and returns its data without mutating the input, searching for a show, or interacting with the UI.
+    Public Interface TVShowMetadataByConfirmedId
+        Function PrepareConfirmedTVShowFetch(ids As MediaContainers.UniqueidContainer, language As String, options As Structures.ScrapeOptions,
+                                             cancellationPending As Func(Of Boolean)) As Func(Of ModuleResult_Data_TVShow)
+    End Interface
+
     Public Interface CancellableArtworkProvider
         Function ScrapeArtwork(ByRef item As Database.DBElement, ByRef images As MediaContainers.SearchResultsContainer,
                                modifiers As Structures.ScrapeModifiers, cancellationPending As Func(Of Boolean)) As ModuleResult
@@ -599,6 +606,7 @@ Public Class Interfaces
 
         Public RetrievalFailed As Boolean
         Public Result As MediaContainers.TVShow
+        Public CompleteSerial As Func(Of ModuleResult_Data_TVShow)
 
 #End Region 'Fields
 

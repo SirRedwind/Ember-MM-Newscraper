@@ -22,6 +22,7 @@ Imports EmberAPI
 Imports NLog
 
 Public Class TMDB_Data
+    Implements Interfaces.TVShowMetadataByConfirmedId
     Implements Interfaces.ScraperModule_Data_Movie
     Implements Interfaces.CancellableMovieMetadataProvider
     Implements Interfaces.MovieMetadataByTMDbId
@@ -804,13 +805,45 @@ Public Class TMDB_Data
     ''' <param name="Options">What kind of data is being requested from the scrape(global scraper settings)</param>
     ''' <returns>Database.DBElement Object (nMovie) which contains the scraped data</returns>
     ''' <remarks></remarks>
+    Private Function PrepareConfirmedTVShowFetch(ids As MediaContainers.UniqueidContainer, language As String, options As Structures.ScrapeOptions,
+                                                 cancellationPending As Func(Of Boolean)) As Func(Of Interfaces.ModuleResult_Data_TVShow) Implements Interfaces.TVShowMetadataByConfirmedId.PrepareConfirmedTVShowFetch
+        If ids.TMDbId <= 0 Then Return Nothing
+        Dim identity As New MediaContainers.UniqueidContainer(Enums.ContentType.TVShow) With {
+            .TMDbId = ids.TMDbId, .IMDbId = ids.IMDbId, .TVDbId = ids.TVDbId
+        }
+        Dim settings = _SpecialSettings_TV
+        Dim filtered = Functions.ScrapeOptionsAndAlso(options, ConfigScrapeOptions_TV)
+        Dim scraper = _TMDBAPI_TV
+        Return Function() FetchConfirmedTVShow(scraper, settings, identity, language, filtered, cancellationPending, recoverSerial:=False)
+    End Function
+
+    Private Shared Function FetchConfirmedTVShow(scraper As Scraper, settings As SpecialSettings, identity As MediaContainers.UniqueidContainer,
+                                                  language As String, options As Structures.ScrapeOptions, cancellationPending As Func(Of Boolean),
+                                                  recoverSerial As Boolean) As Interfaces.ModuleResult_Data_TVShow
+        Using scraper.BeginRequests(cancellationPending, If(language, String.Empty))
+            Try
+                If Not scraper.EnsureTVAPI(settings) Then Return New Interfaces.ModuleResult_Data_TVShow With {.RetrievalFailed = True}
+                Dim result = scraper.GetConfirmedTVShow(identity, options, recoverSerial)
+                scraper.ThrowIfCancelled()
+                If result.Missing AndAlso (identity.TVDbId > 0 OrElse identity.IMDbIdSpecified) Then
+                    Return New Interfaces.ModuleResult_Data_TVShow With {
+                        .CompleteSerial = Function() FetchConfirmedTVShow(scraper, settings, identity, language, options, cancellationPending, recoverSerial:=True)
+                    }
+                End If
+                Return New Interfaces.ModuleResult_Data_TVShow With {.Result = result.Show, .RetrievalFailed = result.Show Is Nothing AndAlso scraper.RequestFailed}
+            Catch ex As OperationCanceledException
+                Return New Interfaces.ModuleResult_Data_TVShow With {.Cancelled = True}
+            End Try
+        End Using
+    End Function
+
     Function Scraper_TV(ByRef oDBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByRef ScrapeType As Enums.ScrapeType, ByRef ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_TVShow Implements Interfaces.ScraperModule_Data_TV.Scraper_TVShow
         Return ScrapeTVShow(oDBElement, ScrapeModifiers, ScrapeType, ScrapeOptions, Nothing)
     End Function
 
     Private Function ScrapeTVShow(ByRef oDBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByRef ScrapeType As Enums.ScrapeType, ByRef ScrapeOptions As Structures.ScrapeOptions,
                                      cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_TVShow Implements Interfaces.CancellableTVMetadataProvider.ScrapeTVShow
-        Using _TMDBAPI_TV.BeginRequests(cancellationPending)
+        Using _TMDBAPI_TV.BeginRequests(cancellationPending, If(oDBElement.Language, String.Empty))
             Try
                 Dim value = ScrapeTVShowCore(oDBElement, ScrapeModifiers, ScrapeType, ScrapeOptions)
                 _TMDBAPI_TV.ThrowIfCancelled()
@@ -824,13 +857,12 @@ Public Class TMDB_Data
 
     Private Function ScrapeTVShowCore(ByRef oDBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByRef ScrapeType As Enums.ScrapeType, ByRef ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_TVShow
         logger.Trace("[TMDB_Data] [Scraper_TV] [Start]")
-        If Not _TMDBAPI_TV.EnsureAPI(_SpecialSettings_TV) Then
+        If Not _TMDBAPI_TV.EnsureTVAPI(_SpecialSettings_TV) Then
             Return New Interfaces.ModuleResult_Data_TVShow With {.RetrievalFailed = True}
         End If
         Dim nTVShow As MediaContainers.TVShow = Nothing
         Dim FilteredOptions As Structures.ScrapeOptions = Functions.ScrapeOptionsAndAlso(ScrapeOptions, ConfigScrapeOptions_TV)
 
-        _TMDBAPI_TV.DefaultLanguage = oDBElement.Language
 
         If Not ScrapeModifiers.DoSearch AndAlso
             (ScrapeModifiers.MainNFO OrElse
@@ -909,7 +941,7 @@ Public Class TMDB_Data
 
     Private Function ScrapeTVEpisode(ByRef oDBElement As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions,
                                      cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_TVEpisode Implements Interfaces.CancellableTVMetadataProvider.ScrapeTVEpisode
-        Using _TMDBAPI_TV.BeginRequests(cancellationPending)
+        Using _TMDBAPI_TV.BeginRequests(cancellationPending, If(oDBElement.Language, String.Empty))
             Try
                 Dim value = ScrapeTVEpisodeCore(oDBElement, ScrapeOptions)
                 _TMDBAPI_TV.ThrowIfCancelled()
@@ -923,13 +955,12 @@ Public Class TMDB_Data
 
     Private Function ScrapeTVEpisodeCore(ByRef oDBElement As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_TVEpisode
         logger.Trace("[TMDB_Data] [Scraper_TVEpisode] [Start]")
-        If Not _TMDBAPI_TV.EnsureAPI(_SpecialSettings_TV) Then
+        If Not _TMDBAPI_TV.EnsureTVAPI(_SpecialSettings_TV) Then
             Return New Interfaces.ModuleResult_Data_TVEpisode With {.RetrievalFailed = True}
         End If
         Dim nTVEpisode As New MediaContainers.EpisodeDetails
         Dim FilteredOptions As Structures.ScrapeOptions = Functions.ScrapeOptionsAndAlso(ScrapeOptions, ConfigScrapeOptions_TV)
 
-        _TMDBAPI_TV.DefaultLanguage = oDBElement.Language
 
         If Not oDBElement.TVShow.UniqueIDs.TMDbIdSpecified AndAlso oDBElement.TVShow.UniqueIDs.TVDbIdSpecified Then
             oDBElement.TVShow.UniqueIDs.TMDbId = _TMDBAPI_TV.GetTMDBbyTVDB(oDBElement.TVShow.UniqueIDs.TVDbId)
@@ -974,7 +1005,7 @@ Public Class TMDB_Data
 
     Friend Function ScrapeTVSeason(ByRef oDBElement As Database.DBElement, scrapeOptions As Structures.ScrapeOptions,
                                     cancellationPending As Func(Of Boolean), selectParent As Func(Of Database.DBElement, Integer)) As Interfaces.ModuleResult_Data_TVSeason
-        Using _TMDBAPI_TV.BeginRequests(cancellationPending)
+        Using _TMDBAPI_TV.BeginRequests(cancellationPending, If(oDBElement.Language, String.Empty))
             Try
                 Dim value = ScrapeTVSeasonCore(oDBElement, scrapeOptions, selectParent)
                 _TMDBAPI_TV.ThrowIfCancelled()
@@ -989,8 +1020,7 @@ Public Class TMDB_Data
                                         selectParent As Func(Of Database.DBElement, Integer)) As Interfaces.ModuleResult_Data_TVSeason
         logger.Trace("[TMDB_Data] [Scraper_TVSeason] [Start]")
         If oDBElement.TVShow Is Nothing OrElse Not If(oDBElement.TVSeason?.SeasonSpecified, False) Then Return New Interfaces.ModuleResult_Data_TVSeason()
-        If Not _TMDBAPI_TV.EnsureAPI(_SpecialSettings_TV) Then Return New Interfaces.ModuleResult_Data_TVSeason()
-        _TMDBAPI_TV.DefaultLanguage = oDBElement.Language
+        If Not _TMDBAPI_TV.EnsureTVAPI(_SpecialSettings_TV) Then Return New Interfaces.ModuleResult_Data_TVSeason()
         Dim identity = oDBElement.TVShow.UniqueIDs
         Dim showId = identity.TMDbId
         Dim needsParentId = showId <= 0

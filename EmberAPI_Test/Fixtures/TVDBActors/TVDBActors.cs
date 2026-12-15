@@ -476,7 +476,8 @@ static class TVDBActors
         readonly Thread accept;
         readonly byte[] german;
         public volatile byte[] English;
-        public volatile bool StallGerman, FailGerman;
+        public volatile bool StallGerman, StallEnglish, FailGerman;
+        public int DelayMs;
         public readonly ManualResetEventSlim StallStarted = new ManualResetEventSlim();
         public readonly ManualResetEventSlim StallClosed = new ManualResetEventSlim();
         public readonly ConcurrentQueue<string> Targets = new ConcurrentQueue<string>();
@@ -513,6 +514,7 @@ static class TVDBActors
                     string target = reader.ReadLine();
                     for (var header = reader.ReadLine(); !string.IsNullOrEmpty(header); header = reader.ReadLine()) { }
                     Targets.Enqueue(target);
+                    if (DelayMs > 0) Thread.Sleep(DelayMs);
                     bool localized = target.Contains("/de.zip ");
                     var body = localized ? german : English;
                     bool failed = localized && FailGerman;
@@ -520,7 +522,7 @@ static class TVDBActors
                         "\r\nContent-Length: " + (failed ? 0 : body.Length) + "\r\nConnection: close\r\n\r\n");
                     stream.Write(headers, 0, headers.Length);
                     if (failed) return;
-                    if (localized && StallGerman)
+                    if (localized ? StallGerman : StallEnglish)
                     {
                         stream.WriteByte(body[0]);
                         StallStarted.Set();
@@ -540,6 +542,180 @@ static class TVDBActors
         {
             listener.Stop();
             accept.Join();
+        }
+    }
+
+    static void TestParallelShow()
+    {
+        var settings = new AdvancedSettings();
+        settings.SetSetting("APIKey", "fixture-key", "scraper.Data.TVDB");
+        settings.SetBooleanSetting("FallBackEn", true, "scraper.Data.TVDB", false, Enums.ContentType.TV);
+        var englishXml = SeriesXml.Replace("tt1234567", "tt2345678");
+        var germanXml = englishXml.Replace("Fixture show", "Lokaler Titel").Replace("Show plot", "");
+        var english = MakeArchive(Cast, englishXml, Banners);
+        var german = MakeArchive(Cast, germanXml, Banners, "de");
+        using (var warmup = new ArtworkServer(english, german)) RunTVDBShow(warmup, false);
+        using (var serialServer = new ArtworkServer(english, german) { DelayMs = 140 })
+        using (var parallelServer = new ArtworkServer(english, german) { DelayMs = 140 })
+        {
+            var serial = RunTVDBShow(serialServer, false);
+            var parallel = RunTVDBShow(parallelServer, true);
+            Check("deterministic merged TVDB metadata", serial.Metadata, parallel.Metadata);
+            Check("localized title and English plot", true, parallel.Metadata.StartsWith("Lokaler Titel|Show plot|"));
+            Check("serial waits for the ratings provider", false, serial.Overlap);
+            Check("parallel overlaps the archive requests and ratings provider", true, parallel.Overlap);
+            Check("serial and parallel make the same two archive requests", 2, serialServer.Targets.Count);
+            Check("prepared worker uses the locale and fallback exactly once", "de,en",
+                string.Join(",", parallelServer.Targets.Select(path => path.Contains("/de.zip ") ? "de" : "en")));
+            Check("earlier ratings see the original IMDb ID", "tt1234567", parallel.RatingsId);
+            Check("later provider sees TVDB identity before running", "tt2345678", parallel.DownstreamId);
+            Check("single execution per ratings provider", 1, parallel.RatingsCalls);
+            Check("no further TVDB GETs on a warm run", parallel.Metadata, RunTVDBShow(parallelServer, true).Metadata);
+            Check("warm localized and fallback archives reused", 2, parallelServer.Targets.Count);
+            Console.WriteLine("TVDB controlled cold retrieval: serial {0} ms, parallel {1} ms, two archive requests each.", serial.Elapsed, parallel.Elapsed);
+            var locked = RunTVDBShow(parallelServer, true, locked: true);
+            Check("locked title, plot and ratings preserved", true, locked.Metadata.StartsWith("Stored title|Stored plot|imdb:1:10:2:True"));
+        }
+        using (var server = new ArtworkServer(english, german) { StallGerman = true })
+        {
+            var cancelled = RunTVDBShow(server, true, cancel: true);
+            Check("show scrape cancellation", ModulesManager.MetadataScrapeOutcome.Cancelled, cancelled.Outcome);
+            Check("cancel closes the active archive response", true, server.StallClosed.Wait(1500));
+            Check("cancel prevents merge and downstream work", true, cancelled.Metadata.StartsWith("Stored title|Stored plot|") && cancelled.DownstreamId == null);
+            Check("cancelled localized archive starts no fallback", 1, server.Targets.Count);
+        }
+        using (var server = new ArtworkServer(english, german) { StallEnglish = true })
+        {
+            var cancelled = RunTVDBShow(server, true, cancel: true);
+            Check("cancellation during English fallback", ModulesManager.MetadataScrapeOutcome.Cancelled, cancelled.Outcome);
+            Check("fallback transport closes on cancellation", true, server.StallClosed.Wait(1500));
+            Check("fallback cancellation preserves stored metadata", true, cancelled.Metadata.StartsWith("Stored title|Stored plot|") && cancelled.DownstreamId == null);
+            Check("localized and fallback requests were made once", 2, server.Targets.Count);
+        }
+        using (var server = new ArtworkServer(english, german) { FailGerman = true })
+        {
+            var failed = RunTVDBShow(server, true);
+            Check("ratings survive a failed archive", ModulesManager.MetadataScrapeOutcome.Success, failed.Outcome);
+            Check("failed TVDB retrieval supplies no IDs or text", true, failed.Metadata.StartsWith("Stored title|Stored plot|") && failed.DownstreamId == "tt1234567");
+            Check("failed archive was requested once", 1, server.Targets.Count);
+        }
+        var wrong = MakeArchive(Cast, germanXml.Replace("<id>123</id>", "<id>555</id>"), Banners, "de");
+        using (var server = new ArtworkServer(english, wrong))
+        {
+            var mismatch = RunTVDBShow(server, true);
+            Check("wrong series is rejected before merging", "tt1234567", mismatch.DownstreamId);
+            Check("wrong series cannot trigger fallback", 1, server.Targets.Count);
+        }
+        using (var server = new ArtworkServer(english, german))
+        {
+            var reversedPriority = RunTVDBShow(server, true, tvdbFirst: true);
+            Check("ratings behind TVDB use the resolved identity in serial", "tt2345678", reversedPriority.RatingsId);
+            Check("ratings behind TVDB do not overlap its archive requests", false, reversedPriority.Overlap);
+        }
+        using (var server = new ArtworkServer(english, german))
+        {
+            var tvdb = new ScraperModule.TVDB_Data();
+            SetField(tvdb, "_showArchiveMirrorAddress", server.Host);
+            var capability = (Interfaces.TVShowMetadataByConfirmedId)tvdb;
+            var ids = new EmberAPI.MediaContainers.UniqueidContainer(Enums.ContentType.TVShow) { TVDbId = 123 };
+            var fields = new Structures.ScrapeOptions { bMainTitle = true, bMainPlot = true };
+            var de = capability.PrepareConfirmedTVShowFetch(ids, "de", fields, () => false);
+            var en = capability.PrepareConfirmedTVShowFetch(ids, "en", fields, () => false);
+            ids.TVDbId = 999;
+            settings.SetSetting("APIKey", "changed-key", "scraper.Data.TVDB");
+            settings.SetBooleanSetting("FallBackEn", false, "scraper.Data.TVDB", false, Enums.ContentType.TV);
+            var tasks = new[] { Task.Run(de), Task.Run(en) };
+            Task.WaitAll(tasks);
+            Check("request-local localized title and fallback", "Lokaler Titel|Show plot", tasks[0].Result.Result.Title + "|" + tasks[0].Result.Result.Plot);
+            Check("request-local English title", "Fixture show", tasks[1].Result.Result.Title);
+            Check("prepared operations retain API key and ID snapshot", true, server.Targets.All(path => path.Contains("/fixture-key/series/123/")));
+        }
+    }
+
+    static (long Elapsed, string Metadata, bool Overlap, string RatingsId, int RatingsCalls, string DownstreamId, ModulesManager.MetadataScrapeOutcome Outcome)
+        RunTVDBShow(ArtworkServer server, bool parallel, bool locked = false, bool cancel = false, bool tvdbFirst = false)
+    {
+        Master.eSettings = new Settings { TVScraperParallel = parallel, TVLockShowTitle = locked, TVLockShowPlot = locked,
+            TVLockShowRating = locked, TVScraperRatingDefaultType = "imdb" };
+        var tvdb = new ScraperModule.TVDB_Data { ScraperEnabled = true };
+        SetField(tvdb, "_showArchiveMirrorAddress", server.Host);
+        var ratings = new ShowRatingsProbe(server);
+        string downstreamId = null;
+        var downstream = new ShowProbe(ids => { downstreamId = ids.IMDbId; return default; });
+        var manager = new ModulesManager();
+        var providers = tvdbFirst ? new Interfaces.ScraperModule_Data_TV[] { tvdb, ratings, downstream } :
+            new Interfaces.ScraperModule_Data_TV[] { ratings, tvdb, downstream };
+        foreach (var provider in providers)
+            manager.externalScrapersModules_Data_TV.Add(new ModulesManager._externalScraperModuleClass_Data_TV
+                { ProcessorModule = provider, ModuleOrder = manager.externalScrapersModules_Data_TV.Count });
+        var item = new Database.DBElement(Enums.ContentType.TVShow) { IsOnline = true, Language = "de-DE",
+            TVShow = new EmberAPI.MediaContainers.TVShow { Title = "Stored title", Plot = "Stored plot" } };
+        item.TVShow.UniqueIDs.IMDbId = "tt1234567";
+        item.TVShow.UniqueIDs.TVDbId = 123;
+        item.TVShow.Ratings.Items.Add(new EmberAPI.MediaContainers.RatingDetails { Type = "imdb", Value = 1, Max = 10, Votes = 2, IsDefault = true });
+        item.Seasons.Add(new Database.DBElement(Enums.ContentType.TVSeason) { TVSeason = new EmberAPI.MediaContainers.SeasonDetails { Season = -1 } });
+        var fields = new Structures.ScrapeOptions { bMainTitle = true, bMainPlot = true, bMainRating = true };
+        var modifiers = new Structures.ScrapeModifiers { MainNFO = true };
+        var watch = Stopwatch.StartNew();
+        var outcome = manager.ScrapeData_TVShowWithOutcome(ref item, ref modifiers, Enums.ScrapeType.SingleField, fields, false,
+            () => cancel && server.StallStarted.IsSet);
+        var show = item.TVShow;
+        var signature = show.Title + "|" + show.Plot + "|" + string.Join(",", show.Ratings.Items.Select(r =>
+            FormattableString.Invariant($"{r.Type}:{r.Value}:{r.Max}:{r.Votes}:{r.IsDefault}"))) + "|" + show.UniqueIDs.IMDbId;
+        return (watch.ElapsedMilliseconds, signature, ratings.Overlap, ratings.Imdb, ratings.Calls, downstreamId, outcome);
+    }
+
+    class ShowProbe : Interfaces.ScraperModule_Data_TV
+    {
+        readonly Func<EmberAPI.MediaContainers.UniqueidContainer, Interfaces.ModuleResult_Data_TVShow> read;
+        public ShowProbe(Func<EmberAPI.MediaContainers.UniqueidContainer, Interfaces.ModuleResult_Data_TVShow> read) { this.read = read; }
+        public string ModuleName => GetType().Name;
+        public string ModuleVersion => "1";
+        public bool ScraperEnabled { get; set; } = true;
+        public virtual Interfaces.ModuleResult_Data_TVShow Scraper_TVShow(ref Database.DBElement show, ref Structures.ScrapeModifiers modifiers,
+            ref Enums.ScrapeType type, ref Structures.ScrapeOptions options) => read(show.TVShow.UniqueIDs);
+        public Interfaces.ModuleResult_Data_TVEpisode Scraper_TVEpisode(ref Database.DBElement item, Structures.ScrapeOptions options) => default;
+        public Interfaces.ModuleResult_Data_TVSeason Scraper_TVSeason(ref Database.DBElement item, Structures.ScrapeOptions options) => default;
+        public event Interfaces.ScraperModule_Data_TV.ModuleSettingsChangedEventHandler ModuleSettingsChanged { add { } remove { } }
+        public event Interfaces.ScraperModule_Data_TV.ScraperEventEventHandler ScraperEvent { add { } remove { } }
+        public event Interfaces.ScraperModule_Data_TV.ScraperSetupChangedEventHandler ScraperSetupChanged { add { } remove { } }
+        public event Interfaces.ScraperModule_Data_TV.SetupNeedsRestartEventHandler SetupNeedsRestart { add { } remove { } }
+        public void Init(string assemblyName) { }
+        public void ScraperOrderChanged() { }
+        public Containers.SettingsPanel InjectSetupScraper() => null;
+        public void SaveSetupScraper(bool dispose) { }
+    }
+
+    sealed class ShowRatingsProbe : ShowProbe, Interfaces.TVShowPublicRatingsByConfirmedIds
+    {
+        readonly ArtworkServer server;
+        public bool Overlap;
+        public int Calls;
+        public string Imdb;
+        public ShowRatingsProbe(ArtworkServer server) : base(_ => default) { this.server = server; }
+        public override Interfaces.ModuleResult_Data_TVShow Scraper_TVShow(ref Database.DBElement show, ref Structures.ScrapeModifiers modifiers,
+            ref Enums.ScrapeType type, ref Structures.ScrapeOptions options) => Fetch(show.TVShow.UniqueIDs.IMDbId, () => false);
+        public Func<Interfaces.ModuleResult_Data_TVShow> PrepareTVShowRatingsFetch(EmberAPI.MediaContainers.UniqueidContainer ids,
+            Structures.ScrapeOptions options, Func<bool> cancellationPending)
+        {
+            var id = ids.IMDbId;
+            return () => Fetch(id, cancellationPending);
+        }
+        Interfaces.ModuleResult_Data_TVShow Fetch(string id, Func<bool> cancellationPending)
+        {
+            Calls++;
+            Imdb = id;
+            var requestsAtStart = server.Targets.Count;
+            var watch = Stopwatch.StartNew();
+            while (watch.ElapsedMilliseconds < 365)
+            {
+                if (cancellationPending()) return new Interfaces.ModuleResult_Data_TVShow { Cancelled = true };
+                Thread.Sleep(10);
+            }
+            Overlap = server.Targets.Count > requestsAtStart;
+            var show = new EmberAPI.MediaContainers.TVShow();
+            show.Ratings.Add(new EmberAPI.MediaContainers.RatingDetails { Type = "imdb", Value = 8.1, Max = 10, Votes = 42 });
+            return new Interfaces.ModuleResult_Data_TVShow { Result = show };
         }
     }
 
@@ -588,6 +764,12 @@ static class TVDBActors
             return;
         }
         WebRequest.DefaultWebProxy = null;
+        if (args.Length > 0 && args[0] == "--parallel-show")
+        {
+            TestParallelShow();
+            Console.WriteLine("Passed " + checks + " TVDB parallel show assertions.");
+            return;
+        }
         if (args.Length > 0 && args[0] == "--artwork-settings-baseline")
         {
             TestArtworkSettings(true);

@@ -1,5 +1,8 @@
 using System;
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
@@ -35,7 +38,137 @@ static class TMDbInitialization
 
         VerifyReadiness();
         VerifyUnavailable();
+        VerifyParallelTV();
         Console.WriteLine("Passed " + checks + " TMDb initialization assertions.");
+    }
+
+    static void VerifyParallelTV()
+    {
+        using (var server = new Loopback(false))
+        {
+            server.ReleaseConfig.Set();
+            var module = new TMDB_Data();
+            typeof(TMDB_Data).GetField("_SpecialSettings_TV", PrivateInstance).SetValue(module,
+                new TMDB_Data.SpecialSettings { APIKey = "fixture", FallBackEng = true });
+            var scraper = Activator.CreateInstance(typeof(Scraper), PrivateInstance, null,
+                new object[] { new Func<string, TMDbClient>(server.NewClient) }, null);
+            typeof(TMDB_Data).GetField("_TMDBAPI_TV", PrivateInstance).SetValue(module, scraper);
+            var fields = new Structures.ScrapeOptions { bMainTitle = true, bMainPlot = true, bMainRating = true };
+            TMDB_Data.ConfigScrapeOptions_TV = fields;
+            module.ScraperEnabled_TV = true;
+            var item = NewShow(42, "es-ES");
+            var capability = (Interfaces.TVShowMetadataByConfirmedId)module;
+            var es = capability.PrepareConfirmedTVShowFetch(item.TVShow.UniqueIDs, "es-ES", fields, () => false);
+            var pt = capability.PrepareConfirmedTVShowFetch(item.TVShow.UniqueIDs, "pt-BR", fields, () => false);
+            item.TVShow.UniqueIDs.TMDbId = 999;
+            var requests = new[] { Task.Run(es), Task.Run(pt) };
+            Task.WaitAll(requests);
+            Check("Spanish request keeps its title and falls back for the empty plot", requests[0].Result.Result.Title + "|" + requests[0].Result.Result.Plot, "Titulo ES|English overview");
+            Check("Brazilian request keeps its own locale", requests[1].Result.Result.Title + "|" + requests[1].Result.Result.Plot, "Titulo BR|Resumo BR");
+            Check("parallel locales use one configuration", server.ConfigRequests, 1);
+            Check("two locale requests plus one English fallback", server.TVRequests.Count, 3);
+
+            var serial = RunTV(module, server, fields, false, 42);
+            var parallel = RunTV(module, server, fields, true, 42);
+            Check("serial and parallel metadata equivalence", parallel.Signature, serial.Signature);
+            Check("overlap only with opt-in", serial.Overlap + "/" + parallel.Overlap, "False/True");
+            Check("Spanish detail and English fallback preserve request count", serial.Requests.Length + "/" + parallel.Requests.Length, "2/2");
+            Check("field locks preserve stored text and ratings", RunTV(module, server, fields, true, 42, locked: true).Signature,
+                "Stored|Stored plot|1|42");
+            var recovered = RunTV(module, server, fields, true, 99);
+            Check("recovery runs after the ratings batch drains", recovered.RecoveredDuringRatings, false);
+            Check("only one request for obsolete ID", recovered.Requests.Count(p => p.Contains("/tv/99?")), 1);
+            Check("replacement ID reaches the following provider", recovered.DownstreamId, 42);
+            Check("recovery result matches the original serial path", recovered.Signature, serial.Signature);
+            var cancelled = RunTV(module, server, fields, true, 42, cancel: true);
+            Check("cancellation keeps prior metadata and skips following provider", cancelled.Signature + "/" + cancelled.DownstreamId, "Stored|Stored plot|1|42/0");
+            Check("cancelled request closes its transport", server.StallClosed.Wait(1500), true);
+            Console.WriteLine("TMDb controlled show retrieval: serial {0} ms, parallel {1} ms, two requests each.", serial.Elapsed, parallel.Elapsed);
+        }
+    }
+
+    static Database.DBElement NewShow(int id, string language)
+    {
+        var item = new Database.DBElement(Enums.ContentType.TVShow) { IsOnline = true, Language = language,
+            TVShow = new EmberAPI.MediaContainers.TVShow { Title = "Stored", Plot = "Stored plot" } };
+        item.TVShow.UniqueIDs.IMDbId = "tt1234567";
+        item.TVShow.UniqueIDs.TVDbId = 123;
+        item.TVShow.UniqueIDs.TMDbId = id;
+        item.TVShow.Ratings.Items.Add(new EmberAPI.MediaContainers.RatingDetails { Type = "imdb", Value = 1, Max = 10, Votes = 2, IsDefault = true });
+        item.Seasons.Add(new Database.DBElement(Enums.ContentType.TVSeason) { TVSeason = new EmberAPI.MediaContainers.SeasonDetails { Season = -1 } });
+        return item;
+    }
+
+    static (string Signature, bool Overlap, bool RecoveredDuringRatings, int DownstreamId, string[] Requests, long Elapsed)
+        RunTV(TMDB_Data module, Loopback server, Structures.ScrapeOptions fields, bool parallel, int showId, bool locked = false, bool cancel = false)
+    {
+        Master.eSettings = new Settings { TVScraperParallel = parallel, TVLockShowTitle = locked, TVLockShowPlot = locked,
+            TVLockShowRating = locked, TVScraperRatingDefaultType = "imdb" };
+        server.TVDelay = 125;
+        server.StallTV = cancel;
+        int downstreamId = 0;
+        var start = server.TVRequests.Count;
+        var manager = new ModulesManager();
+        var ratings = new RatingsProbe(server);
+        foreach (var provider in new Interfaces.ScraperModule_Data_TV[] { ratings, module, new TVProbe(id => downstreamId = id) })
+            manager.externalScrapersModules_Data_TV.Add(new ModulesManager._externalScraperModuleClass_Data_TV
+                { ProcessorModule = provider, ModuleOrder = manager.externalScrapersModules_Data_TV.Count });
+        var item = NewShow(showId, "es-ES");
+        var modifiers = new Structures.ScrapeModifiers { MainNFO = true };
+        var elapsed = Stopwatch.StartNew();
+        var outcome = manager.ScrapeData_TVShowWithOutcome(ref item, ref modifiers, Enums.ScrapeType.SingleField,
+            fields, false, () => cancel && server.StallStarted.IsSet);
+        Check("expected coordinator outcome", outcome, cancel ? ModulesManager.MetadataScrapeOutcome.Cancelled : ModulesManager.MetadataScrapeOutcome.Success);
+        return (item.TVShow.Title + "|" + item.TVShow.Plot + "|" + item.TVShow.Ratings.Items.Single(r => r.Type == "imdb").Value + "|" + item.TVShow.UniqueIDs.TMDbId,
+            ratings.Overlap, ratings.RecoveredDuringRatings, downstreamId, server.TVRequests.Skip(start).ToArray(), elapsed.ElapsedMilliseconds);
+    }
+
+    class TVProbe : Interfaces.ScraperModule_Data_TV
+    {
+        readonly Action<int> observe;
+        public TVProbe(Action<int> observe) { this.observe = observe; }
+        public string ModuleName => GetType().Name;
+        public string ModuleVersion => "1";
+        public bool ScraperEnabled { get; set; } = true;
+        public virtual Interfaces.ModuleResult_Data_TVShow Scraper_TVShow(ref Database.DBElement item, ref Structures.ScrapeModifiers mod,
+            ref Enums.ScrapeType type, ref Structures.ScrapeOptions fields) { observe(item.TVShow.UniqueIDs.TMDbId); return default; }
+        public Interfaces.ModuleResult_Data_TVEpisode Scraper_TVEpisode(ref Database.DBElement item, Structures.ScrapeOptions fields) => default;
+        public Interfaces.ModuleResult_Data_TVSeason Scraper_TVSeason(ref Database.DBElement item, Structures.ScrapeOptions fields) => default;
+        public event Interfaces.ScraperModule_Data_TV.ModuleSettingsChangedEventHandler ModuleSettingsChanged { add { } remove { } }
+        public event Interfaces.ScraperModule_Data_TV.ScraperEventEventHandler ScraperEvent { add { } remove { } }
+        public event Interfaces.ScraperModule_Data_TV.ScraperSetupChangedEventHandler ScraperSetupChanged { add { } remove { } }
+        public event Interfaces.ScraperModule_Data_TV.SetupNeedsRestartEventHandler SetupNeedsRestart { add { } remove { } }
+        public void Init(string assemblyName) { }
+        public void ScraperOrderChanged() { }
+        public Containers.SettingsPanel InjectSetupScraper() => null;
+        public void SaveSetupScraper(bool dispose) { }
+    }
+
+    sealed class RatingsProbe : TVProbe, Interfaces.TVShowPublicRatingsByConfirmedIds
+    {
+        readonly Loopback server;
+        public bool Overlap, RecoveredDuringRatings;
+        public RatingsProbe(Loopback server) : base(_ => { }) { this.server = server; }
+        public override Interfaces.ModuleResult_Data_TVShow Scraper_TVShow(ref Database.DBElement item, ref Structures.ScrapeModifiers mod,
+            ref Enums.ScrapeType type, ref Structures.ScrapeOptions fields) => Fetch(() => false);
+        public Func<Interfaces.ModuleResult_Data_TVShow> PrepareTVShowRatingsFetch(EmberAPI.MediaContainers.UniqueidContainer ids,
+            Structures.ScrapeOptions options, Func<bool> cancellationPending) => () => Fetch(cancellationPending);
+        Interfaces.ModuleResult_Data_TVShow Fetch(Func<bool> cancel)
+        {
+            var start = server.TVRequests.Count;
+            var timer = Stopwatch.StartNew();
+            while (timer.ElapsedMilliseconds < 370)
+            {
+                if (cancel()) return new Interfaces.ModuleResult_Data_TVShow { Cancelled = true };
+                Thread.Sleep(10);
+            }
+            var during = server.TVRequests.Skip(start).ToArray();
+            Overlap = during.Length > 0;
+            RecoveredDuringRatings = during.Any(p => p.Contains("/find/"));
+            var show = new EmberAPI.MediaContainers.TVShow();
+            show.Ratings.Add(new EmberAPI.MediaContainers.RatingDetails { Type = "imdb", Value = 8, Max = 10, Votes = 42 });
+            return new Interfaces.ModuleResult_Data_TVShow { Result = show };
+        }
     }
 
     static void ReproduceLegacy()
@@ -185,6 +318,11 @@ static class TMDbInitialization
         public readonly ManualResetEventSlim ReleaseConfig = new ManualResetEventSlim();
         public int MovieRequests, ConfigRequests, TranslatedRequests;
         public volatile bool FailConfig;
+        public volatile bool StallTV;
+        public int TVDelay;
+        public readonly ConcurrentQueue<string> TVRequests = new ConcurrentQueue<string>();
+        public readonly ManualResetEventSlim StallStarted = new ManualResetEventSlim();
+        public readonly ManualResetEventSlim StallClosed = new ManualResetEventSlim();
 
         public Loopback(bool failConfig)
         {
@@ -252,6 +390,28 @@ static class TMDbInitialization
                     }
                     body = "{\"id\":42,\"imdb_id\":\"tt1234567\",\"title\":\"" + title + "\",\"original_title\":\"" + original + "\",\"overview\":\"" + overview +
                         "\",\"credits\":{\"cast\":[{\"id\":1,\"name\":\"Actor\",\"character\":\"Role\",\"profile_path\":\"/actor.jpg\"}]}" + evidence + "}";
+                }
+                else if (request.Contains("/tv/") || request.Contains("/find/"))
+                {
+                    TVRequests.Enqueue(request);
+                    if (StallTV)
+                    {
+                        stream.ReadTimeout = 2500;
+                        StallStarted.Set();
+                        try { if (stream.ReadByte() == -1) StallClosed.Set(); }
+                        catch (IOException ex) when ((ex.InnerException as SocketException)?.SocketErrorCode == SocketError.ConnectionReset) { StallClosed.Set(); }
+                        return;
+                    }
+                    Thread.Sleep(TVDelay);
+                    if (request.Contains("/tv/99?")) { status = "404 Not Found"; body = "{}"; }
+                    else if (request.Contains("/find/")) body = "{\"tv_results\":[{\"id\":42}]}";
+                    else
+                    {
+                        var locale = request.Contains("es-ES") ? "ES" : request.Contains("pt-BR") ? "BR" : "EN";
+                        var plot = locale == "ES" ? "" : locale == "BR" ? "Resumo BR" : "English overview";
+                        body = "{\"id\":42,\"name\":\"Titulo " + locale + "\",\"overview\":\"" + plot +
+                            "\",\"external_ids\":{\"imdb_id\":\"tt1234567\",\"tvdb_id\":123}}";
+                    }
                 }
                 else
                 {

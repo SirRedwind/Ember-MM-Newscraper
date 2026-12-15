@@ -21,6 +21,7 @@
 Imports EmberAPI
 Imports NLog
 Imports System.IO
+Imports System.Threading
 
 Namespace TVDBs
 
@@ -35,6 +36,7 @@ Namespace TVDBs
     End Class
 
     Public Class Scraper
+        Friend Const DefaultMirrorAddress As String = "http://thetvdb.com"
 
 #Region "Fields"
 
@@ -75,12 +77,16 @@ Namespace TVDBs
 #Region "Methods"
 
         Public Sub New(ByVal Settings As TVDB_Data.SpecialSettings)
+            Me.New(Settings, DefaultMirrorAddress)
+        End Sub
+
+        Friend Sub New(Settings As TVDB_Data.SpecialSettings, mirrorAddress As String)
             Try
                 _SpecialSettings = Settings
 
                 If Not Directory.Exists(Path.Combine(Master.TempPath, "Shows")) Then Directory.CreateDirectory(Path.Combine(Master.TempPath, "Shows"))
                 _TVDBApi = New TVDB.Web.WebInterface(_SpecialSettings.APIKey, Path.Combine(Master.TempPath, "Shows"))
-                _TVDBMirror = New TVDB.Model.Mirror With {.Address = "http://thetvdb.com", .ContainsBannerFile = True, .ContainsXmlFile = True, .ContainsZipFile = False}
+                _TVDBMirror = New TVDB.Model.Mirror With {.Address = mirrorAddress, .ContainsBannerFile = True, .ContainsXmlFile = True, .ContainsZipFile = False}
 
             Catch ex As Exception
                 _Logger.Error(ex, New StackFrame().GetMethod().Name)
@@ -157,10 +163,10 @@ Namespace TVDBs
 
             Return R
         End Function
-        Private Function GetFullSeriesById(ByVal tvdbID As Integer, Optional overwriteLanguage As String = "") As Task(Of TVDBSeriesArchive)
+        Private Function GetFullSeriesById(ByVal tvdbID As Integer, Optional overwriteLanguage As String = "", Optional token As CancellationToken = Nothing) As Task(Of TVDBSeriesArchive)
             Dim language = If(String.IsNullOrEmpty(overwriteLanguage), _SpecialSettings.Language, overwriteLanguage)
             Return TVDBSeriesArchive.Download(tvdbID, language, _SpecialSettings.APIKey, _TVDBMirror, _Logger,
-                                              includeSeries:=True, includeActors:=True, includeBanners:=False)
+                                              includeSeries:=True, includeActors:=True, includeBanners:=False, cancellationToken:=token)
         End Function
         ''' <summary>
         ''' 
@@ -173,7 +179,6 @@ Namespace TVDBs
         Public Function GetTVShowInfo(ByVal imdbIdOrTvdbId As String, ByVal ScrapeModifiers As Structures.ScrapeModifiers, ByVal FilteredOptions As Structures.ScrapeOptions, ByVal GetPoster As Boolean) As MediaContainers.TVShow
             If String.IsNullOrEmpty(imdbIdOrTvdbId) OrElse imdbIdOrTvdbId.Length < 2 Then Return Nothing
 
-            Dim nTVShow As New MediaContainers.TVShow
             Dim intTvdbId As Integer = -1
 
             If bwTVDB.CancellationPending Then Return Nothing
@@ -185,13 +190,21 @@ Namespace TVDBs
             End If
 
             If intTvdbId = -1 Then Return Nothing
+            Return GetTVShowInfoById(intTvdbId, ScrapeModifiers, FilteredOptions, GetPoster, CancellationToken.None, verifyId:=False).GetAwaiter().GetResult()
+        End Function
 
-            Dim APIResult = Task.Run(Function() GetFullSeriesById(intTvdbId))
-            If APIResult.Result Is Nothing OrElse APIResult.Result.Series Is Nothing Then
-                Return Nothing
-            End If
-            Dim TVShowInfo = APIResult.Result
+        Friend Function GetConfirmedShowInfo(tvdbId As Integer, options As Structures.ScrapeOptions, token As CancellationToken) As Task(Of MediaContainers.TVShow)
+            Return GetTVShowInfoById(tvdbId, New Structures.ScrapeModifiers With {.MainNFO = True}, options, False, token, verifyId:=True)
+        End Function
 
+        Private Async Function GetTVShowInfoById(intTvdbId As Integer, ScrapeModifiers As Structures.ScrapeModifiers,
+                                                 FilteredOptions As Structures.ScrapeOptions, GetPoster As Boolean,
+                                                 token As CancellationToken, verifyId As Boolean) As Task(Of MediaContainers.TVShow)
+            Dim TVShowInfo = Await GetFullSeriesById(intTvdbId, token:=token).ConfigureAwait(False)
+            token.ThrowIfCancellationRequested()
+            If TVShowInfo?.Series Is Nothing OrElse (verifyId AndAlso TVShowInfo.Series.Id <> intTvdbId) Then Return Nothing
+
+            Dim nTVShow As New MediaContainers.TVShow
             nTVShow.Scrapersource = "TVDB"
             nTVShow.UniqueIDs.TVDbId = TVShowInfo.Series.Id
             nTVShow.UniqueIDs.IMDbId = TVShowInfo.Series.IMDBId
@@ -250,10 +263,11 @@ Namespace TVDBs
                 ElseIf _SpecialSettings.FallBackEng Then
                     'looks like TVDb does an auto fallback to EN, so this is only used as backup
                     Dim intTVShowId = TVShowInfo.Series.Id
-                    Dim APIResultEN = Task.Run(Function() GetFullSeriesById(intTVShowId, "en"))
-                    If APIResultEN.Result?.Series IsNot Nothing AndAlso
-                        APIResultEN.Result.Series.Overview IsNot Nothing AndAlso Not String.IsNullOrEmpty(APIResultEN.Result.Series.Overview) Then
-                        nTVShow.Plot = APIResultEN.Result.Series.Overview
+                    Dim english = Await GetFullSeriesById(intTVShowId, "en", token).ConfigureAwait(False)
+                    token.ThrowIfCancellationRequested()
+                    If english?.Series IsNot Nothing AndAlso (Not verifyId OrElse english.Series.Id = intTvdbId) AndAlso
+                        Not String.IsNullOrEmpty(english.Series.Overview) Then
+                        nTVShow.Plot = english.Series.Overview
                     End If
                 End If
             End If
@@ -323,6 +337,7 @@ Namespace TVDBs
 
             If bwTVDB.CancellationPending Then Return Nothing
 
+            token.ThrowIfCancellationRequested()
             'Seasons and Episodes
             For Each aEpisode As TVDB.Model.Episode In TVShowInfo.Episodes
                 If ScrapeModifiers.withSeasons Then

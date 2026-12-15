@@ -181,8 +181,19 @@ Public Class Scraper
         _requestTimeout = requestTimeout
     End Sub
 
-    Friend Function BeginRequests(cancellationPending As Func(Of Boolean)) As MetadataRequestContext
-        Return New MetadataRequestContext(_requestContext, cancellationPending)
+    Friend Function BeginRequests(cancellationPending As Func(Of Boolean), Optional tvLanguage As String = Nothing) As MetadataRequestContext
+        Return New MetadataRequestContext(_requestContext, cancellationPending, tvLanguage)
+    End Function
+
+    Friend Function EnsureTVAPI(settings As TMDB_Data.SpecialSettings) As Boolean
+        If Not EnsureAPI(settings) Then Return False
+        SyncLock _initializationLock
+            If _initializationKey <> settings.APIKey OrElse _initializationEnglishFallback <> settings.FallBackEng Then Return False
+            Dim context = _requestContext.Value
+            context.TVClients = Tuple.Create(_client, _clientE)
+            context.TVFallback = settings.FallBackEng
+        End SyncLock
+        Return True
     End Function
 
     Friend ReadOnly Property RequestFailed As Boolean
@@ -197,12 +208,16 @@ Public Class Scraper
         Private ReadOnly _slot As System.Threading.AsyncLocal(Of MetadataRequestContext)
         Private ReadOnly _previous As MetadataRequestContext
         Public ReadOnly CancellationPending As Func(Of Boolean)
+        Public ReadOnly TVLanguage As String
+        Public Property TVClients As Tuple(Of TMDbLib.Client.TMDbClient, TMDbLib.Client.TMDbClient)
+        Public Property TVFallback As Boolean?
         Public Property Failed As Boolean
 
-        Public Sub New(slot As System.Threading.AsyncLocal(Of MetadataRequestContext), cancellationPending As Func(Of Boolean))
+        Public Sub New(slot As System.Threading.AsyncLocal(Of MetadataRequestContext), cancellationPending As Func(Of Boolean), tvLanguage As String)
             _slot = slot
             _previous = slot.Value
             Me.CancellationPending = cancellationPending
+            Me.TVLanguage = tvLanguage
             slot.Value = Me
         End Sub
 
@@ -210,6 +225,24 @@ Public Class Scraper
             _slot.Value = _previous
         End Sub
     End Class
+
+    Private ReadOnly Property TVClient As TMDbLib.Client.TMDbClient
+        Get
+            Return If(_requestContext.Value?.TVClients?.Item1, _client)
+        End Get
+    End Property
+
+    Private ReadOnly Property TVEnglishClient As TMDbLib.Client.TMDbClient
+        Get
+            Return If(_requestContext.Value?.TVClients?.Item2, _clientE)
+        End Get
+    End Property
+
+    Private ReadOnly Property TVLanguage As String
+        Get
+            Return If(_requestContext.Value?.TVLanguage, TVClient?.DefaultLanguage)
+        End Get
+    End Property
 
     Public Function CreateAPI(addonSettings As TMDB_Data.SpecialSettings) As Task
         Return EnsureAPIAsync(addonSettings, retryFailed:=True)
@@ -339,7 +372,8 @@ Public Class Scraper
     End Function
 
     Private Function CanUseEnglishFallback() As Boolean
-        Return _addonSettings.FallBackEng AndAlso Not String.Equals(_client.DefaultLanguage, "en-US", StringComparison.OrdinalIgnoreCase)
+        Return If(_requestContext.Value?.TVFallback, _addonSettings.FallBackEng) AndAlso
+            Not String.Equals(TVLanguage, "en-US", StringComparison.OrdinalIgnoreCase)
     End Function
 
     Private Function EnglishFallback(Of T As Class)(request As Func(Of System.Threading.CancellationToken, Task(Of T)),
@@ -873,12 +907,12 @@ Public Class Scraper
         If Not Date.TryParse(aired, targetDate) Then Return Nothing
         Dim ShowInfo As TMDbLib.Objects.TvShows.TvShow
 
-        ShowInfo = ResolveRequest(Function(token) _client.GetTvShowAsync(showId, cancellationToken:=token), String.Format("GetInfo_TVEpisodeByAirDate/GetTvShow: tmdbID={0}, Language={1}", showId, If(_client IsNot Nothing, _client.DefaultLanguage, String.Empty)))
+        ShowInfo = ResolveRequest(Function(token) TVClient.GetTvShowAsync(showId, language:=TVLanguage, cancellationToken:=token), String.Format("GetInfo_TVEpisodeByAirDate/GetTvShow: tmdbID={0}, Language={1}", showId, TVLanguage))
         If ShowInfo Is Nothing OrElse ShowInfo.Seasons Is Nothing Then Return Nothing
 
         For Each aSeason As TMDbLib.Objects.Search.SearchTvSeason In ShowInfo.Seasons
             If aSeason Is Nothing Then Continue For
-            Dim SeasonInfo As TMDbLib.Objects.TvShows.TvSeason = ResolveRequest(Function(token) _client.GetTvSeasonAsync(showId, aSeason.SeasonNumber, cancellationToken:=token), String.Format("GetInfo_TVEpisodeByAirDate/GetTvSeason: tmdbID={0}, Season={1}, Language={2}", showId, aSeason.SeasonNumber, If(_client IsNot Nothing, _client.DefaultLanguage, String.Empty)))
+            Dim SeasonInfo As TMDbLib.Objects.TvShows.TvSeason = ResolveRequest(Function(token) TVClient.GetTvSeasonAsync(showId, aSeason.SeasonNumber, language:=TVLanguage, cancellationToken:=token), String.Format("GetInfo_TVEpisodeByAirDate/GetTvSeason: tmdbID={0}, Season={1}, Language={2}", showId, aSeason.SeasonNumber, TVLanguage))
             If SeasonInfo Is Nothing OrElse SeasonInfo.Episodes Is Nothing Then Continue For
             Dim EpisodeList As IEnumerable(Of TMDbLib.Objects.Search.TvSeasonEpisode) = SeasonInfo.Episodes.Where(Function(f) f IsNot Nothing AndAlso f.AirDate.HasValue AndAlso f.AirDate.Value.Date = targetDate.Date).Take(2).ToList()
             If EpisodeList IsNot Nothing AndAlso EpisodeList.Count = 1 Then
@@ -906,7 +940,7 @@ Public Class Scraper
     End Function
 
     Private Function RequestTVEpisode(showId As Integer, seasonNumber As Integer, episodeNumber As Integer, methods As TvEpisodeMethods) As TvEpisode
-        Dim result = ResolveRequest(Function(token) _client.GetTvEpisodeAsync(showId, seasonNumber, episodeNumber, methods, cancellationToken:=token), String.Format("GetInfo_TVEpisode: tmdbID={0}, Season={1}, Episode={2}, Language={3}", showId, seasonNumber, episodeNumber, If(_client IsNot Nothing, _client.DefaultLanguage, String.Empty)))
+        Dim result = ResolveRequest(Function(token) TVClient.GetTvEpisodeAsync(showId, seasonNumber, episodeNumber, methods, language:=TVLanguage, cancellationToken:=token), String.Format("GetInfo_TVEpisode: tmdbID={0}, Season={1}, Episode={2}, Language={3}", showId, seasonNumber, episodeNumber, TVLanguage))
 
         If result?.Id Is Nothing Then
             _Logger.Error(String.Format("Can't scrape or episode not found: tmdbID={0}, Season{1}, Episode{2}", showId, seasonNumber, episodeNumber))
@@ -917,7 +951,7 @@ Public Class Scraper
 
     Private Function MapTVEpisode(showId As Integer, result As TvEpisode, filteredOptions As Structures.ScrapeOptions,
                                   Optional englishSeasonEpisode As TvSeasonEpisode = Nothing) As MediaContainers.EpisodeDetails
-        Dim fallback = EnglishFallback(Function(token) _clientE.GetTvEpisodeAsync(showId, result.SeasonNumber, result.EpisodeNumber, cancellationToken:=token), "GetTVEpisode (English fallback)")
+        Dim fallback = EnglishFallback(Function(token) TVEnglishClient.GetTvEpisodeAsync(showId, result.SeasonNumber, result.EpisodeNumber, cancellationToken:=token), "GetTVEpisode (English fallback)")
 
         Dim nTVEpisode As New MediaContainers.EpisodeDetails With {.Scrapersource = "TMDB"}
 
@@ -943,7 +977,7 @@ Public Class Scraper
                     nTVEpisode.Actors.Add(New MediaContainers.Person With {
                                           .Name = aCast.Name,
                                           .Role = aCast.Character,
-                                          .URLOriginal = If(Not String.IsNullOrEmpty(aCast.ProfilePath), String.Concat(_client.Config.Images.BaseUrl, "original", aCast.ProfilePath), String.Empty),
+                                          .URLOriginal = If(Not String.IsNullOrEmpty(aCast.ProfilePath), String.Concat(TVClient.Config.Images.BaseUrl, "original", aCast.ProfilePath), String.Empty),
                                           .TMDbId = CStr(aCast.Id)})
                 Next
             End If
@@ -982,7 +1016,7 @@ Public Class Scraper
                     nTVEpisode.GuestStars.Add(New MediaContainers.Person With {
                                               .Name = aCast.Name,
                                               .Role = aCast.Character,
-                                              .URLOriginal = If(Not String.IsNullOrEmpty(aCast.ProfilePath), String.Concat(_client.Config.Images.BaseUrl, "original", aCast.ProfilePath), String.Empty),
+                                              .URLOriginal = If(Not String.IsNullOrEmpty(aCast.ProfilePath), String.Concat(TVClient.Config.Images.BaseUrl, "original", aCast.ProfilePath), String.Empty),
                                               .TMDbId = CStr(aCast.Id)
                                               })
                 Next
@@ -1009,8 +1043,8 @@ Public Class Scraper
 
         'ThumbPoster
         If Result.StillPath IsNot Nothing Then
-            nTVEpisode.ThumbPoster.URLOriginal = String.Concat(_client.Config.Images.BaseUrl, "original", Result.StillPath)
-            nTVEpisode.ThumbPoster.URLThumb = String.Concat(_client.Config.Images.BaseUrl, "w185", Result.StillPath)
+            nTVEpisode.ThumbPoster.URLOriginal = String.Concat(TVClient.Config.Images.BaseUrl, "original", Result.StillPath)
+            nTVEpisode.ThumbPoster.URLThumb = String.Concat(TVClient.Config.Images.BaseUrl, "w185", Result.StillPath)
         End If
 
         'Title
@@ -1024,9 +1058,9 @@ Public Class Scraper
     End Function
 
     Public Sub GetInfo_TVSeason(ByRef tvShow As MediaContainers.TVShow, ByVal showId As Integer, ByVal seasonNumber As Integer, ByRef scrapeModifiers As Structures.ScrapeModifiers, ByRef filteredOptions As Structures.ScrapeOptions)
-        Dim fallback = EnglishFallback(Function(token) _clientE.GetTvSeasonAsync(showId, seasonNumber, cancellationToken:=token), "GetTVSeason (English fallback)")
+        Dim fallback = EnglishFallback(Function(token) TVEnglishClient.GetTvSeasonAsync(showId, seasonNumber, cancellationToken:=token), "GetTVSeason (English fallback)")
         Dim methods = If(scrapeModifiers.withSeasons, TMDbLib.Objects.TvShows.TvSeasonMethods.ExternalIds, TMDbLib.Objects.TvShows.TvSeasonMethods.Undefined)
-        Dim Result As TMDbLib.Objects.TvShows.TvSeason = ResolveRequest(Function(token) _client.GetTvSeasonAsync(showId, seasonNumber, methods, cancellationToken:=token), String.Format("GetInfo_TVSeason/TVShow: tmdbID={0}, Season={1}, Language={2}", showId, seasonNumber, If(_client IsNot Nothing, _client.DefaultLanguage, String.Empty)))
+        Dim Result As TMDbLib.Objects.TvShows.TvSeason = ResolveRequest(Function(token) TVClient.GetTvSeasonAsync(showId, seasonNumber, methods, language:=TVLanguage, cancellationToken:=token), String.Format("GetInfo_TVSeason/TVShow: tmdbID={0}, Season={1}, Language={2}", showId, seasonNumber, TVLanguage))
 
         If Result Is Nothing OrElse Result.Id Is Nothing Then
             _Logger.Error(String.Format("Can't scrape or season not found: ShowID={0}, Season={1}", showId, seasonNumber))
@@ -1120,8 +1154,8 @@ Public Class Scraper
     End Sub
 
     Public Function GetInfo_TVSeason(ByVal showId As Integer, ByVal seasonNumber As Integer, ByRef filteredOptions As Structures.ScrapeOptions) As MediaContainers.SeasonDetails
-        Dim fallback = EnglishFallback(Function(token) _clientE.GetTvSeasonAsync(showId, seasonNumber, cancellationToken:=token), "GetTVSeason (English fallback)")
-        Dim Result As TMDbLib.Objects.TvShows.TvSeason = ResolveRequest(Function(token) _client.GetTvSeasonAsync(showId, seasonNumber, TMDbLib.Objects.TvShows.TvSeasonMethods.ExternalIds, cancellationToken:=token), String.Format("GetInfo_TVSeason: tmdbID={0}, Season={1}, Language={2}", showId, seasonNumber, If(_client IsNot Nothing, _client.DefaultLanguage, String.Empty)))
+        Dim fallback = EnglishFallback(Function(token) TVEnglishClient.GetTvSeasonAsync(showId, seasonNumber, cancellationToken:=token), "GetTVSeason (English fallback)")
+        Dim Result As TMDbLib.Objects.TvShows.TvSeason = ResolveRequest(Function(token) TVClient.GetTvSeasonAsync(showId, seasonNumber, TMDbLib.Objects.TvShows.TvSeasonMethods.ExternalIds, language:=TVLanguage, cancellationToken:=token), String.Format("GetInfo_TVSeason: tmdbID={0}, Season={1}, Language={2}", showId, seasonNumber, TVLanguage))
 
         If Result Is Nothing OrElse Result.Id Is Nothing OrElse Result.Id <= 0 OrElse Result.SeasonNumber <> seasonNumber Then
             _Logger.Error(String.Format("Can't scrape or season not found: tmdbID={0}, Season={1}", showId, seasonNumber))
@@ -1173,7 +1207,7 @@ Public Class Scraper
     End Function
 
     Friend Function ResolveTVSeasonParent(identity As MediaContainers.UniqueidContainer) As Integer
-        Dim show = ResolveRequest(Function(token) TvShowLookup.FindVerifiedAsync(_client, -1, TvShowMethods.Undefined, identity, token),
+        Dim show = ResolveRequest(Function(token) TvShowLookup.FindVerifiedAsync(TVClient, -1, TvShowMethods.Undefined, identity, token, TVLanguage),
                                   "Identify parent show for standalone season")
         Return If(show?.Id, -1)
     End Function
@@ -1192,10 +1226,8 @@ Public Class Scraper
         If showId = -1 Then Return Nothing
         If bwTMDB.CancellationPending Then Return Nothing
 
-        Dim methods = TMDbLib.Objects.TvShows.TvShowMethods.ExternalIds
-        If filteredOptions.bMainActors Then methods = methods Or TMDbLib.Objects.TvShows.TvShowMethods.Credits
-        If filteredOptions.bMainCertifications Then methods = methods Or TMDbLib.Objects.TvShows.TvShowMethods.ContentRatings
-        Dim Result As TMDbLib.Objects.TvShows.TvShow = ResolveRequest(Function(token) TvShowLookup.GetAsync(_client, showId, methods, identity, token), String.Format("GetInfo_TVShow: tmdbID={0}, Language={1}", showId, If(_client IsNot Nothing, _client.DefaultLanguage, String.Empty)))
+        Dim methods = ShowMethods(filteredOptions)
+        Dim Result As TMDbLib.Objects.TvShows.TvShow = ResolveRequest(Function(token) TvShowLookup.GetAsync(TVClient, showId, methods, identity, token, TVLanguage), String.Format("GetInfo_TVShow: tmdbID={0}, Language={1}", showId, TVLanguage))
 
         If Result Is Nothing OrElse Not Result.Id > 0 Then
             _Logger.Error(String.Format("Can't scrape or tv show not found: [{0}]", showId))
@@ -1203,7 +1235,39 @@ Public Class Scraper
         End If
 
         If Result.Id <> showId Then _Logger.Info("[TMDB_Data] Resolved missing TV ID {0} to {1} using external IDs.", showId, Result.Id)
-        Dim fallback = EnglishFallback(Function(token) _clientE.GetTvShowAsync(Result.Id, cancellationToken:=token), "GetTVShow (English fallback)")
+        Return MapTVShow(Result, scrapeModifiers, filteredOptions, getPoster)
+    End Function
+
+    Private Shared Function ShowMethods(options As Structures.ScrapeOptions) As TvShowMethods
+        Dim methods = TvShowMethods.ExternalIds
+        If options.bMainActors Then methods = methods Or TvShowMethods.Credits
+        If options.bMainCertifications Then methods = methods Or TvShowMethods.ContentRatings
+        Return methods
+    End Function
+
+    Friend Function GetConfirmedTVShow(identity As MediaContainers.UniqueidContainer, options As Structures.ScrapeOptions,
+                                       recoverSerial As Boolean) As (Show As MediaContainers.TVShow, Missing As Boolean)
+        Dim showId = identity.TMDbId
+        Dim methods = ShowMethods(options)
+        Dim language = TVLanguage
+        Dim client = TVClient
+        Dim result As TMDbLib.Objects.TvShows.TvShow
+        If recoverSerial Then
+            result = ResolveRequest(Function(token) TvShowLookup.FindVerifiedAsync(client, showId, methods, identity, token, language), "Recover missing TV show")
+            If result IsNot Nothing Then _Logger.Info("[TMDB_Data] Resolved missing TV ID {0} to {1} using external IDs.", showId, result.Id)
+        Else
+            result = ResolveRequest(Function(token) client.GetTvShowAsync(showId, methods, language:=language, cancellationToken:=token), "Get confirmed TV show")
+            If result Is Nothing Then Return (Nothing, Not RequestFailed)
+            If result.Id <> showId Then Return (Nothing, False)
+        End If
+        If result Is Nothing OrElse result.Id <= 0 Then Return (Nothing, False)
+        Dim modifiers As New Structures.ScrapeModifiers With {.MainNFO = True}
+        Return (MapTVShow(result, modifiers, options, False), False)
+    End Function
+
+    Private Function MapTVShow(Result As TMDbLib.Objects.TvShows.TvShow, scrapeModifiers As Structures.ScrapeModifiers,
+                               filteredOptions As Structures.ScrapeOptions, getPoster As Boolean) As MediaContainers.TVShow
+        Dim fallback = EnglishFallback(Function(token) TVEnglishClient.GetTvShowAsync(Result.Id, cancellationToken:=token), "GetTVShow (English fallback)")
         Dim nTVShow As New MediaContainers.TVShow With {.Scrapersource = "TMDB"}
 
         'IDs
@@ -1220,7 +1284,7 @@ Public Class Scraper
                     nTVShow.Actors.Add(New MediaContainers.Person With {
                                            .Name = aCast.Name,
                                            .Role = aCast.Character,
-                                           .URLOriginal = If(Not String.IsNullOrEmpty(aCast.ProfilePath), String.Concat(_client.Config.Images.BaseUrl, "original", aCast.ProfilePath), String.Empty),
+                                           .URLOriginal = If(Not String.IsNullOrEmpty(aCast.ProfilePath), String.Concat(TVClient.Config.Images.BaseUrl, "original", aCast.ProfilePath), String.Empty),
                                            .TMDbId = CStr(aCast.Id)
                                            })
                 Next
@@ -1297,7 +1361,7 @@ Public Class Scraper
         'Posters (only for SearchResult dialog, auto fallback to "en" by TMDB)
         If getPoster Then
             If Result.PosterPath IsNot Nothing AndAlso Not String.IsNullOrEmpty(Result.PosterPath) Then
-                _sPoster = String.Concat(_client.Config.Images.BaseUrl, "w92", Result.PosterPath)
+                _sPoster = String.Concat(TVClient.Config.Images.BaseUrl, "w92", Result.PosterPath)
             Else
                 _sPoster = String.Empty
             End If
@@ -1396,12 +1460,12 @@ Public Class Scraper
     End Function
 
     Public Function GetTMDBbyIMDB(ByVal imdbId As String) As Integer
-        Dim result = ResolveRequest(Function(token) _client.FindAsync(TMDbLib.Objects.Find.FindExternalSource.Imdb, imdbId, cancellationToken:=token), "Find TV show by IMDb ID")
+        Dim result = ResolveRequest(Function(token) TVClient.FindAsync(TMDbLib.Objects.Find.FindExternalSource.Imdb, imdbId, TVLanguage, token), "Find TV show by IMDb ID")
         Return If(If(result?.TvResults?.Count, 0) > 0, result.TvResults(0).Id, -1)
     End Function
 
     Public Function GetTMDBbyTVDB(ByVal tvdbId As Integer) As Integer
-        Dim result = ResolveRequest(Function(token) _client.FindAsync(TMDbLib.Objects.Find.FindExternalSource.TvDb, tvdbId.ToString(), cancellationToken:=token), "Find TV show by TVDb ID")
+        Dim result = ResolveRequest(Function(token) TVClient.FindAsync(TMDbLib.Objects.Find.FindExternalSource.TvDb, tvdbId.ToString(), TVLanguage, token), "Find TV show by TVDb ID")
         Return If(If(result?.TvResults?.Count, 0) > 0, result.TvResults(0).Id, -1)
     End Function
 
@@ -1711,19 +1775,21 @@ Public Class Scraper
         Dim results As New SearchResults_TVShow
         If String.IsNullOrEmpty(showName) Then Return results
 
-        Dim searchClient = _client
-        Dim shows = QueryShowSearch(searchClient, showName, 1)
+        Dim searchClient = TVClient
+        Dim language = TVLanguage
+        Dim shows = QueryShowSearch(searchClient, showName, 1, language)
         If shows Is Nothing Then Return results
         If shows.TotalResults = 0 AndAlso CanUseEnglishFallback() Then
-            searchClient = _clientE
-            shows = QueryShowSearch(searchClient, showName, 1)
+            searchClient = TVEnglishClient
+            language = "en-US"
+            shows = QueryShowSearch(searchClient, showName, 1, language)
             If shows Is Nothing Then Return results
         End If
 
         Dim lastPage = Math.Min(shows.TotalPages, 3)
         For page = 1 To lastPage
             If page > 1 Then
-                shows = QueryShowSearch(searchClient, showName, page)
+                shows = QueryShowSearch(searchClient, showName, page, language)
                 If shows Is Nothing Then Exit For
             End If
             If shows.Results Is Nothing Then Continue For
@@ -1741,8 +1807,8 @@ Public Class Scraper
     End Function
 
     Private Function QueryShowSearch(client As TMDbLib.Client.TMDbClient, title As String,
-                                   page As Integer) As TMDbLib.Objects.General.SearchContainer(Of TMDbLib.Objects.Search.SearchTv)
-        Return ResolveRequest(Function(token) client.SearchTvShowAsync(title, page, cancellationToken:=token), "SearchTVShow")
+                                   page As Integer, language As String) As TMDbLib.Objects.General.SearchContainer(Of TMDbLib.Objects.Search.SearchTv)
+        Return ResolveRequest(Function(token) client.SearchTvShowAsync(title, language:=language, page:=page, cancellationToken:=token), "SearchTVShow")
     End Function
 
 #End Region 'Methods

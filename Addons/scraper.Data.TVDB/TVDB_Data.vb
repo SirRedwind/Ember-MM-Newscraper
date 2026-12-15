@@ -20,9 +20,12 @@
 
 Imports EmberAPI
 Imports NLog
+Imports System.Threading
+Imports System.Threading.Tasks
 
 Public Class TVDB_Data
     Implements Interfaces.ScraperModule_Data_TV
+    Implements Interfaces.TVShowMetadataByConfirmedId
 
 
 #Region "Fields"
@@ -38,6 +41,8 @@ Public Class TVDB_Data
     Private _ScraperEnabled As Boolean = False
     Private _setup As frmSettingsHolder
     Private strPrivateAPIKey As String = String.Empty
+    Private Const DefaultApiKey As String = "353783CE455412FD"
+    Private ReadOnly _showArchiveMirrorAddress As String = TVDBs.Scraper.DefaultMirrorAddress
 
 #End Region 'Fields
 
@@ -146,6 +151,7 @@ Public Class TVDB_Data
     End Function
 
     Sub LoadSettings()
+        ConfigScrapeOptions = ReadShowOptions()
         ConfigScrapeOptions.bEpisodeActors = AdvancedSettings.GetBooleanSetting("DoActors", True, , Enums.ContentType.TVEpisode)
         ConfigScrapeOptions.bEpisodeAired = AdvancedSettings.GetBooleanSetting("DoAired", True, , Enums.ContentType.TVEpisode)
         ConfigScrapeOptions.bEpisodeCredits = AdvancedSettings.GetBooleanSetting("DoCredits", True, , Enums.ContentType.TVEpisode)
@@ -154,20 +160,9 @@ Public Class TVDB_Data
         ConfigScrapeOptions.bEpisodePlot = AdvancedSettings.GetBooleanSetting("DoPlot", True, , Enums.ContentType.TVEpisode)
         ConfigScrapeOptions.bEpisodeRating = AdvancedSettings.GetBooleanSetting("DoRating", True, , Enums.ContentType.TVEpisode)
         ConfigScrapeOptions.bEpisodeTitle = AdvancedSettings.GetBooleanSetting("DoTitle", True, , Enums.ContentType.TVEpisode)
-        ConfigScrapeOptions.bMainActors = AdvancedSettings.GetBooleanSetting("DoActors", True, , Enums.ContentType.TVShow)
-        ConfigScrapeOptions.bMainEpisodeGuide = AdvancedSettings.GetBooleanSetting("DoEpisodeGuide", False, , Enums.ContentType.TVShow)
-        ConfigScrapeOptions.bMainGenres = AdvancedSettings.GetBooleanSetting("DoGenre", True, , Enums.ContentType.TVShow)
-        ConfigScrapeOptions.bMainMPAA = AdvancedSettings.GetBooleanSetting("DoMPAA", True, , Enums.ContentType.TVShow)
-        ConfigScrapeOptions.bMainPlot = AdvancedSettings.GetBooleanSetting("DoPlot", True, , Enums.ContentType.TVShow)
-        ConfigScrapeOptions.bMainPremiered = AdvancedSettings.GetBooleanSetting("DoPremiered", True, , Enums.ContentType.TVShow)
-        ConfigScrapeOptions.bMainRating = AdvancedSettings.GetBooleanSetting("DoRating", True, , Enums.ContentType.TVShow)
-        ConfigScrapeOptions.bMainRuntime = AdvancedSettings.GetBooleanSetting("DoRuntime", True, , Enums.ContentType.TVShow)
-        ConfigScrapeOptions.bMainStatus = AdvancedSettings.GetBooleanSetting("DoStatus", True, , Enums.ContentType.TVShow)
-        ConfigScrapeOptions.bMainStudios = AdvancedSettings.GetBooleanSetting("DoStudio", True, , Enums.ContentType.TVShow)
-        ConfigScrapeOptions.bMainTitle = AdvancedSettings.GetBooleanSetting("DoTitle", True, , Enums.ContentType.TVShow)
 
         strPrivateAPIKey = AdvancedSettings.GetSetting("APIKey", "")
-        _SpecialSettings.APIKey = If(String.IsNullOrEmpty(strPrivateAPIKey), "353783CE455412FD", strPrivateAPIKey)
+        _SpecialSettings.APIKey = If(String.IsNullOrEmpty(strPrivateAPIKey), DefaultApiKey, strPrivateAPIKey)
         _SpecialSettings.FallBackEng = AdvancedSettings.GetBooleanSetting("FallBackEn", False, , Enums.ContentType.TV)
         ConfigScrapeModifiers.DoSearch = True
         ConfigScrapeModifiers.EpisodeMeta = True
@@ -235,6 +230,53 @@ Public Class TVDB_Data
     ''' <param name="ScrapeOptions">What kind of data is being requested from the scrape(global scraper settings)</param>
     ''' <returns>Database.DBElement Object (nMovie) which contains the scraped data</returns>
     ''' <remarks></remarks>
+    Private Shared Function ReadShowOptions() As Structures.ScrapeOptions
+        Return New Structures.ScrapeOptions With {
+            .bMainActors = AdvancedSettings.GetBooleanSetting("DoActors", True, , Enums.ContentType.TVShow),
+            .bMainEpisodeGuide = AdvancedSettings.GetBooleanSetting("DoEpisodeGuide", False, , Enums.ContentType.TVShow),
+            .bMainGenres = AdvancedSettings.GetBooleanSetting("DoGenre", True, , Enums.ContentType.TVShow),
+            .bMainMPAA = AdvancedSettings.GetBooleanSetting("DoMPAA", True, , Enums.ContentType.TVShow),
+            .bMainPlot = AdvancedSettings.GetBooleanSetting("DoPlot", True, , Enums.ContentType.TVShow),
+            .bMainPremiered = AdvancedSettings.GetBooleanSetting("DoPremiered", True, , Enums.ContentType.TVShow),
+            .bMainRating = AdvancedSettings.GetBooleanSetting("DoRating", True, , Enums.ContentType.TVShow),
+            .bMainRuntime = AdvancedSettings.GetBooleanSetting("DoRuntime", True, , Enums.ContentType.TVShow),
+            .bMainStatus = AdvancedSettings.GetBooleanSetting("DoStatus", True, , Enums.ContentType.TVShow),
+            .bMainStudios = AdvancedSettings.GetBooleanSetting("DoStudio", True, , Enums.ContentType.TVShow),
+            .bMainTitle = AdvancedSettings.GetBooleanSetting("DoTitle", True, , Enums.ContentType.TVShow)
+        }
+    End Function
+
+    Private Function PrepareConfirmedTVShowFetch(ids As MediaContainers.UniqueidContainer, language As String, options As Structures.ScrapeOptions,
+                                                 cancellationPending As Func(Of Boolean)) As Func(Of Interfaces.ModuleResult_Data_TVShow) Implements Interfaces.TVShowMetadataByConfirmedId.PrepareConfirmedTVShowFetch
+        Dim tvdbId = ids.TVDbId
+        If tvdbId <= 0 Then Return Nothing
+        Dim apiKey = AdvancedSettings.GetSetting("APIKey", "")
+        Dim settings As New SpecialSettings With {
+            .APIKey = If(String.IsNullOrEmpty(apiKey), DefaultApiKey, apiKey),
+            .FallBackEng = AdvancedSettings.GetBooleanSetting("FallBackEn", False, , Enums.ContentType.TV),
+            .Language = If(language, String.Empty).Split("-"c)(0).Trim()
+        }
+        Dim filtered = Functions.ScrapeOptionsAndAlso(options, ReadShowOptions())
+        Dim mirrorAddress = _showArchiveMirrorAddress
+        Return Function()
+                   Using cancellation As New CancellationTokenSource()
+                       If cancellationPending() Then Return New Interfaces.ModuleResult_Data_TVShow With {.Cancelled = True}
+                       Try
+                           Dim scraper As New TVDBs.Scraper(settings, mirrorAddress)
+                           Dim pending = Task.Run(Function() scraper.GetConfirmedShowInfo(tvdbId, filtered, cancellation.Token))
+                           While Task.WaitAny({pending}, 50) = -1
+                               If cancellationPending() Then cancellation.Cancel()
+                           End While
+                           Dim show = pending.GetAwaiter().GetResult()
+                           If cancellationPending() Then Return New Interfaces.ModuleResult_Data_TVShow With {.Cancelled = True}
+                           Return New Interfaces.ModuleResult_Data_TVShow With {.Result = show}
+                       Catch ex As OperationCanceledException When cancellation.IsCancellationRequested
+                           Return New Interfaces.ModuleResult_Data_TVShow With {.Cancelled = True}
+                       End Try
+                   End Using
+               End Function
+    End Function
+
     Function Scraper_TV(ByRef oDBTV As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByRef ScrapeType As Enums.ScrapeType, ByRef ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_TVShow Implements Interfaces.ScraperModule_Data_TV.Scraper_TVShow
         logger.Trace("[TVDB_Data] [Scraper_TV] [Start]")
 

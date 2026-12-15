@@ -10,30 +10,32 @@ Friend NotInheritable Class TvShowLookup
     End Sub
 
     Friend Shared Async Function GetAsync(client As TMDbClient, tmdbId As Integer, methods As TvShowMethods,
-                                          identity As MediaContainers.UniqueidContainer, token As CancellationToken) As Task(Of TvShow)
-        Dim show = Await client.GetTvShowAsync(tmdbId, methods, cancellationToken:=token).ConfigureAwait(False)
+                                          identity As MediaContainers.UniqueidContainer, token As CancellationToken,
+                                          Optional language As String = Nothing) As Task(Of TvShow)
+        Dim show = Await client.GetTvShowAsync(tmdbId, methods, language:=language, cancellationToken:=token).ConfigureAwait(False)
         ' TMDbLib returns Nothing for a missing resource. Transport errors propagate to the caller.
         If identity Is Nothing OrElse tmdbId <= 0 Then Return show
         If show IsNot Nothing Then Return If(show.Id = tmdbId, show, Nothing)
 
-        Return Await FindVerifiedAsync(client, tmdbId, methods, identity, token).ConfigureAwait(False)
+        Return Await FindVerifiedAsync(client, tmdbId, methods, identity, token, language).ConfigureAwait(False)
     End Function
 
     Friend Shared Async Function FindVerifiedAsync(client As TMDbClient, excludedId As Integer, methods As TvShowMethods,
-                                                    identity As MediaContainers.UniqueidContainer, token As CancellationToken) As Task(Of TvShow)
+                                                    identity As MediaContainers.UniqueidContainer, token As CancellationToken,
+                                                    Optional language As String = Nothing) As Task(Of TvShow)
         Dim imdbId = identity.IMDbId
         Dim tvdbId = If(identity.TVDbId > 0, identity.TVDbId.ToString(CultureInfo.InvariantCulture), String.Empty)
         Dim candidates As New HashSet(Of Integer)
         If tvdbId.Length > 0 Then
-            candidates.UnionWith(Await FindSeriesIdsAsync(client, FindExternalSource.TvDb, tvdbId, token).ConfigureAwait(False))
+            candidates.UnionWith(Await FindSeriesIdsAsync(client, FindExternalSource.TvDb, tvdbId, token, language).ConfigureAwait(False))
         End If
         If imdbId.Length > 0 Then
-            candidates.UnionWith(Await FindSeriesIdsAsync(client, FindExternalSource.Imdb, imdbId, token).ConfigureAwait(False))
+            candidates.UnionWith(Await FindSeriesIdsAsync(client, FindExternalSource.Imdb, imdbId, token, language).ConfigureAwait(False))
         End If
         If candidates.Count <> 1 OrElse candidates.Contains(excludedId) Then Return Nothing
 
         Dim replacementId = candidates.Single()
-        Dim replacement = Await client.GetTvShowAsync(replacementId, methods Or TvShowMethods.ExternalIds, cancellationToken:=token).ConfigureAwait(False)
+        Dim replacement = Await client.GetTvShowAsync(replacementId, methods Or TvShowMethods.ExternalIds, language:=language, cancellationToken:=token).ConfigureAwait(False)
         If replacement Is Nothing OrElse replacement.Id <> replacementId OrElse replacement.ExternalIds Is Nothing Then Return Nothing
 
         Dim replacementImdbId = If(replacement.ExternalIds.ImdbId, String.Empty)
@@ -47,8 +49,8 @@ Friend NotInheritable Class TvShowLookup
     End Function
 
     Private Shared Async Function FindSeriesIdsAsync(client As TMDbClient, source As FindExternalSource, externalId As String,
-                                                     token As CancellationToken) As Task(Of IEnumerable(Of Integer))
-        Dim result = Await client.FindAsync(source, externalId, cancellationToken:=token).ConfigureAwait(False)
+                                                     token As CancellationToken, language As String) As Task(Of IEnumerable(Of Integer))
+        Dim result = Await client.FindAsync(source, externalId, language, token).ConfigureAwait(False)
         Return If(result?.TvResults?.Where(Function(show) show IsNot Nothing AndAlso show.Id > 0).
                   Select(Function(show) show.Id), Enumerable.Empty(Of Integer)())
     End Function
