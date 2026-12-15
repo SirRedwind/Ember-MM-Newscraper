@@ -256,6 +256,7 @@
     <Compile Include="clsAPIMediaStub.vb" />
     <Compile Include="clsAPIModules.vb" />
     <Compile Include="clsAPIMovieMergePreview.vb" />
+    <Compile Include="clsAPITVShowMergePreview.vb" />
     <Compile Include="TMDbTrailerCatalog.vb" />
     <Compile Include="clsAPINFO.vb" />
     <Compile Include="clsAPINumUtils.vb" />

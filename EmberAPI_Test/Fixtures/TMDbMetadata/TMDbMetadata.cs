@@ -73,9 +73,9 @@ static class TMDbMetadata
             Console.WriteLine("Passed {0} TMDb stale TV ID assertions.", assertions);
             return;
         }
-        if (args.Contains("--interactive-tv") || args.Contains("--interactive-tv-baseline"))
+        if (args.Contains("--interactive-tv") || args.Contains("--interactive-tv-baseline") || args.Contains("--show-preview-worker"))
         {
-            VerifyInteractiveTVWorker(args.Contains("--interactive-tv-baseline"));
+            VerifyInteractiveTVWorker(args.Contains("--interactive-tv-baseline"), args.Contains("--show-preview-worker"));
             Console.WriteLine("Passed {0} TMDb interactive TV worker assertions.", assertions);
             return;
         }
@@ -575,12 +575,13 @@ static class TMDbMetadata
         };
     }
 
-    static void VerifyInteractiveTVWorker(bool baseline)
+    static void VerifyInteractiveTVWorker(bool baseline, bool previewOnly)
     {
         // Run beside the x86 app, shipped DB schema, translations and SQLite libraries.
         string app = AppDomain.CurrentDomain.BaseDirectory;
         Master.SettingsPath = Directory.CreateDirectory(Path.Combine(app, "InteractiveFixture", Guid.NewGuid().ToString("N"))).FullName;
-        Master.eSettings.TVImagesDisplayImageSelect = false;
+        Master.eSettings.TVImagesDisplayImageSelect = previewOnly;
+        Master.eSettings.TVShowScraperMergePreview = previewOnly;
         Functions.CreateDefaultOptions();
         Master.DB.Connect_MyVideos();
         try
@@ -594,12 +595,13 @@ static class TMDbMetadata
             Master.DB.Save_TVShow(ref show, false, false, false, false);
             using (var server = new Server())
             {
-                server.TvEpisodeBody = target => LargeShowBody(target, 25, 26);
+                server.TvEpisodeBody = target => previewOnly ? "{\"id\":4614,\"name\":\"New show title\"}" : LargeShowBody(target, 25, 26);
                 var module = new TMDB_Data();
                 SetSettings(module, "_SpecialSettings_TV");
                 typeof(TMDB_Data).GetField("_TMDBAPI_TV", Private).SetValue(module, Configured(server));
                 module.ScraperEnabled_TV = true;
-                TMDB_Data.ConfigScrapeOptions_TV = EpisodeOptions();
+                var fields = previewOnly ? new Structures.ScrapeOptions { bMainTitle = true } : EpisodeOptions();
+                TMDB_Data.ConfigScrapeOptions_TV = fields;
                 ModulesManager.Instance.externalScrapersModules_Data_TV.Add(
                     new ModulesManager._externalScraperModuleClass_Data_TV { ProcessorModule = module });
 
@@ -623,7 +625,8 @@ static class TMDbMetadata
                     var itemType = formType.GetNestedType("ScrapeItem", BindingFlags.Public | BindingFlags.NonPublic);
                     var item = Activator.CreateInstance(itemType);
                     itemType.GetField("DataRow", all).SetValue(item, rowTable.Rows.Add(show.TVShow.Title, show.ID));
-                    itemType.GetField("ScrapeModifiers", all).SetValue(item, new Structures.ScrapeModifiers
+                    itemType.GetField("ScrapeModifiers", all).SetValue(item, previewOnly ?
+                        new Structures.ScrapeModifiers { MainNFO = true, TVShowMetadataPreview = true } : new Structures.ScrapeModifiers
                     {
                         MainNFO = true, EpisodeNFO = true, SeasonNFO = true, withEpisodes = true, withSeasons = true
                     });
@@ -633,12 +636,12 @@ static class TMDbMetadata
                     var args = Activator.CreateInstance(argsType);
                     argsType.GetField("ScrapeList", all).SetValue(args, list);
                     argsType.GetField("ScrapeType", all).SetValue(args, Enums.ScrapeType.SingleScrape);
-                    argsType.GetField("ScrapeOptions", all).SetValue(args, Master.DefaultOptions_TV);
+                    argsType.GetField("ScrapeOptions", all).SetValue(args, previewOnly ? fields : Master.DefaultOptions_TV);
 
                     RunWorkerCompletedEventArgs result = null;
                     worker.RunWorkerCompleted += (sender, e) => { result = e; completed.Set(); };
                     server.Delay = 25;
-                    Measure(server, "Interactive NCIS worker / 650 English episodes", 676, () =>
+                    Measure(server, previewOnly ? "Show metadata preview" : "Interactive NCIS worker / 650 English episodes", previewOnly ? 1 : 676, () =>
                     {
                         worker.RunWorkerAsync(args);
                         var timeout = Stopwatch.StartNew();
@@ -648,6 +651,13 @@ static class TMDbMetadata
                         if (result.Error != null) throw result.Error;
                     });
                     var scraped = (Database.DBElement)result.Result.GetType().GetField("DBElement", all).GetValue(result.Result);
+                    if (previewOnly)
+                    {
+                        Check("show preview reaches the review dialog with freshly retrieved metadata", scraped.TVShow.Title, "New show title");
+                        Check("show preview worker never saves the merged title", Master.DB.Load_TVShow(show.ID, false, false).TVShow.Title, "NCIS fixture");
+                        Check("show preview worker writes no NFO", Directory.GetFiles(show.ShowPath, "*.nfo").Length, 0);
+                        return;
+                    }
                     Check("interactive scrape merges every episode", scraped.Episodes.Count, 650);
                     var firstEpisode = scraped.Episodes.First().TVEpisode;
                     Check("interactive merge preserves title", firstEpisode.Title, "English 101");

@@ -550,8 +550,9 @@ static class TVDBActors
         var settings = new AdvancedSettings();
         settings.SetSetting("APIKey", "fixture-key", "scraper.Data.TVDB");
         settings.SetBooleanSetting("FallBackEn", true, "scraper.Data.TVDB", false, Enums.ContentType.TV);
-        var englishXml = SeriesXml.Replace("tt1234567", "tt2345678");
-        var germanXml = englishXml.Replace("Fixture show", "Lokaler Titel").Replace("Show plot", "");
+        var englishXml = SeriesXml.Replace("tt1234567", "tt2345678").Replace("<Series>", "<Series><Language>en</Language>");
+        var germanXml = englishXml.Replace("<Language>en</Language>", "<Language>de</Language>").
+            Replace("Fixture show", "Lokaler Titel").Replace("Show plot", "");
         var english = MakeArchive(Cast, englishXml, Banners);
         var german = MakeArchive(Cast, germanXml, Banners, "de");
         using (var warmup = new ArtworkServer(english, german)) RunTVDBShow(warmup, false);
@@ -614,6 +615,7 @@ static class TVDBActors
         }
         using (var server = new ArtworkServer(english, german))
         {
+            Master.eSettings.TVShowScraperMergePreview = true;
             var tvdb = new ScraperModule.TVDB_Data();
             SetField(tvdb, "_showArchiveMirrorAddress", server.Host);
             var capability = (Interfaces.TVShowMetadataByConfirmedId)tvdb;
@@ -628,6 +630,8 @@ static class TVDBActors
             Task.WaitAll(tasks);
             Check("request-local localized title and fallback", "Lokaler Titel|Show plot", tasks[0].Result.Result.Title + "|" + tasks[0].Result.Result.Plot);
             Check("request-local English title", "Fixture show", tasks[1].Result.Result.Title);
+            Check("TVDB title uses record evidence", "record:de", tasks[0].Result.Result.ScrapedFieldLanguages["Title"]);
+            Check("TVDB plot identifies the actual fallback record", "record:en", tasks[0].Result.Result.ScrapedFieldLanguages["Plot"]);
             Check("prepared operations retain API key and ID snapshot", true, server.Targets.All(path => path.Contains("/fixture-key/series/123/")));
         }
     }

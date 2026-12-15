@@ -1226,7 +1226,9 @@ Public Class Scraper
         If showId = -1 Then Return Nothing
         If bwTMDB.CancellationPending Then Return Nothing
 
-        Dim methods = ShowMethods(filteredOptions)
+        Dim evidence = Master.eSettings.TVShowScraperMergePreview AndAlso scrapeModifiers.MainNFO AndAlso
+            Not scrapeModifiers.withSeasons AndAlso Not scrapeModifiers.withEpisodes
+        Dim methods = ShowMethods(filteredOptions, evidence)
         Dim Result As TMDbLib.Objects.TvShows.TvShow = ResolveRequest(Function(token) TvShowLookup.GetAsync(TVClient, showId, methods, identity, token, TVLanguage), String.Format("GetInfo_TVShow: tmdbID={0}, Language={1}", showId, TVLanguage))
 
         If Result Is Nothing OrElse Not Result.Id > 0 Then
@@ -1235,20 +1237,22 @@ Public Class Scraper
         End If
 
         If Result.Id <> showId Then _Logger.Info("[TMDB_Data] Resolved missing TV ID {0} to {1} using external IDs.", showId, Result.Id)
-        Return MapTVShow(Result, scrapeModifiers, filteredOptions, getPoster)
+        Return MapTVShow(Result, scrapeModifiers, filteredOptions, getPoster, evidence)
     End Function
 
-    Private Shared Function ShowMethods(options As Structures.ScrapeOptions) As TvShowMethods
+    Private Shared Function ShowMethods(options As Structures.ScrapeOptions, evidence As Boolean) As TvShowMethods
         Dim methods = TvShowMethods.ExternalIds
         If options.bMainActors Then methods = methods Or TvShowMethods.Credits
         If options.bMainCertifications Then methods = methods Or TvShowMethods.ContentRatings
+        If evidence AndAlso (options.bMainTitle OrElse options.bMainPlot OrElse options.bMainTagline) Then methods = methods Or TvShowMethods.Translations
         Return methods
     End Function
 
     Friend Function GetConfirmedTVShow(identity As MediaContainers.UniqueidContainer, options As Structures.ScrapeOptions,
                                        recoverSerial As Boolean) As (Show As MediaContainers.TVShow, Missing As Boolean)
         Dim showId = identity.TMDbId
-        Dim methods = ShowMethods(options)
+        Dim evidence = Master.eSettings.TVShowScraperMergePreview
+        Dim methods = ShowMethods(options, evidence)
         Dim language = TVLanguage
         Dim client = TVClient
         Dim result As TMDbLib.Objects.TvShows.TvShow
@@ -1262,12 +1266,13 @@ Public Class Scraper
         End If
         If result Is Nothing OrElse result.Id <= 0 Then Return (Nothing, False)
         Dim modifiers As New Structures.ScrapeModifiers With {.MainNFO = True}
-        Return (MapTVShow(result, modifiers, options, False), False)
+        Return (MapTVShow(result, modifiers, options, False, evidence), False)
     End Function
 
     Private Function MapTVShow(Result As TMDbLib.Objects.TvShows.TvShow, scrapeModifiers As Structures.ScrapeModifiers,
-                               filteredOptions As Structures.ScrapeOptions, getPoster As Boolean) As MediaContainers.TVShow
-        Dim fallback = EnglishFallback(Function(token) TVEnglishClient.GetTvShowAsync(Result.Id, cancellationToken:=token), "GetTVShow (English fallback)")
+                               filteredOptions As Structures.ScrapeOptions, getPoster As Boolean, evidence As Boolean) As MediaContainers.TVShow
+        Dim fallbackMethods = If(evidence, TvShowMethods.Translations, TvShowMethods.Undefined)
+        Dim fallback = EnglishFallback(Function(token) TVEnglishClient.GetTvShowAsync(Result.Id, fallbackMethods, cancellationToken:=token), "GetTVShow (English fallback)")
         Dim nTVShow As New MediaContainers.TVShow With {.Scrapersource = "TMDB"}
 
         'IDs
@@ -1450,6 +1455,16 @@ Public Class Scraper
 
         If bwTMDB.CancellationPending Then Return Nothing
 
+        If evidence Then
+            Dim english = If(fallback.IsValueCreated, fallback.Value, Nothing)
+            nTVShow.ScrapedFieldLanguages = New Dictionary(Of String, String) From {
+                {"Title", ReturnedTVLanguage(If(String.IsNullOrEmpty(Result.Name), english, Result), nTVShow.Title, Function(d) d.Name, True)},
+                {"OriginalTitle", If(String.IsNullOrWhiteSpace(Result.OriginalLanguage), "unknown", "original:" & Result.OriginalLanguage)},
+                {"Plot", ReturnedTVLanguage(If(String.IsNullOrEmpty(Result.Overview), english, Result), nTVShow.Plot, Function(d) d.Overview)},
+                {"Tagline", ReturnedTVLanguage(If(String.IsNullOrEmpty(Result.Tagline), english, Result), nTVShow.Tagline, Function(d) d.Tagline)}
+            }
+        End If
+
         'Seasons and Episodes
         If (scrapeModifiers.withEpisodes OrElse scrapeModifiers.withSeasons) AndAlso Result.Seasons IsNot Nothing Then
             For Each aSeason As TMDbLib.Objects.Search.SearchTvSeason In Result.Seasons
@@ -1457,6 +1472,24 @@ Public Class Scraper
             Next
         End If
         Return nTVShow
+    End Function
+
+    Private Shared Function ReturnedTVLanguage(response As TMDbLib.Objects.TvShows.TvShow, value As String,
+                                               read As Func(Of TMDbLib.Objects.General.TranslationData, String),
+                                               Optional title As Boolean = False) As String
+        Dim translations = response?.Translations?.Translations
+        If String.IsNullOrWhiteSpace(value) OrElse translations Is Nothing Then Return "unknown"
+        Dim key = If(title, TitleKey(value), value.Trim())
+        If title AndAlso (String.IsNullOrWhiteSpace(response.OriginalName) OrElse
+            String.Equals(key, TitleKey(response.OriginalName), StringComparison.OrdinalIgnoreCase)) Then Return "unknown"
+        Dim matches = translations.Where(Function(entry) entry?.Data IsNot Nothing AndAlso
+            Not String.IsNullOrWhiteSpace(entry.Iso_639_1) AndAlso
+            If(title, String.Equals(key, TitleKey(read(entry.Data)), StringComparison.OrdinalIgnoreCase),
+               String.Equals(key, read(entry.Data)?.Trim(), StringComparison.Ordinal))).ToArray()
+        Dim languages = matches.Select(Function(entry) entry.Iso_639_1).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
+        If languages.Length <> 1 Then Return "unknown"
+        Dim regions = matches.Select(Function(entry) If(entry.Iso_3166_1, "")).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
+        Return "returned:" & languages(0).ToLowerInvariant() & If(regions.Length = 1 AndAlso regions(0).Length > 0, "-" & regions(0).ToUpperInvariant(), "")
     End Function
 
     Public Function GetTMDBbyIMDB(ByVal imdbId As String) As Integer

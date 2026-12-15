@@ -1695,6 +1695,7 @@ Public Class Structures
     End Structure
 
     Public Structure ScrapeModifiers
+        Public TVShowMetadataPreview As Boolean
 
 #Region "Fields"
 

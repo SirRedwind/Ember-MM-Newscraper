@@ -205,6 +205,8 @@ Namespace TVDBs
             If TVShowInfo?.Series Is Nothing OrElse (verifyId AndAlso TVShowInfo.Series.Id <> intTvdbId) Then Return Nothing
 
             Dim nTVShow As New MediaContainers.TVShow
+            Dim recordLanguage = TVShowInfo.Series.Language
+            Dim plotLanguage = recordLanguage
             nTVShow.Scrapersource = "TVDB"
             nTVShow.UniqueIDs.TVDbId = TVShowInfo.Series.Id
             nTVShow.UniqueIDs.IMDbId = TVShowInfo.Series.IMDBId
@@ -268,6 +270,7 @@ Namespace TVDBs
                     If english?.Series IsNot Nothing AndAlso (Not verifyId OrElse english.Series.Id = intTvdbId) AndAlso
                         Not String.IsNullOrEmpty(english.Series.Overview) Then
                         nTVShow.Plot = english.Series.Overview
+                        plotLanguage = english.Series.Language
                     End If
                 End If
             End If
@@ -338,6 +341,13 @@ Namespace TVDBs
             If bwTVDB.CancellationPending Then Return Nothing
 
             token.ThrowIfCancellationRequested()
+            If Master.eSettings.TVShowScraperMergePreview AndAlso ScrapeModifiers.MainNFO AndAlso
+                Not ScrapeModifiers.withSeasons AndAlso Not ScrapeModifiers.withEpisodes Then
+                nTVShow.ScrapedFieldLanguages = New Dictionary(Of String, String) From {
+                    {"Title", If(String.IsNullOrWhiteSpace(recordLanguage), "unknown", "record:" & recordLanguage)},
+                    {"Plot", If(String.IsNullOrWhiteSpace(plotLanguage), "unknown", "record:" & plotLanguage)}
+                }
+            End If
             'Seasons and Episodes
             For Each aEpisode As TVDB.Model.Episode In TVShowInfo.Episodes
                 If ScrapeModifiers.withSeasons Then

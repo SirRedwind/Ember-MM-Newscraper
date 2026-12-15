@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -29,12 +30,18 @@ static class TVMetadataParallel
         Check(!Environment.Is64BitProcess, "x86 fixture");
         var serializer = new System.Xml.Serialization.XmlSerializer(typeof(Settings));
         using (var reader = new StringReader("<Settings />"))
-            Check(!((Settings)serializer.Deserialize(reader)).TVScraperParallel, "existing profile defaults off");
+        {
+            var settings = (Settings)serializer.Deserialize(reader);
+            Check(!settings.TVScraperParallel && !settings.TVShowScraperMergePreview, "existing profile defaults off");
+        }
         using (var writer = new StringWriter())
         {
-            serializer.Serialize(writer, new Settings { TVScraperParallel = true });
+            serializer.Serialize(writer, new Settings { TVScraperParallel = true, TVShowScraperMergePreview = true });
             using (var reader = new StringReader(writer.ToString()))
-                Check(((Settings)serializer.Deserialize(reader)).TVScraperParallel, "parallel opt-in round trips");
+            {
+                var settings = (Settings)serializer.Deserialize(reader);
+                Check(settings.TVScraperParallel && settings.TVShowScraperMergePreview, "both opt-ins round trip");
+            }
         }
 
         Run(false); // Warm the CLR while each measured run still gets fresh provider clients and caches.
@@ -69,7 +76,56 @@ static class TVMetadataParallel
         Check(Run(true, failPreparation: true).Peak == 1, "failed preparation falls back to serial");
         Check(Run(true, search: true).Requests.Length == 0, "interactive identification does not dispatch a batch");
         VerifySnapshots();
+        VerifyPreview(serial.Metadata);
         Console.WriteLine("{0} assertions passed.", checks);
+    }
+
+    static void VerifyPreview(string baseline)
+    {
+        var serial = Run(false, preview: true);
+        var parallel = Run(true, preview: true);
+        Check(serial.Metadata == baseline && parallel.Metadata == baseline, "preview changes no merged metadata");
+        Check(serial.Preview.Length > 0 && serial.Preview.SequenceEqual(parallel.Preview) && parallel.Completions[0] == "trakt",
+            "actual coordinator emits identical diagnostics after reversed completion");
+        Check(Run(true, preview: true, withEpisodes: true).Preview.Length == 0, "whole-show episode path skips the preview");
+        Check(Run(true, preview: true, withSeasons: true).Preview.Length == 0, "season path skips the preview");
+
+        Master.eSettings = new Settings { TVShowScraperMergePreview = true, TVLockShowTagline = true,
+            TVScraperRatingDefaultType = "imdb" };
+        var item = new Item(Enums.ContentType.TVShow) { TVShow = new TVShow { Title = "Library title", Tagline = "Stored tagline" } };
+        item.Seasons.Add(new Item(Enums.ContentType.TVSeason) { TVSeason = new SeasonDetails { Season = -1 } });
+        item.TVShow.UniqueIDs.TMDbId = 42;
+        item.TVShow.Ratings.Items.Add(new RatingDetails { Type = "default", Value = 2, Max = 10, Votes = 2 });
+        var first = new TVShow { Title = "English title", Plot = "Truncated plot...", Tagline = "Provider tagline" };
+        first.UniqueIDs.TMDbId = 42;
+        first.ScrapedFieldLanguages = new Dictionary<string, string> { {"Title", "returned:en-US"}, {"Plot", "returned:pt-BR"} };
+        first.Ratings.Add(new RatingDetails { Type = "imdb", Value = 7.3, Max = 10, Votes = 24 });
+        var second = new TVShow { Title = "Titulo brasileiro", Plot = "Truncated plot that continues.", Tagline = "Outro texto" };
+        second.UniqueIDs.TMDbId = 99;
+        second.ScrapedFieldLanguages = new Dictionary<string, string> { {"Title", "returned:pt-BR"}, {"Plot", "returned:pt-BR"} };
+        second.Ratings.Add(new RatingDetails { Type = "imdb", Value = 8, Max = 10, Votes = 10 });
+        var fields = new Structures.ScrapeOptions { bMainTitle = true, bMainPlot = true, bMainTagline = true, bMainRating = true };
+        var sources = new List<(string, int, TVShow)> { ("ProviderB", 2, second), ("ProviderA", 1, first) };
+        var type = typeof(NFO).Assembly.GetType("EmberAPI.TVShowMergePreview");
+        var capture = type.GetMethod("TryCapture", BindingFlags.Static | BindingFlags.NonPublic);
+        var preview = capture.Invoke(null, new object[] { item.TVShow, "pt-BR", fields, sources });
+        var merged = NFO.MergeDataScraperResults_TV(item, new List<TVShow> { first, second }, Enums.ScrapeType.SingleScrape, fields, false).TVShow;
+        var details = (string[])type.GetMethod("Describe", PrivateInstance).Invoke(preview, new object[] { merged });
+        Check(details.Any(line => line.Contains("field=Title;") && line.Contains("legacy=ProviderA@1; proposed=ProviderB@2; reason=language; comparison=different")), "verified locale proposal differs from legacy priority");
+        Check(details.Any(line => line.Contains("field=Plot;") && line.Contains("reason=completeness")), "truncation is logged as completeness evidence");
+        Check(details.Any(line => line.Contains("field=Tagline; lock=True") && line.Contains("reason=locked; comparison=same")), "field lock records a matching decision");
+        Check(details.Any(line => line.Contains("field=id.tmdb;") && line.Contains("reason=id-conflict; comparison=different")), "conflicting ID proposal retains the stored identity");
+        Check(details.Any(line => line.Contains("field=rating.default;") && line.Contains("legacy-default=imdb; proposed-default=imdb")), "effective rating default is compared separately");
+        Check(details.Any(line => line.Contains("field=rating.source.default;") && line.Contains("comparison=legacy-rating-artifact;")), "legacy rating aliases have a separate decision");
+        Check(details.Any(line => line.Contains("field=rating.imdb;") && line.Contains("legacy=ProviderB@2; proposed=ProviderA@1")), "same-source ratings distinguish legacy and proposed priority");
+        Check(merged.Title == "English title" && merged.Tagline == "Stored tagline" && merged.UniqueIDs.TMDbId == 99, "diagnostic proposals leave existing values alone");
+        Check(details.All(line => !line.Contains("English title") && !line.Contains("Titulo brasileiro")), "preview logs no raw field text");
+        var xml = new System.Xml.Serialization.XmlSerializer(typeof(TVShow));
+        using (var writer = new StringWriter())
+        {
+            xml.Serialize(writer, second);
+            Check(!writer.ToString().Contains("ScrapedFieldLanguages") && !writer.ToString().Contains("returned:"), "language evidence is excluded from NFO serialization");
+        }
     }
 
     static void VerifySnapshots()
@@ -96,9 +152,14 @@ static class TVMetadataParallel
     static RunResult Run(bool parallel, bool locked = false, bool failed = false, bool cancel = false, bool barrier = false,
                          bool stop = false, bool identified = true, bool identifyFirst = false, bool withEpisodes = false,
                          bool withSeasons = false, bool personal = false, bool noCancellation = false,
-                         bool failPreparation = false, bool search = false)
+                         bool failPreparation = false, bool search = false, bool preview = false)
     {
-        Master.eSettings = new Settings { TVScraperParallel = parallel, TVLockShowRating = locked, TVScraperRatingDefaultType = "imdb" };
+        Master.eSettings = new Settings { TVScraperParallel = parallel, TVLockShowRating = locked, TVScraperRatingDefaultType = "imdb",
+            TVShowScraperMergePreview = preview };
+        var log = new NLog.Config.LoggingConfiguration();
+        var messages = new NLog.Targets.MemoryTarget { Layout = "$" + "{message}" };
+        log.AddRuleForAllLevels(messages, "*TVShowMergePreview");
+        NLog.LogManager.Configuration = log;
         using (var transport = new Transport { FailOMDb = failed, Hold = cancel })
         {
             var manager = new ModulesManager();
@@ -135,6 +196,7 @@ static class TVMetadataParallel
             return new RunResult
             {
                 Outcome = outcome, Peak = transport.Peak, Requests = transport.Requests.ToArray(), Completions = transport.Completions.ToArray(),
+                Preview = messages.Logs.ToArray(),
                 CancelledRequests = transport.Cancelled, Elapsed = watch.ElapsedMilliseconds,
                 Metadata = tv.UniqueIDs.IMDbId + "|" + tv.Title + "|" + tv.Plot + "|" + string.Join(",", tv.Ratings.Items.Select(r =>
                     FormattableString.Invariant($"{r.Type}:{r.Value}:{r.Max}:{r.Votes}:{r.IsDefault}")))
@@ -178,7 +240,7 @@ static class TVMetadataParallel
     {
         public Outcome Outcome;
         public string Metadata;
-        public string[] Requests, Completions;
+        public string[] Requests, Completions, Preview;
         public int Peak, CancelledRequests;
         public long Elapsed;
     }

@@ -3867,6 +3867,14 @@ Public Class frmMain
             Scraper_CreateList_TVShow(Enums.ScrapeType.SingleScrape, Master.DefaultOptions_TV, ScrapeModifiers)
         End If
     End Sub
+
+    Private Sub cmnuShowPreviewMetadata_Click(sender As Object, e As EventArgs) Handles cmnuShowPreviewMetadata.Click
+        If dgvTVShows.SelectedRows.Count <> 1 Then Return
+        Dim options = Master.DefaultOptions_TV
+        options.bMainUserRating = False
+        Scraper_CreateList_TVShow(Enums.ScrapeType.SingleScrape, options,
+                                  New Structures.ScrapeModifiers With {.MainNFO = True, .TVShowMetadataPreview = True})
+    End Sub
     ''' <summary>
     ''' User has selected "Change Movie" from the context menu. This will re-validate the movie title with the user,
     ''' and initiate a new manually scrape of the movie.
@@ -8580,6 +8588,7 @@ Public Class frmMain
                     cmnuShowChange.Visible = False
                     cmnuShowEdit.Visible = False
                     cmnuShowScrape.Visible = False
+                    cmnuShowPreviewMetadata.Visible = False
 
                     For Each sRow As DataGridViewRow In dgvTVShows.SelectedRows
                         'if any one item is set as unmarked, show menu "Mark"
@@ -8658,6 +8667,7 @@ Public Class frmMain
                     cmnuShowChange.Visible = True
                     cmnuShowEdit.Visible = True
                     cmnuShowScrape.Visible = True
+                    cmnuShowPreviewMetadata.Visible = True
 
                     cmnuShowTitle.Text = String.Concat(">> ", dgvTVShows.Item("Title", dgvHTI.RowIndex).Value, " <<")
 
@@ -15340,7 +15350,8 @@ Public Class frmMain
                 .SeasonLandscape = ScrapeModifiers.SeasonLandscape AndAlso SeasonLandscapeAllowed,
                 .SeasonPoster = ScrapeModifiers.SeasonPoster AndAlso SeasonPosterAllowed,
                 .withEpisodes = ScrapeModifiers.withEpisodes,
-                .withSeasons = ScrapeModifiers.withSeasons
+                .withSeasons = ScrapeModifiers.withSeasons,
+                .TVShowMetadataPreview = ScrapeModifiers.TVShowMetadataPreview
             }
 
             Select Case sType
@@ -16065,6 +16076,7 @@ Public Class frmMain
                     Function() bwTVScraper.CancellationPending)
                 If FinishSingleMetadataScrape(Args.ScrapeType, outcome, bwTVScraper.CancellationPending, e) Then Return
                 Cancelled = outcome <> MetadataScrapeOutcome.Success
+                If tScrapeItem.ScrapeModifiers.TVShowMetadataPreview Then Continue For
             Else
                 ' if we do not have the tvshow ID we need to retrive it even if is just a Poster/Fanart/Trailer/Actors update
                 If Not DBScrapeShow.TVShow.UniqueIDsSpecified AndAlso (

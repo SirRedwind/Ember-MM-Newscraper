@@ -1445,6 +1445,11 @@ Public Class ModulesManager
                 Not ScrapeModifiers.DoSearch AndAlso Not ScrapeModifiers.withEpisodes AndAlso Not ScrapeModifiers.withSeasons
             Dim parallelShow = confirmedShowOnly AndAlso Master.eSettings.TVScraperParallel AndAlso
                 ScrapeOptions.bMainRating AndAlso Not ScrapeOptions.bMainUserRating
+            Dim previewSources As List(Of (Name As String, Priority As Integer, Show As MediaContainers.TVShow)) = Nothing
+            If Master.eSettings.TVShowScraperMergePreview AndAlso ScrapeModifiers.MainNFO AndAlso
+                Not ScrapeModifiers.withEpisodes AndAlso Not ScrapeModifiers.withSeasons Then
+                previewSources = New List(Of (Name As String, Priority As Integer, Show As MediaContainers.TVShow))
+            End If
 
             While Not ModulesLoaded
                 Application.DoEvents()
@@ -1521,6 +1526,8 @@ Public Class ModulesManager
                     If ret.Result IsNot Nothing Then
                         ScrapedList.Add(ret.Result)
 
+                        previewSources?.Add((provider.ModuleName, index + 1, ret.Result))
+
                         'set new informations for following scrapers
                         If ret.Result.UniqueIDsSpecified Then
                             oShow.TVShow.UniqueIDs.AddRange(ret.Result.UniqueIDs)
@@ -1537,7 +1544,9 @@ Public Class ModulesManager
                 Next
 
                 'Merge scraperresults considering global datascraper settings
+                Dim preview = TVShowMergePreview.TryCapture(DBElement.TVShow, DBElement.Language, ScrapeOptions, previewSources)
                 DBElement = NFO.MergeDataScraperResults_TV(DBElement, ScrapedList, ScrapeType, ScrapeOptions, ScrapeModifiers.withEpisodes)
+                preview?.LogComparison(DBElement.TVShow)
 
                 'create cache paths for Actor Thumbs
                 DBElement.TVShow.CreateCachePaths_ActorsThumbs()

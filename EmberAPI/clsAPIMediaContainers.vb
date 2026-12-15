@@ -2788,6 +2788,9 @@ Namespace MediaContainers
     Public Class TVShow
         Implements ICloneable
 
+        <XmlIgnore>
+        Public Property ScrapedFieldLanguages As Dictionary(Of String, String)
+
 #Region "Fields"
 
         Private _contentType As Enums.ContentType = Enums.ContentType.TVShow

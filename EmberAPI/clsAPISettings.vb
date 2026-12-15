@@ -710,6 +710,7 @@ Public Class Settings
     Public Property TVScraperShowPremiered() As Boolean = True
     Public Property TVScraperShowRating() As Boolean = True
     Public Property TVScraperParallel As Boolean
+    Public Property TVShowScraperMergePreview As Boolean
     Public Property TVScraperShowRuntime() As Boolean = True
     Public Property TVScraperShowStatus() As Boolean = True
     Public Property TVScraperShowStudio() As Boolean = True

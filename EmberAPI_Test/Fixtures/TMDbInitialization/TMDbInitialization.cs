@@ -67,6 +67,16 @@ static class TMDbInitialization
             Check("Brazilian request keeps its own locale", requests[1].Result.Result.Title + "|" + requests[1].Result.Result.Plot, "Titulo BR|Resumo BR");
             Check("parallel locales use one configuration", server.ConfigRequests, 1);
             Check("two locale requests plus one English fallback", server.TVRequests.Count, 3);
+            Check("preview disabled skips translation requests", server.TVRequests.All(path => !path.Contains("translations")), true);
+            Master.eSettings.TVShowScraperMergePreview = true;
+            var ids = NewShow(42, "es-ES").TVShow.UniqueIDs;
+            var annotated = capability.PrepareConfirmedTVShowFetch(ids, "es-ES", fields, () => false)().Result;
+            Check("Spanish title uses returned translation evidence", annotated.ScrapedFieldLanguages["Title"], "returned:es-ES");
+            Check("plot identifies the actual English fallback", annotated.ScrapedFieldLanguages["Plot"], "returned:en-US");
+            var ambiguous = capability.PrepareConfirmedTVShowFetch(ids, "pt-BR", fields, () => false)().Result;
+            Check("shared title stays unknown", ambiguous.ScrapedFieldLanguages["Title"], "unknown");
+            Check("Brazilian plot retains its verified locale", ambiguous.ScrapedFieldLanguages["Plot"], "returned:pt-BR");
+            Master.eSettings.TVShowScraperMergePreview = false;
 
             var serial = RunTV(module, server, fields, false, 42);
             var parallel = RunTV(module, server, fields, true, 42);
@@ -409,8 +419,12 @@ static class TMDbInitialization
                     {
                         var locale = request.Contains("es-ES") ? "ES" : request.Contains("pt-BR") ? "BR" : "EN";
                         var plot = locale == "ES" ? "" : locale == "BR" ? "Resumo BR" : "English overview";
-                        body = "{\"id\":42,\"name\":\"Titulo " + locale + "\",\"overview\":\"" + plot +
-                            "\",\"external_ids\":{\"imdb_id\":\"tt1234567\",\"tvdb_id\":123}}";
+                        var translations = request.Contains("translations") ? ",\"translations\":{\"translations\":[" +
+                            "{\"iso_639_1\":\"es\",\"iso_3166_1\":\"ES\",\"data\":{\"name\":\"Titulo ES\"}}," +
+                            "{\"iso_639_1\":\"en\",\"iso_3166_1\":\"US\",\"data\":{\"name\":\"Titulo BR\",\"overview\":\"English overview\"}}," +
+                            "{\"iso_639_1\":\"pt\",\"iso_3166_1\":\"BR\",\"data\":{\"name\":\"Titulo BR\",\"overview\":\"Resumo BR\"}}]}" : "";
+                        body = "{\"id\":42,\"original_name\":\"Original show title\",\"name\":\"Titulo " + locale + "\",\"overview\":\"" + plot +
+                            "\",\"external_ids\":{\"imdb_id\":\"tt1234567\",\"tvdb_id\":123}" + translations + "}";
                     }
                 }
                 else

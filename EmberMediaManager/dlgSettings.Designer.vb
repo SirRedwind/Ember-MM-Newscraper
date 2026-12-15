@@ -1231,6 +1231,7 @@ Partial Class dlgSettings
         Me.chkTVScraperShowActors = New System.Windows.Forms.CheckBox()
         Me.chkTVScraperShowRatings = New System.Windows.Forms.CheckBox()
         Me.chkTVScraperParallel = New System.Windows.Forms.CheckBox()
+        Me.chkTVShowMergePreview = New System.Windows.Forms.CheckBox()
         Me.chkTVScraperShowStudio = New System.Windows.Forms.CheckBox()
         Me.lblTVScraperGlobalHeaderEpisodes = New System.Windows.Forms.Label()
         Me.lblTVScraperGlobalHeaderShowsLock = New System.Windows.Forms.Label()
@@ -17516,11 +17517,13 @@ Partial Class dlgSettings
         Me.tblTVScraperGlobalOpts.Controls.Add(Me.btnTVScraperSeasonTitleBlacklist, 6, 22)
         Me.tblTVScraperGlobalOpts.Controls.Add(Me.chkTVScraperParallel, 0, 25)
         Me.tblTVScraperGlobalOpts.SetColumnSpan(Me.chkTVScraperParallel, 10)
+        Me.tblTVScraperGlobalOpts.Controls.Add(Me.chkTVShowMergePreview, 0, 26)
+        Me.tblTVScraperGlobalOpts.SetColumnSpan(Me.chkTVShowMergePreview, 10)
         Me.tblTVScraperGlobalOpts.Dock = System.Windows.Forms.DockStyle.Fill
         Me.tblTVScraperGlobalOpts.Font = New System.Drawing.Font("Segoe UI", 8.25!)
         Me.tblTVScraperGlobalOpts.Location = New System.Drawing.Point(3, 18)
         Me.tblTVScraperGlobalOpts.Name = "tblTVScraperGlobalOpts"
-        Me.tblTVScraperGlobalOpts.RowCount = 26
+        Me.tblTVScraperGlobalOpts.RowCount = 27
         Me.tblTVScraperGlobalOpts.RowStyles.Add(New System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 20.0!))
         Me.tblTVScraperGlobalOpts.RowStyles.Add(New System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 20.0!))
         Me.tblTVScraperGlobalOpts.RowStyles.Add(New System.Windows.Forms.RowStyle())
@@ -17543,6 +17546,7 @@ Partial Class dlgSettings
         Me.tblTVScraperGlobalOpts.RowStyles.Add(New System.Windows.Forms.RowStyle())
         Me.tblTVScraperGlobalOpts.RowStyles.Add(New System.Windows.Forms.RowStyle())
         Me.tblTVScraperGlobalOpts.RowStyles.Add(New System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 20.0!))
+        Me.tblTVScraperGlobalOpts.RowStyles.Add(New System.Windows.Forms.RowStyle())
         Me.tblTVScraperGlobalOpts.RowStyles.Add(New System.Windows.Forms.RowStyle())
         Me.tblTVScraperGlobalOpts.RowStyles.Add(New System.Windows.Forms.RowStyle())
         Me.tblTVScraperGlobalOpts.RowStyles.Add(New System.Windows.Forms.RowStyle())
@@ -17557,6 +17561,11 @@ Partial Class dlgSettings
         Me.chkTVScraperParallel.Name = "chkTVScraperParallel"
         Me.chkTVScraperParallel.Text = "Run eligible TV scrapers in parallel"
         Me.chkTVScraperParallel.UseVisualStyleBackColor = True
+        Me.chkTVShowMergePreview.Anchor = System.Windows.Forms.AnchorStyles.Left
+        Me.chkTVShowMergePreview.AutoSize = True
+        Me.chkTVShowMergePreview.Name = "chkTVShowMergePreview"
+        Me.chkTVShowMergePreview.Text = "Log show metadata merge preview"
+        Me.chkTVShowMergePreview.UseVisualStyleBackColor = True
         '
         'chkTVLockEpisodeRuntime
         '
@@ -25190,6 +25199,7 @@ End Sub
     Friend WithEvents chkTVScraperEpisodeTitle As System.Windows.Forms.CheckBox
     Friend WithEvents chkTVScraperShowRatings As System.Windows.Forms.CheckBox
     Friend WithEvents chkTVScraperParallel As System.Windows.Forms.CheckBox
+    Friend WithEvents chkTVShowMergePreview As System.Windows.Forms.CheckBox
     Friend WithEvents chkTVScraperShowActors As System.Windows.Forms.CheckBox
     Friend WithEvents chkTVScraperShowStudio As System.Windows.Forms.CheckBox
     Friend WithEvents chkTVScraperShowPremiered As System.Windows.Forms.CheckBox
