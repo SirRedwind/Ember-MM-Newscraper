@@ -411,6 +411,7 @@ Public Class Settings
     Public Property MovieScraperParallelOMDbOFDb As Boolean
     Public Property MovieScraperParallelTMDbOFDb As Boolean
     Public Property MovieScraperMergePreview As Boolean
+    Public Property MovieScraperApplyVerifiedMerge As Boolean
     Public Property MovieScraperOriginalTitle() As Boolean = True
     Public Property MovieScraperOriginalTitleAsTitle() As Boolean = False
     Public Property MovieScraperOutline() As Boolean = True

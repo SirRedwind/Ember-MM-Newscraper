@@ -964,8 +964,10 @@ Public Class ModulesManager
         If DBElement.IsOnline OrElse FileUtils.Common.CheckOnlineStatus_Movie(DBElement, showMessage) Then
             Dim ret As Interfaces.ModuleResult_Data_Movie
             Dim ScrapedList As New List(Of MediaContainers.Movie)
+            Dim useMergePreview = Master.eSettings.MovieScraperMergePreview
+            Dim applyVerifiedMerge = Master.eSettings.MovieScraperApplyVerifiedMerge AndAlso Not ScrapeModifiers.DoSearch
             Dim previewSources As List(Of (Name As String, Priority As Integer, Movie As MediaContainers.Movie)) = Nothing
-            If Master.eSettings.MovieScraperMergePreview Then
+            If useMergePreview OrElse applyVerifiedMerge Then
                 previewSources = New List(Of (Name As String, Priority As Integer, Movie As MediaContainers.Movie))
             End If
             Dim retrievalFailed As Boolean = False
@@ -1082,7 +1084,10 @@ Public Class ModulesManager
                 'Merge scraperresults considering global datascraper settings
                 Dim preview = MovieMergePreview.TryCapture(DBElement.Movie, DBElement.Language, ScrapeOptions, previewSources)
                 DBElement = NFO.MergeDataScraperResults_Movie(DBElement, ScrapedList, ScrapeType, ScrapeOptions)
-                preview?.LogComparison(DBElement.Movie)
+                If useMergePreview Then preview?.LogComparison(DBElement.Movie)
+                If applyVerifiedMerge AndAlso Not retrievalFailed AndAlso Not If(cancellationPending?.Invoke(), False) Then
+                    preview?.ApplyVerifiedText(DBElement.Movie)
+                End If
 
                 'create cache paths for Actor Thumbs
                 DBElement.Movie.CreateCachePaths_ActorsThumbs()

@@ -506,7 +506,7 @@ Public Class Scraper
         End If
         If FilteredOptions.bMainCertifications Then methods = methods Or TMDbLib.Objects.Movies.MovieMethods.Releases
         If FilteredOptions.bMainTrailer Then methods = methods Or TMDbLib.Objects.Movies.MovieMethods.Videos
-        Dim preview = Master.eSettings.MovieScraperMergePreview
+        Dim preview = Master.eSettings.MovieScraperMergePreview OrElse Master.eSettings.MovieScraperApplyVerifiedMerge
         If preview AndAlso (FilteredOptions.bMainTitle OrElse FilteredOptions.bMainPlot OrElse FilteredOptions.bMainTagline) Then
             methods = methods Or TMDbLib.Objects.Movies.MovieMethods.Translations
         End If
@@ -741,10 +741,10 @@ Public Class Scraper
         If FilteredOptions.bMainTitle Then
             If Not String.IsNullOrEmpty(Result.Title) Then
                 nMovie.Title = Result.Title
-                If fieldLanguages IsNot Nothing Then fieldLanguages("Title") = ReturnedLanguage(Result, nMovie.Title, Function(d) d.Name)
+                If fieldLanguages IsNot Nothing Then fieldLanguages("Title") = ReturnedLanguage(Result, nMovie.Title, Function(d) d.Name, isTitle:=True)
             ElseIf fallback.Value IsNot Nothing AndAlso Not String.IsNullOrEmpty(fallback.Value.Title) Then
                 nMovie.Title = fallback.Value.Title
-                If fieldLanguages IsNot Nothing Then fieldLanguages("Title") = ReturnedLanguage(fallback.Value, nMovie.Title, Function(d) d.Name)
+                If fieldLanguages IsNot Nothing Then fieldLanguages("Title") = ReturnedLanguage(fallback.Value, nMovie.Title, Function(d) d.Name, isTitle:=True)
             End If
         End If
 
@@ -783,18 +783,28 @@ Public Class Scraper
     End Function
 
     Private Shared Function ReturnedLanguage(movie As TMDbLib.Objects.Movies.Movie, value As String,
-                                             read As Func(Of TMDbLib.Objects.General.TranslationData, String)) As String
+                                             read As Func(Of TMDbLib.Objects.General.TranslationData, String),
+                                             Optional isTitle As Boolean = False) As String
         Dim translations = movie.Translations?.Translations
         If String.IsNullOrWhiteSpace(value) OrElse translations Is Nothing Then Return "unknown"
+        Dim key = If(isTitle, TitleKey(value), value.Trim())
+        ' A catalog may list the same original title in only one translation locale.
+        If isTitle AndAlso (String.IsNullOrWhiteSpace(movie.OriginalTitle) OrElse
+            String.Equals(key, TitleKey(movie.OriginalTitle), StringComparison.OrdinalIgnoreCase)) Then Return "unknown"
         Dim matches = translations.Where(Function(entry) entry?.Data IsNot Nothing AndAlso
                                                              Not String.IsNullOrWhiteSpace(entry.Iso_639_1) AndAlso
-                                                             String.Equals(value.Trim(), read(entry.Data)?.Trim(), StringComparison.Ordinal)).
+                                                             If(isTitle, String.Equals(key, TitleKey(read(entry.Data)), StringComparison.OrdinalIgnoreCase),
+                                                                String.Equals(key, read(entry.Data)?.Trim(), StringComparison.Ordinal))).
             ToArray()
         Dim languages = matches.Select(Function(entry) entry.Iso_639_1).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
         If languages.Length <> 1 Then Return "unknown"
         Dim regions = matches.Select(Function(entry) If(entry.Iso_3166_1, "")).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
         Return "returned:" & languages(0).ToLowerInvariant() &
             If(regions.Length = 1 AndAlso regions(0).Length > 0, "-" & regions(0).ToUpperInvariant(), "")
+    End Function
+
+    Private Shared Function TitleKey(value As String) As String
+        Return System.Text.RegularExpressions.Regex.Replace(If(value, "").Normalize().Trim(), "\s+", " ")
     End Function
 
     Private Shared Sub ShareTrailerCatalog(movie As TMDbLib.Objects.Movies.Movie, apiKey As String, language As String, country As String)

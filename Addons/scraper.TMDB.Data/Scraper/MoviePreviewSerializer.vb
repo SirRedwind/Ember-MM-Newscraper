@@ -12,7 +12,8 @@ Friend NotInheritable Class MoviePreviewSerializer
     Private ReadOnly _serializer As New TvFindSerializer()
 
     Public Function Deserialize(source As Stream, type As Type) As Object Implements ITMDbSerializer.Deserialize
-        If type IsNot GetType(Movie) OrElse Not Master.eSettings.MovieScraperMergePreview Then Return _serializer.Deserialize(source, type)
+        If type IsNot GetType(Movie) OrElse
+            Not (Master.eSettings.MovieScraperMergePreview OrElse Master.eSettings.MovieScraperApplyVerifiedMerge) Then Return _serializer.Deserialize(source, type)
 
         Using reader As New StreamReader(source, Encoding.UTF8, True, 1024, leaveOpen:=True),
               json As New JsonTextReader(reader)

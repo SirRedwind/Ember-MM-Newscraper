@@ -112,7 +112,93 @@ static class MovieMetadataPilot
         Console.WriteLine("Passed {0} assertions. Serial {1} ms, parallel {2} ms.", checks, serial.Elapsed, parallel.Elapsed);
         VerifyTMDbPair();
         VerifyFullProviderChain();
+        VerifyStageTwo();
         Console.WriteLine("Passed {0} total assertions.", checks);
+    }
+
+    static void VerifyStageTwo()
+    {
+        NLog.LogManager.Configuration = new NLog.Config.LoggingConfiguration();
+        const string truncated = "Uma pessoa encontra uma carta antiga...";
+        const string continued = "Uma pessoa encontra uma carta antiga e decide procurar a familia.";
+        Check("verified merge defaults off", new Settings().MovieScraperApplyVerifiedMerge, false);
+        var legacy = StageTwo(false);
+        Check("opt-out preserves priority title", legacy.Title, "English title");
+        Check("opt-out preserves truncated plot", legacy.Plot, truncated);
+        var active = StageTwo(true);
+        Check("verified Brazilian title replaces verified English", active.Title, "Titulo brasileiro");
+        Check("completed plot must continue the same text", active.Plot, continued);
+        Check("same verified locale preserves provider priority", active.Tagline, "Primeira frase");
+        Check("Stage 2 preserves rating sources and replacement rules",
+            string.Join(",", active.Ratings.Items.Select(r => r.Type + ":" + r.Votes)),
+            string.Join(",", legacy.Ratings.Items.Select(r => r.Type + ":" + r.Votes)));
+        Check("Stage 2 preserves identity", active.UniqueIDs.IMDbId, ImdbId);
+        Check("unknown legacy language stays on legacy path", StageTwo(true, unknown: true).Title, legacy.Title);
+        Check("a longer unrelated plot does not replace the legacy plot", StageTwo(true, unrelated: true).Plot, truncated);
+        Check("locked title stays in library", StageTwo(true, locked: true).Title, ExistingTitle);
+        Check("identity conflict disables Stage 2", StageTwo(true, conflict: true).Title, legacy.Title);
+        Check("provider error keeps legacy text", StageTwo(true, failed: true).Plot, truncated);
+        Check("no stored identity keeps legacy title", StageTwo(true, unidentified: true).Title, legacy.Title);
+        var reversed = StageTwo(true, reverseCompletion: true);
+        Check("reversed completion preserves Stage 2 metadata", MovieSignature(reversed), MovieSignature(active));
+        Check("reversed completion preserves the priority tagline", reversed.Tagline, active.Tagline);
+
+        Movie StageTwo(bool enabled, bool unknown = false, bool unrelated = false, bool locked = false, bool conflict = false,
+            bool failed = false, bool unidentified = false, bool reverseCompletion = false)
+        {
+            Master.eSettings = new Settings
+            {
+                MovieScraperApplyVerifiedMerge = enabled, MovieScraperTitle = true, MovieScraperPlot = true,
+                MovieScraperTagline = true, MovieScraperRating = true, MovieLockTitle = locked,
+                MovieScraperParallel = reverseCompletion
+            };
+            var first = new Movie { Title = "English title", Plot = truncated, Tagline = "Primeira frase" };
+            first.UniqueIDs.IMDbId = ImdbId;
+            first.ScrapedFieldLanguages = new Dictionary<string, string>
+            {
+                { "Title", unknown ? "unknown" : "returned:en-US" }, { "Plot", "returned:pt-BR" }, { "Tagline", "returned:pt-BR" }
+            };
+            first.Ratings.Add(new Rating { Type = "imdb", Max = 10, Value = 7, Votes = 11 });
+            var second = new Movie
+            {
+                Title = "Titulo brasileiro", Plot = unrelated ? "Uma historia completamente diferente e muito mais longa." : continued,
+                Tagline = "Segunda frase"
+            };
+            second.UniqueIDs.IMDbId = conflict ? "tt7654321" : ImdbId;
+            second.ScrapedFieldLanguages = new Dictionary<string, string>
+            {
+                { "Title", "returned:pt-BR" }, { "Plot", "returned:pt-BR" }, { "Tagline", "returned:pt-BR" }
+            };
+            second.Ratings.Add(new Rating { Type = "imdb", Max = 10, Value = 8, Votes = 12 });
+            second.Ratings.Add(new Rating { Type = "trakt", Max = 10, Value = 6, Votes = 13 });
+            var manager = new ModulesManager();
+            var completion = new System.Collections.Concurrent.ConcurrentQueue<int>();
+            Add(manager, new PreparedProbe(() =>
+            {
+                if (reverseCompletion) Thread.Sleep(100);
+                completion.Enqueue(1);
+                return new Interfaces.ModuleResult_Data_Movie { Result = first };
+            }));
+            Add(manager, new PreparedProbe(() =>
+            {
+                completion.Enqueue(2);
+                return new Interfaces.ModuleResult_Data_Movie { Result = second };
+            }));
+            if (failed) Add(manager, new Probe(item => new Interfaces.ModuleResult_Data_Movie { RetrievalFailed = true }));
+            var movie = KnownMovie();
+            movie.Language = "pt-BR";
+            if (unidentified)
+            {
+                movie.Movie.UniqueIDs.IMDbId = "";
+                movie.Movie.UniqueIDs.TMDbId = -1;
+            }
+            var fields = Fields;
+            fields.bMainPlot = true;
+            fields.bMainTagline = true;
+            var result = Fetch(manager, movie, fields);
+            if (reverseCompletion) Check("second provider really completed first", completion.First(), 2);
+            return result;
+        }
     }
 
     static void VerifyFullProviderChain()
@@ -750,7 +836,15 @@ static class MovieMetadataPilot
         }
     }
 
-    sealed class Probe : Interfaces.ScraperModule_Data_Movie
+    sealed class PreparedProbe : Probe, Interfaces.MovieMetadataByIMDbId
+    {
+        readonly Func<Interfaces.ModuleResult_Data_Movie> read;
+        public PreparedProbe(Func<Interfaces.ModuleResult_Data_Movie> read) : base(item => read()) { this.read = read; }
+        public Func<Interfaces.ModuleResult_Data_Movie> PrepareMovieFetch(string imdbId, string language,
+            Structures.ScrapeOptions options, Func<bool> cancellationPending) => read;
+    }
+
+    class Probe : Interfaces.ScraperModule_Data_Movie
     {
         readonly Func<Database.DBElement, Interfaces.ModuleResult_Data_Movie> fetch;
         public Probe(Func<Database.DBElement, Interfaces.ModuleResult_Data_Movie> fetch) { this.fetch = fetch; }

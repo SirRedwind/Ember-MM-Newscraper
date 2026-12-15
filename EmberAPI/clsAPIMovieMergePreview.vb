@@ -15,6 +15,12 @@ Friend NotInheritable Class MovieMergePreview
     Private ReadOnly _ratingsLocked As Boolean
     Private ReadOnly _defaultRatingType As String
     Private ReadOnly _storedDefaultRating As String
+    Private ReadOnly _confirmedIMDb As String
+    Private ReadOnly _confirmedTMDb As Integer
+    Private ReadOnly _applyVerified As Boolean
+    Private ReadOnly _keepDerivedTitle As Boolean
+    Private ReadOnly _keepDerivedOutline As Boolean
+    Private ReadOnly _cleanPlotOutline As Boolean
     Private ReadOnly _sources As List(Of (Name As String, Priority As Integer, Movie As Movie))
 
     Private Structure Sample
@@ -30,6 +36,7 @@ Friend NotInheritable Class MovieMergePreview
         Public Fit As Integer
         Public Value As Sample
         Public Normalized As Sample?
+        Public ConfirmedIdentity As Boolean
     End Class
 
     Private NotInheritable Class Decision
@@ -45,7 +52,7 @@ Friend NotInheritable Class MovieMergePreview
 
     Friend Shared Function TryCapture(stored As Movie, language As String, options As Structures.ScrapeOptions,
                                       sources As List(Of (Name As String, Priority As Integer, Movie As Movie))) As MovieMergePreview
-        If sources Is Nothing OrElse Not logger.IsTraceEnabled Then Return Nothing
+        If sources Is Nothing OrElse Not (logger.IsTraceEnabled OrElse Master.eSettings.MovieScraperApplyVerifiedMerge) Then Return Nothing
         Try
             Return New MovieMergePreview(stored, language, options, Master.eSettings, sources)
         Catch ex As Exception
@@ -63,6 +70,12 @@ Friend NotInheritable Class MovieMergePreview
         _ratingsLocked = settings.MovieLockRating AndAlso stored.RatingsSpecified
         _defaultRatingType = settings.MovieScraperRatingDefaultType
         _storedDefaultRating = stored.Ratings.GetDefaultRating()?.Type
+        _confirmedIMDb = If(Regex.IsMatch(If(stored.UniqueIDs.IMDbId, ""), "\Att[0-9]{7,}\z"), stored.UniqueIDs.IMDbId, "")
+        _confirmedTMDb = stored.UniqueIDs.TMDbId
+        _applyVerified = settings.MovieScraperApplyVerifiedMerge
+        _keepDerivedTitle = settings.MovieScraperOriginalTitleAsTitle
+        _keepDerivedOutline = settings.MovieScraperPlotForOutline
+        _cleanPlotOutline = settings.MovieScraperCleanPlotOutline
 
         AddField("Title", Function(m) Text(m.Title), options.bMainTitle, settings.MovieScraperTitle, settings.MovieLockTitle)
         AddField("OriginalTitle", Function(m) Text(m.OriginalTitle), options.bMainOriginalTitle, settings.MovieScraperOriginalTitle, settings.MovieLockOriginalTitle)
@@ -116,7 +129,8 @@ Friend NotInheritable Class MovieMergePreview
                 Dim language = FieldLanguage(source.Movie, field)
                 Return New Evidence With {.Source = CleanLabel(source.Name), .Priority = source.Priority,
                                           .Language = language, .Fit = LanguageFit(language), .Value = value,
-                                          .Normalized = If(normalize Is Nothing OrElse value.Size = 0, CType(Nothing, Sample?), normalize(source.Movie))}
+                                          .Normalized = If(normalize Is Nothing OrElse value.Size = 0, CType(Nothing, Sample?), normalize(source.Movie)),
+                                          .ConfirmedIdentity = MatchesConfirmedIdentity(source.Movie)}
             End Function).Where(Function(entry) entry.Value.Size > 0).ToArray()
         Dim distinctValues = candidates.Select(Function(entry) entry.Value.Key).
             Concat(If(before.Size > 0, {before.Key}, Array.Empty(Of String)())).Distinct(StringComparer.Ordinal).Count()
@@ -143,6 +157,73 @@ Friend NotInheritable Class MovieMergePreview
         End If
         _decisions.Add(decision)
     End Sub
+
+    Friend Sub ApplyVerifiedText(actual As Movie)
+        If Not _applyVerified OrElse Not MatchesConfirmedIdentity(actual) OrElse
+            _decisions.Any(Function(d) (d.Field = "id.imdb" OrElse d.Field = "id.tmdb") AndAlso d.DistinctValues > 1) Then Return
+
+        For Each decision In _decisions
+            Select Case decision.Field
+                Case "Title"
+                    If Not _keepDerivedTitle Then ReplaceVerifiedText(decision, actual, Sub(value) actual.Title = value)
+                Case "Plot"
+                    If Not _keepDerivedOutline Then ReplaceVerifiedText(decision, actual, Sub(value) actual.Plot = value)
+                Case "Outline"
+                    If Not _keepDerivedOutline Then ReplaceVerifiedText(decision, actual, Sub(value) actual.Outline = value)
+                Case "Tagline"
+                    ReplaceVerifiedText(decision, actual, Sub(value) actual.Tagline = value)
+            End Select
+        Next
+    End Sub
+
+    Private Sub ReplaceVerifiedText(decision As Decision, actual As Movie, write As Action(Of String))
+        If decision.Locked OrElse decision.Pick Is Nothing Then Return
+        Dim legacy = decision.Read(actual)
+        If legacy.Size = 0 OrElse Same(legacy, decision.Stored) Then Return
+        Dim origins = decision.Candidates.Where(Function(entry) Same(entry.Value, legacy)).ToArray()
+        If origins.Length = 0 Then Return
+
+        For Each entry In decision.Candidates.Where(Function(candidate) candidate.ConfirmedIdentity AndAlso candidate.Fit >= 2 AndAlso
+                                                         Not candidate.Value.Truncated AndAlso Not Same(candidate.Value, legacy)).
+            OrderByDescending(Function(candidate) candidate.Fit).ThenBy(Function(candidate) candidate.Priority)
+            ' A competing value with ambiguous attribution cannot replace the legacy result.
+            If decision.Candidates.Any(Function(other) Same(other.Value, entry.Value) AndAlso
+                Not String.Equals(other.Language, entry.Language, StringComparison.OrdinalIgnoreCase)) Then Continue For
+
+            Dim betterLanguage = origins.All(Function(origin) origin.Language.StartsWith("returned:", StringComparison.Ordinal) AndAlso origin.Fit < entry.Fit)
+            Dim fullerText = legacy.Truncated AndAlso
+                origins.All(Function(origin) origin.Fit = 1 OrElse (origin.Fit >= 2 AndAlso origin.Fit <= entry.Fit)) AndAlso
+                ExtendsTruncatedText(legacy.Key, entry.Value.Key)
+            If Not betterLanguage AndAlso Not fullerText Then Continue For
+
+            Dim value = entry.Value.Key
+            If _cleanPlotOutline AndAlso (decision.Field = "Plot" OrElse decision.Field = "Outline") Then value = StringUtils.RemoveBrackets(value)
+            If String.IsNullOrWhiteSpace(value) Then Continue For
+            write(value)
+            logger.Trace("[Movie Verified Merge] field={0}; source={1}; reason={2}", decision.Field, Label(entry),
+                         If(betterLanguage, "verified-language", "verified-continuation"))
+            Return
+        Next
+    End Sub
+
+    Private Function MatchesConfirmedIdentity(movie As Movie) As Boolean
+        Dim imdb = movie.UniqueIDs.IMDbId
+        Dim tmdb = movie.UniqueIDs.TMDbId
+        Dim sameIMDb = _confirmedIMDb.Length > 0 AndAlso String.Equals(imdb, _confirmedIMDb, StringComparison.Ordinal)
+        Dim sameTMDb = _confirmedTMDb > 0 AndAlso tmdb = _confirmedTMDb
+        Return (sameIMDb OrElse sameTMDb) AndAlso
+            (_confirmedIMDb.Length = 0 OrElse String.IsNullOrEmpty(imdb) OrElse sameIMDb) AndAlso
+            (_confirmedTMDb <= 0 OrElse tmdb <= 0 OrElse sameTMDb)
+    End Function
+
+    Private Shared Function ExtendsTruncatedText(truncated As String, fullText As String) As Boolean
+        Dim prefix = Regex.Replace(truncated.TrimEnd().TrimEnd("."c, "…"c).TrimEnd(), "\s+", " ")
+        Dim completed = Regex.Replace(fullText.Trim(), "\s+", " ")
+        If prefix.Split(" "c).Length < 4 OrElse completed.Length <= prefix.Length OrElse
+            Not completed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) Then Return False
+        If Char.IsLetterOrDigit(prefix(prefix.Length - 1)) AndAlso Char.IsLetterOrDigit(completed(prefix.Length)) Then Return False
+        Return completed.Skip(prefix.Length).Any(Function(ch) Char.IsLetterOrDigit(ch))
+    End Function
 
     Friend Sub LogComparison(actual As Movie)
         Try

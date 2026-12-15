@@ -31,6 +31,7 @@ The current local release line is **1.11.2 x86 / .NET Framework 4.8**. The [deve
 - Production accepted MediaInfo reuse on Game of Thrones NAS files, with 73 cold scans and 73 results reused on the repeat. Forced refresh, invalidation, cancellation and failure recovery were fixture-tested. The twenty-fourth checkpoint, `fernando-1.11.2-x86-mediainfo-reuse`, preserves the accepted Release x86 build.
 - Production accepted the Info panel icons and TMDb trailer catalog optimization. The twenty-fifth checkpoint, `fernando-1.11.2-x86-tmdb-trailer-catalog`, preserves the accepted build. Metadata reuse, fallback, cancellation, and alternate DPI sizes were verified in fixtures.
 - Production accepted YouTube trailer discovery through TMDb. The twenty-sixth checkpoint, `fernando-1.11.2-x86-youtube-discovery`, preserves the accepted build.
+- Checkpoint 34 preserves the accepted opt-in movie text merge. Production verified five stable scrapes and corrected title-language attribution. Actual replacements, locks, saved database and NFO integrity, and deterministic results were verified with controlled provider results on isolated production database copies.
 
 ## Open issues
 
@@ -53,5 +54,5 @@ The current local release line is **1.11.2 x86 / .NET Framework 4.8**. The [deve
 - Production accepted the opt-in OMDb/OFDb pilot's execution and timing on *Interstellar*. Serial and parallel metadata equivalence remains fixture-verified. The user accepted the Movie, TV show, and TV episode ratings-lock correction based on an isolated production database replay and verified deployment. Recovery checkpoint 29 preserves the accepted release.
 - Production accepted the opt-in TMDb/OFDb pair's execution and timing with all six movie data providers enabled. Recovery checkpoint 30 preserves the verified deployment. Equivalence and cancellation during retrieval were verified in x86 fixtures. Intelligent merging remains deferred.
 - Production accepted automatic movie metadata scheduling with all six data providers enabled. Recovery checkpoint 31 preserves the verified deployment. Serial metadata equivalence and failure handling were verified in fixtures.
-- Intelligent movie metadata merging Stage 1 remains opt-in and diagnostic. Checkpoint 32 preserves the production-accepted preview. Review the corrected normalization, returned-language evidence, and rating designation diagnostics in production before defining any policy that changes saved fields.
+- Checkpoint 33 preserves the production-accepted diagnostic preview, including normalization and rating designation. Extend verified movie text merging to other fields only after establishing field-specific evidence and save behavior.
 - Evaluate the remaining trailer providers separately. Embedded YouTube playback remains a possible follow-up using the official IFrame Player.

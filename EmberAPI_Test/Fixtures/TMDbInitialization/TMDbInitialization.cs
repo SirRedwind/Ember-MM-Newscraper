@@ -95,11 +95,18 @@ static class TMDbInitialization
             var brazilian = Scrape(module, "pt-BR").Result;
             Check("Brazilian title is verified", brazilian.ScrapedFieldLanguages["Title"], "returned:pt-BR");
             Check("ambiguous translations stay unknown", brazilian.ScrapedFieldLanguages["Plot"], "unknown");
-            Check("preview uses existing detail requests", server.MovieRequests, 6);
-            Check("translation evidence is appended to each request", server.TranslatedRequests, 6);
+            var invariant = Scrape(module, "it-IT").Result;
+            Check("original-language title with one catalog translation stays unknown", invariant.ScrapedFieldLanguages["Title"], "unknown");
+            var shared = Scrape(module, "fr-FR").Result;
+            Check("title shared across two languages with different case and spacing stays unknown", shared.ScrapedFieldLanguages["Title"], "unknown");
+            Check("preview uses existing detail requests", server.MovieRequests, 8);
+            Check("translation evidence is appended to each request", server.TranslatedRequests, 8);
             Master.eSettings.MovieScraperMergePreview = false;
             Check("disabled preview has no language sidecar", Scrape(module, "es-ES").Result.ScrapedFieldLanguages, null);
-            Check("disabled preview requests no translations", server.TranslatedRequests, 6);
+            Check("disabled preview requests no translations", server.TranslatedRequests, 8);
+            Master.eSettings.MovieScraperApplyVerifiedMerge = true;
+            Check("Stage 2 gets evidence with preview disabled", Scrape(module, "pt-BR").Result.ScrapedFieldLanguages["Title"], "returned:pt-BR");
+            Master.eSettings.MovieScraperApplyVerifiedMerge = false;
         }
         Master.eSettings.MovieScraperMergePreview = false;
     }
@@ -226,8 +233,10 @@ static class TMDbInitialization
                 {
                     Interlocked.Increment(ref MovieRequests);
                     bool spanish = request.Contains("language=es-ES"), brazilian = request.Contains("language=pt-BR");
-                    var title = spanish ? "Titulo espanol" : brazilian ? "Titulo brasileiro" : "Fixture title";
-                    var overview = spanish || request.Contains("language=en-US") ? "Fallback plot" : brazilian ? "Shared plot" : "";
+                    bool invariant = request.Contains("language=it-IT"), shared = request.Contains("language=fr-FR");
+                    var title = invariant ? "Alone in the Dark" : shared ? "Common Title" : spanish ? "Titulo espanol" : brazilian ? "Titulo brasileiro" : "Fixture title";
+                    var original = invariant ? "Alone in the Dark" : "Original fixture title";
+                    var overview = spanish || invariant || shared || request.Contains("language=en-US") ? "Fallback plot" : brazilian ? "Shared plot" : "";
                     var evidence = "";
                     if (request.Contains("translations"))
                     {
@@ -236,9 +245,12 @@ static class TMDbInitialization
                             "{\"iso_639_1\":\"de\",\"iso_3166_1\":\"DE\",\"data\":{\"title\":\"Fixture title\"}}," +
                             "{\"iso_639_1\":\"en\",\"iso_3166_1\":\"US\",\"data\":{\"overview\":\"Fallback plot\"}}," +
                             "{\"iso_639_1\":\"es\",\"iso_3166_1\":\"ES\",\"data\":{\"title\":\"Titulo espanol\",\"overview\":\"Shared plot\"}}," +
-                            "{\"iso_639_1\":\"pt\",\"iso_3166_1\":\"BR\",\"data\":{\"title\":\"Titulo brasileiro\",\"overview\":\"Shared plot\"}}]}";
+                            "{\"iso_639_1\":\"pt\",\"iso_3166_1\":\"BR\",\"data\":{\"title\":\"Titulo brasileiro\",\"overview\":\"Shared plot\"}}," +
+                            "{\"iso_639_1\":\"de\",\"iso_3166_1\":\"AT\",\"data\":{\"title\":\"Alone in the Dark\"}}," +
+                            "{\"iso_639_1\":\"fr\",\"iso_3166_1\":\"FR\",\"data\":{\"title\":\"Common Title\"}}," +
+                            "{\"iso_639_1\":\"en\",\"iso_3166_1\":\"GB\",\"data\":{\"title\":\"common  TITLE\"}}]}";
                     }
-                    body = "{\"id\":42,\"imdb_id\":\"tt1234567\",\"title\":\"" + title + "\",\"overview\":\"" + overview +
+                    body = "{\"id\":42,\"imdb_id\":\"tt1234567\",\"title\":\"" + title + "\",\"original_title\":\"" + original + "\",\"overview\":\"" + overview +
                         "\",\"credits\":{\"cast\":[{\"id\":1,\"name\":\"Actor\",\"character\":\"Role\",\"profile_path\":\"/actor.jpg\"}]}" + evidence + "}";
                 }
                 else

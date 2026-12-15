@@ -3140,6 +3140,7 @@ Public Class dlgSettings
             chkMovieScraperTrailerFromTrailerScrapers.Checked = .MovieScraperTrailerFromTrailerScrapers
             chkMovieScraperParallel.Checked = .MovieScraperParallel
             chkMovieScraperMergePreview.Checked = .MovieScraperMergePreview
+            chkMovieScraperApplyVerifiedMerge.Checked = .MovieScraperApplyVerifiedMerge
             chkMovieScraperUseMDDuration.Checked = .MovieScraperUseMDDuration
             chkMovieScraperCredits.Checked = .MovieScraperCredits
             chkMovieScraperXBMCTrailerFormat.Checked = .MovieScraperXBMCTrailerFormat
@@ -5168,6 +5169,7 @@ Public Class dlgSettings
             .MovieScraperTrailerFromTrailerScrapers = chkMovieScraperTrailerFromTrailerScrapers.Checked
             .MovieScraperParallel = chkMovieScraperParallel.Checked
             .MovieScraperMergePreview = chkMovieScraperMergePreview.Checked
+            .MovieScraperApplyVerifiedMerge = chkMovieScraperApplyVerifiedMerge.Checked
             .MovieScraperUserRating = chkMovieScraperUserRating.Checked
             .MovieScraperUseMDDuration = chkMovieScraperUseMDDuration.Checked
             .MovieScraperCredits = chkMovieScraperCredits.Checked
@@ -8103,6 +8105,7 @@ Public Class dlgSettings
         chkMovieScraperTrailerFromTrailerScrapers.CheckedChanged,
         chkMovieScraperParallel.CheckedChanged,
         chkMovieScraperMergePreview.CheckedChanged,
+        chkMovieScraperApplyVerifiedMerge.CheckedChanged,
         chkMovieScraperUserRating.CheckedChanged,
         chkMovieScraperXBMCTrailerFormat.CheckedChanged,
         chkMovieSetBannerExtended.CheckedChanged,
