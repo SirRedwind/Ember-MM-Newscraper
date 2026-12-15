@@ -182,9 +182,10 @@ Public Class OFDB_Data
                                        cancellationPending As Func(Of Boolean)) As Func(Of Interfaces.ModuleResult_Data_Movie) Implements Interfaces.MovieMetadataByIMDbId.PrepareMovieFetch
         Dim filteredOptions = Functions.ScrapeOptionsAndAlso(options, ReadScrapeOptions())
         Dim scraper = _scraper
+        Dim proxy = OFDB.Scraper.CaptureProxy()
         Return Function()
                    logger.Trace("[OFDB_Data] [Scraper_Movie] [Start]")
-                   Dim result = scraper.FetchMovie(imdbId, filteredOptions, language, cancellationPending)
+                   Dim result = scraper.FetchMovie(imdbId, filteredOptions, language, proxy, cancellationPending)
                    logger.Trace("[OFDB_Data] [Scraper_Movie] [Done] metadata={0}; failed={1}; cancelled={2}",
                                 result.Result IsNot Nothing, result.RetrievalFailed, result.Cancelled)
                    Return result

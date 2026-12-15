@@ -4,6 +4,16 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## December 14 opt-in TMDb and OFDb parallel movie retrieval
+
+- Production accepted the opt-in pair on *Interstellar* with all six movie data providers enabled. From TMDb dispatch to the following IMDb dispatch, the serial run took 903 ms and the parallel run took 800 ms. Both runs completed successfully and logged one TMDb and two OFDb requests. The parallel marker appeared only on the second run. Both workers were cancelled after metadata retrieval. Production verified dispatch, success, and timing. Metadata equivalence and lock behavior were verified in fixtures.
+- Recovery checkpoint 30 is `fernando-1.11.2-x86-tmdb-ofdb-parallel`. All 1,842 files in `EmberMM - Release - x86 - 1.11.2-tmdb-ofdb-parallel` matched the accepted production deployment and Release x86 by SHA-256.
+
+- Added **Fetch TMDb and OFDb in parallel** under **Edit → Settings → Movies → Scrapers - Data**. It defaults off and requires adjacent enabled providers and an existing IMDb and TMDb ID outside search mode. The existing OMDb/OFDb option remains independent. Provider results still apply in configured order. If an earlier TMDb result corrects the IMDb ID, OFDb fetches again using the corrected ID.
+- Confirmed TMDb lookups and their collection requests use a captured language, options, and initialized clients. OFDb captures its proxy and credentials before dispatch. The coordinator limits paired retrieval to two active provider operations with cancellable slot waits. The existing deadlines, field locks, merge rules, and serialized database and NFO save paths still apply.
+- The x86 loopback test retrieved the same metadata with four requests in either mode, taking 980 ms serially and 561 ms in parallel. The pilot fixture passed 117 assertions, including provider order, changed IDs, isolated languages and proxy, locked fields, timeout fallback, and cancellation during retrieval and while queued. The ratings-lock, OFDb, TMDb initialization, and TMDb metadata fixtures passed 41, 48, 25, and 52 assertions. A settings smoke test verified the checkbox layout and that older profiles remain opted out. The standard Release x86 package passed SHA-256 verification for all 1,842 files.
+- Production validation used a movie with both IDs and TMDb and OFDb adjacent in the enabled order. The pilot was off for the first single **(Re)Scrape Movie** and on for the second.
+
 ## December 14 OMDb/OFDb pilot acceptance and ratings locks
 
 - The user accepted the ratings-lock correction based on the isolated production database replay and verified deployment. Recovery checkpoint 29 is `fernando-1.11.2-x86-ratings-lock`. The portable `EmberMM - Release - x86 - 1.11.2-ratings-lock` contains all 1,842 verified release-owned files. The replay verified merge behavior using fixed provider results. Production verification established deployed file identity.

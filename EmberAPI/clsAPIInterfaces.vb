@@ -103,6 +103,11 @@ Public Class Interfaces
                                    cancellationPending As Func(Of Boolean)) As Func(Of ModuleResult_Data_Movie)
     End Interface
 
+    Public Interface MovieMetadataByTMDbId
+        Function PrepareMovieFetch(tmdbId As Integer, language As String, options As Structures.ScrapeOptions,
+                                   cancellationPending As Func(Of Boolean)) As Func(Of ModuleResult_Data_Movie)
+    End Interface
+
     Public Interface CancellableMovieMetadataProvider
         Function ScrapeMovie(ByRef movie As Database.DBElement, ByRef modifiers As Structures.ScrapeModifiers,
                              ByRef scrapeType As Enums.ScrapeType, ByRef options As Structures.ScrapeOptions,

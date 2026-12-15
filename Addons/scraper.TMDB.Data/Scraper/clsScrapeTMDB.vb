@@ -489,6 +489,15 @@ Public Class Scraper
     ''' <param name="GetPoster">Scrape posters for the movie?</param>
     ''' <returns>True: success, false: no success</returns>
     Public Function GetInfo_Movie(ByVal tmdbIdOrImdbId As String, ByVal FilteredOptions As Structures.ScrapeOptions, ByVal GetPoster As Boolean) As MediaContainers.Movie
+        Return GetMovieDetails(tmdbIdOrImdbId, FilteredOptions, GetPoster, Nothing, True)
+    End Function
+
+    Friend Function GetInfo_MovieById(id As String, options As Structures.ScrapeOptions, language As String) As MediaContainers.Movie
+        Return GetMovieDetails(id, options, False, If(language, String.Empty), False)
+    End Function
+
+    Private Function GetMovieDetails(tmdbIdOrImdbId As String, FilteredOptions As Structures.ScrapeOptions, GetPoster As Boolean,
+                                     requestLanguage As String, checkSearchCancellation As Boolean) As MediaContainers.Movie
         If String.IsNullOrEmpty(tmdbIdOrImdbId) Then Return Nothing
 
         Dim methods As TMDbLib.Objects.Movies.MovieMethods
@@ -501,12 +510,15 @@ Public Class Scraper
         Dim client As TMDbLib.Client.TMDbClient
         Dim englishClient As TMDbLib.Client.TMDbClient
         Dim apiKey As String
+        Dim englishFallback As Boolean
         SyncLock _initializationLock
             client = _client
             englishClient = _clientE
             apiKey = _addonSettings.APIKey
+            englishFallback = _addonSettings.FallBackEng
         End SyncLock
-        Dim language = client.DefaultLanguage
+        Dim language = If(requestLanguage, client.DefaultLanguage)
+        Dim useEnglish = englishFallback AndAlso Not String.Equals(language, "en-US", StringComparison.OrdinalIgnoreCase)
         Dim requestCountry = client.DefaultCountry
         Dim result As TMDbLib.Objects.Movies.Movie
         Dim tmdbId As Integer
@@ -522,15 +534,16 @@ Public Class Scraper
         Dim englishLanguage = englishClient?.DefaultLanguage
         Dim englishCountry = englishClient?.DefaultCountry
         Dim fallbackMethods = methods And TMDbLib.Objects.Movies.MovieMethods.Videos
-        Dim fallback = EnglishFallback(Function(token) englishClient.GetMovieAsync(result.Id, englishLanguage, englishCountry, fallbackMethods, token),
-                                       "GetMovie (English fallback)")
+        Dim fallback As New Lazy(Of TMDbLib.Objects.Movies.Movie)(
+            Function() If(useEnglish, ResolveRequest(Function(token) englishClient.GetMovieAsync(result.Id, englishLanguage, englishCountry, fallbackMethods, token),
+                                                     "GetMovie (English fallback)"), Nothing))
         Dim nMovie As New MediaContainers.Movie With {.Scrapersource = "TMDB"}
 
         'IDs
         nMovie.UniqueIDs.TMDbId = Result.Id
         If Result.ImdbId IsNot Nothing Then nMovie.UniqueIDs.IMDbId = Result.ImdbId
 
-        If bwTMDB.CancellationPending Or Result Is Nothing Then Return Nothing
+        If checkSearchCancellation AndAlso bwTMDB.CancellationPending Then Return Nothing
 
         'Cast (Actors)
         If FilteredOptions.bMainActors Then
@@ -539,14 +552,14 @@ Public Class Scraper
                     nMovie.Actors.Add(New MediaContainers.Person With {
                                       .Name = aCast.Name,
                                       .Role = aCast.Character,
-                                      .URLOriginal = If(Not String.IsNullOrEmpty(aCast.ProfilePath), String.Concat(_client.Config.Images.BaseUrl, "original", aCast.ProfilePath), String.Empty),
+                                      .URLOriginal = If(Not String.IsNullOrEmpty(aCast.ProfilePath), String.Concat(client.Config.Images.BaseUrl, "original", aCast.ProfilePath), String.Empty),
                                       .TMDbId = CStr(aCast.Id)
                                       })
                 Next
             End If
         End If
 
-        If bwTMDB.CancellationPending Then Return Nothing
+        If checkSearchCancellation AndAlso bwTMDB.CancellationPending Then Return Nothing
 
         'Certifications
         If FilteredOptions.bMainCertifications Then
@@ -564,15 +577,15 @@ Public Class Scraper
             End If
         End If
 
-        If bwTMDB.CancellationPending Then Return Nothing
+        If checkSearchCancellation AndAlso bwTMDB.CancellationPending Then Return Nothing
 
         'Collection ID
         If FilteredOptions.bMainCollectionID Then
             If Result.BelongsToCollection IsNot Nothing AndAlso Result.BelongsToCollection.Id > 0 Then
                 nMovie.UniqueIDs.TMDbCollectionId = Result.BelongsToCollection.Id
-                Dim nFullMovieSetInfo = GetInfo_Movieset(Result.BelongsToCollection.Id,
-                                                         New Structures.ScrapeOptions With {.bMainPlot = True, .bMainTitle = True},
-                                                         False)
+                Dim nFullMovieSetInfo = GetCollectionDetails(Result.BelongsToCollection.Id,
+                                                            New Structures.ScrapeOptions With {.bMainPlot = True, .bMainTitle = True},
+                                                            False, client, englishClient, language, useEnglish, checkSearchCancellation)
                 If nFullMovieSetInfo IsNot Nothing Then
                     nMovie.Sets.Add(New MediaContainers.MoviesetDetails With {
                                     .Plot = nFullMovieSetInfo.Plot,
@@ -583,7 +596,7 @@ Public Class Scraper
             End If
         End If
 
-        If bwTMDB.CancellationPending Then Return Nothing
+        If checkSearchCancellation AndAlso bwTMDB.CancellationPending Then Return Nothing
 
         'Countries
         If FilteredOptions.bMainCountries Then
@@ -594,7 +607,7 @@ Public Class Scraper
             End If
         End If
 
-        If bwTMDB.CancellationPending Then Return Nothing
+        If checkSearchCancellation AndAlso bwTMDB.CancellationPending Then Return Nothing
 
         'Director / Writer
         If FilteredOptions.bMainDirectors OrElse FilteredOptions.bMainWriters Then
@@ -610,7 +623,7 @@ Public Class Scraper
             End If
         End If
 
-        If bwTMDB.CancellationPending Then Return Nothing
+        If checkSearchCancellation AndAlso bwTMDB.CancellationPending Then Return Nothing
 
         'Genres
         If FilteredOptions.bMainGenres Then
@@ -621,14 +634,14 @@ Public Class Scraper
             End If
         End If
 
-        If bwTMDB.CancellationPending Then Return Nothing
+        If checkSearchCancellation AndAlso bwTMDB.CancellationPending Then Return Nothing
 
         'OriginalTitle
         If FilteredOptions.bMainOriginalTitle Then
             nMovie.OriginalTitle = Result.OriginalTitle
         End If
 
-        If bwTMDB.CancellationPending Then Return Nothing
+        If checkSearchCancellation AndAlso bwTMDB.CancellationPending Then Return Nothing
 
         'Plot
         If FilteredOptions.bMainPlot Then
@@ -639,18 +652,18 @@ Public Class Scraper
             End If
         End If
 
-        If bwTMDB.CancellationPending Then Return Nothing
+        If checkSearchCancellation AndAlso bwTMDB.CancellationPending Then Return Nothing
 
         'Posters (only for SearchResult dialog, auto fallback to "en" by TMDB)
         If GetPoster Then
             If Result.PosterPath IsNot Nothing AndAlso Not String.IsNullOrEmpty(Result.PosterPath) Then
-                _sPoster = String.Concat(_client.Config.Images.BaseUrl, "w92", Result.PosterPath)
+                _sPoster = String.Concat(client.Config.Images.BaseUrl, "w92", Result.PosterPath)
             Else
                 _sPoster = String.Empty
             End If
         End If
 
-        If bwTMDB.CancellationPending Then Return Nothing
+        If checkSearchCancellation AndAlso bwTMDB.CancellationPending Then Return Nothing
 
         'Premiered
         If FilteredOptions.bMainPremiered Then
@@ -666,7 +679,7 @@ Public Class Scraper
             End If
         End If
 
-        If bwTMDB.CancellationPending Then Return Nothing
+        If checkSearchCancellation AndAlso bwTMDB.CancellationPending Then Return Nothing
 
         'Rating
         If FilteredOptions.bMainRating Then
@@ -678,7 +691,7 @@ Public Class Scraper
                                })
         End If
 
-        If bwTMDB.CancellationPending Then Return Nothing
+        If checkSearchCancellation AndAlso bwTMDB.CancellationPending Then Return Nothing
 
         'Runtime
         If FilteredOptions.bMainRuntime Then
@@ -689,7 +702,7 @@ Public Class Scraper
             End If
         End If
 
-        If bwTMDB.CancellationPending Then Return Nothing
+        If checkSearchCancellation AndAlso bwTMDB.CancellationPending Then Return Nothing
 
         'Studios
         If FilteredOptions.bMainStudios Then
@@ -698,7 +711,7 @@ Public Class Scraper
             End If
         End If
 
-        If bwTMDB.CancellationPending Then Return Nothing
+        If checkSearchCancellation AndAlso bwTMDB.CancellationPending Then Return Nothing
 
         'Tagline
         If FilteredOptions.bMainTagline Then
@@ -709,7 +722,7 @@ Public Class Scraper
             End If
         End If
 
-        If bwTMDB.CancellationPending Then Return Nothing
+        If checkSearchCancellation AndAlso bwTMDB.CancellationPending Then Return Nothing
 
         'Title
         If FilteredOptions.bMainTitle Then
@@ -720,7 +733,7 @@ Public Class Scraper
             End If
         End If
 
-        If bwTMDB.CancellationPending Then Return Nothing
+        If checkSearchCancellation AndAlso bwTMDB.CancellationPending Then Return Nothing
 
         'Trailer
         If FilteredOptions.bMainTrailer Then
@@ -749,7 +762,7 @@ Public Class Scraper
             End If
         End If
 
-        If bwTMDB.CancellationPending Then Return Nothing
+        If checkSearchCancellation AndAlso bwTMDB.CancellationPending Then Return Nothing
 
         Return nMovie
     End Function
@@ -763,15 +776,25 @@ Public Class Scraper
 
     Public Function GetInfo_Movieset(ByVal tmdbId As Integer, ByVal filteredOptions As Structures.ScrapeOptions, ByVal getPoster As Boolean) As MediaContainers.Movieset
         If tmdbId = -1 Then Return Nothing
-        Dim result = ResolveRequest(Function(token) _client.GetCollectionAsync(tmdbId, cancellationToken:=token), "GetCollection")
+        Return GetCollectionDetails(tmdbId, filteredOptions, getPoster, _client, _clientE, Nothing, CanUseEnglishFallback(), True)
+    End Function
+
+    Private Function GetCollectionDetails(tmdbId As Integer, filteredOptions As Structures.ScrapeOptions, getPoster As Boolean,
+                                          client As TMDbLib.Client.TMDbClient, englishClient As TMDbLib.Client.TMDbClient,
+                                          language As String, useEnglish As Boolean, checkSearchCancellation As Boolean) As MediaContainers.Movieset
+        If tmdbId = -1 Then Return Nothing
+        Dim result = ResolveRequest(Function(token) If(language Is Nothing,
+                                                      client.GetCollectionAsync(tmdbId, cancellationToken:=token),
+                                                      client.GetCollectionAsync(tmdbId, language, Nothing, cancellationToken:=token)), "GetCollection")
         If result Is Nothing OrElse result.Id <= 0 Then Return Nothing
-        Dim fallback = EnglishFallback(Function(token) _clientE.GetCollectionAsync(result.Id, cancellationToken:=token),
-                                       "GetCollection (English fallback)")
+        Dim fallback As New Lazy(Of TMDbLib.Objects.Collections.Collection)(
+            Function() If(useEnglish, ResolveRequest(Function(token) englishClient.GetCollectionAsync(result.Id, cancellationToken:=token),
+                                                     "GetCollection (English fallback)"), Nothing))
         Dim nMovieSet As New MediaContainers.Movieset With {
                 .UniqueIDs = New MediaContainers.UniqueidContainer(Enums.ContentType.MovieSet) With {.TMDbId = Result.Id}
             }
 
-        If bwTMDB.CancellationPending Or Result Is Nothing Then Return Nothing
+        If checkSearchCancellation AndAlso bwTMDB.CancellationPending Then Return Nothing
 
         'Plot
         If filteredOptions.bMainPlot Then
@@ -782,12 +805,12 @@ Public Class Scraper
             End If
         End If
 
-        If bwTMDB.CancellationPending Then Return Nothing
+        If checkSearchCancellation AndAlso bwTMDB.CancellationPending Then Return Nothing
 
         'Posters (only for SearchResult dialog, auto fallback to "en" by TMDB)
         If getPoster Then
             If Result.PosterPath IsNot Nothing AndAlso Not String.IsNullOrEmpty(Result.PosterPath) Then
-                _sPoster = String.Concat(_client.Config.Images.BaseUrl, "w92", Result.PosterPath)
+                _sPoster = String.Concat(client.Config.Images.BaseUrl, "w92", Result.PosterPath)
             Else
                 _sPoster = String.Empty
             End If

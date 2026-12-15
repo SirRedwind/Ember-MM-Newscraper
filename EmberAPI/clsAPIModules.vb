@@ -22,6 +22,7 @@ Imports System.IO
 Imports System.Xml.Serialization
 Imports System.Windows.Forms
 Imports System.Drawing
+Imports System.Threading
 Imports System.Threading.Tasks
 Imports NLog
 
@@ -62,7 +63,7 @@ Public Class ModulesManager
 
     'Singleton Instace for module manager .. allways use this one
     Private Shared Singleton As ModulesManager = Nothing
-    Private Shared ReadOnly MovieMetadataPilotLock As New Object
+    Private Shared ReadOnly MovieMetadataFetchSlots As New SemaphoreSlim(2, 2)
 
     Private moduleLocation As String = Path.Combine(Functions.AppPath, "Modules")
     Private Shared ReadOnly RetiredTrailerAssemblies As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {
@@ -970,7 +971,9 @@ Public Class ModulesManager
             End While
 
             Dim modules = externalScrapersModules_Data_Movie.Where(Function(e) e.ProcessorModule.ScraperEnabled).OrderBy(Function(e) e.ModuleOrder).ToArray()
-            Dim usePilot = Master.eSettings.MovieScraperParallelOMDbOFDb AndAlso cancellationPending IsNot Nothing
+            Dim parallelOMDb = Master.eSettings.MovieScraperParallelOMDbOFDb
+            Dim parallelTMDb = Master.eSettings.MovieScraperParallelTMDbOFDb
+            Dim usePilot = (parallelOMDb OrElse parallelTMDb) AndAlso cancellationPending IsNot Nothing
             If usePilot AndAlso cancellationPending() Then Return MetadataScrapeOutcome.Cancelled
 
             'clean DBMovie if the movie is to be changed. For this, all existing (incorrect) information must be deleted and the images triggers set to remove.
@@ -1002,14 +1005,14 @@ Public Class ModulesManager
                     Else
                         Dim pair As Interfaces.ModuleResult_Data_Movie() = Nothing
                         If usePilot AndAlso ScrapeModifiers.MainNFO AndAlso Not ScrapeModifiers.DoSearch AndAlso index + 1 < modules.Length Then
-                            pair = FetchMovieMetadataPair(provider, modules(index + 1).ProcessorModule,
-                                                          oDBMovie.Movie.UniqueIDs.IMDbId, oDBMovie.Language, ScrapeOptions, cancellationPending)
+                            pair = FetchMovieMetadataPair(provider, modules(index + 1).ProcessorModule, oDBMovie.Movie.UniqueIDs,
+                                                          oDBMovie.Language, ScrapeOptions, parallelOMDb, parallelTMDb, cancellationPending)
                             If cancellationPending() Then Return MetadataScrapeOutcome.Cancelled
                         End If
 
                         If pair IsNot Nothing Then
                             ret = pair(0)
-                            secondResult = pair(1)
+                            If pair.Length = 2 Then secondResult = pair(1)
                         Else
                             AddHandler provider.ScraperEvent, AddressOf Handler_ScraperEvent_Movie
                             Try
@@ -1093,46 +1096,65 @@ Public Class ModulesManager
     End Function
 
     Private Shared Function FetchMovieMetadataPair(first As Interfaces.ScraperModule_Data_Movie, second As Interfaces.ScraperModule_Data_Movie,
-                                                    imdbId As String, language As String, options As Structures.ScrapeOptions,
+                                                    ids As MediaContainers.UniqueidContainer, language As String, options As Structures.ScrapeOptions,
+                                                    parallelOMDb As Boolean, parallelTMDb As Boolean,
                                                     cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_Movie()
-        If Not ((first.ModuleName = "OMDb_Data" AndAlso second.ModuleName = "OFDB_Data") OrElse
-                (first.ModuleName = "OFDB_Data" AndAlso second.ModuleName = "OMDb_Data")) Then Return Nothing
-        If String.IsNullOrEmpty(imdbId) OrElse Not System.Text.RegularExpressions.Regex.IsMatch(imdbId, "\Att[0-9]{7,}\z") Then Return Nothing
+        Dim firstName = first.ModuleName
+        Dim secondName = second.ModuleName
+        If firstName <> "OFDB_Data" AndAlso secondName <> "OFDB_Data" Then Return Nothing
+        Dim otherName = If(firstName = "OFDB_Data", secondName, firstName)
+        Dim useTMDb = otherName = "TMDB_Data" AndAlso parallelTMDb AndAlso ids.TMDbId > 0
+        If Not useTMDb AndAlso Not (otherName = "OMDb_Data" AndAlso parallelOMDb) Then Return Nothing
+        Dim imdbId = ids.IMDbId
+        If String.IsNullOrEmpty(imdbId) OrElse Not System.Text.RegularExpressions.Regex.IsMatch(imdbId, "\Att[0-9]{7,}\z") OrElse cancellationPending() Then Return Nothing
 
-        Dim firstProvider = TryCast(first, Interfaces.MovieMetadataByIMDbId)
-        Dim secondProvider = TryCast(second, Interfaces.MovieMetadataByIMDbId)
-        If firstProvider Is Nothing OrElse secondProvider Is Nothing Then Return Nothing
+        Dim firstFetch As Func(Of Interfaces.ModuleResult_Data_Movie)
+        Dim secondFetch As Func(Of Interfaces.ModuleResult_Data_Movie)
+        Try
+            firstFetch = PrepareMovieProvider(first, imdbId, ids.TMDbId, language, options, cancellationPending)
+            secondFetch = PrepareMovieProvider(second, imdbId, ids.TMDbId, language, options, cancellationPending)
+        Catch ex As Exception
+            logger.Warn("[ModulesManager] [ScrapeData_Movie] Parallel preparation failed: {0}", ex.GetType().Name)
+            Return Nothing
+        End Try
+        If firstFetch Is Nothing OrElse secondFetch Is Nothing OrElse cancellationPending() Then Return Nothing
 
-        SyncLock MovieMetadataPilotLock
-            If cancellationPending() Then Return Nothing
-            Dim firstFetch As Func(Of Interfaces.ModuleResult_Data_Movie)
-            Dim secondFetch As Func(Of Interfaces.ModuleResult_Data_Movie)
-            Try
-                firstFetch = firstProvider.PrepareMovieFetch(imdbId, language, options, cancellationPending)
-                secondFetch = secondProvider.PrepareMovieFetch(imdbId, language, options, cancellationPending)
-            Catch ex As Exception
-                logger.Warn("[ModulesManager] [ScrapeData_Movie] Parallel preparation failed: {0}", ex.GetType().Name)
-                Return Nothing
-            End Try
-            If firstFetch Is Nothing OrElse secondFetch Is Nothing OrElse cancellationPending() Then Return Nothing
+        logger.Trace("[ModulesManager] [ScrapeData_Movie] Fetching {0} and OFDb concurrently", If(useTMDb, "TMDb", "OMDb"))
+        Dim firstTask = Task.Run(Function() FetchMovieProvider(firstName, firstFetch, cancellationPending))
+        Dim secondTask = Task.Run(Function() FetchMovieProvider(secondName, secondFetch, cancellationPending))
+        ' WhenAll drains both requests and returns their results in provider order.
+        Dim results = Task.WhenAll(firstTask, secondTask).GetAwaiter().GetResult()
+        Dim resolvedIMDb = results(0).Result?.UniqueIDs.IMDbId
+        If useTMDb AndAlso firstName = "TMDB_Data" AndAlso Not String.IsNullOrEmpty(resolvedIMDb) AndAlso
+            Not String.Equals(imdbId, resolvedIMDb, StringComparison.Ordinal) Then
+            ' The normal chain applies the corrected IMDb ID before OFDb runs.
+            logger.Trace("[ModulesManager] [ScrapeData_Movie] Re-fetching OFDb after TMDb corrected the IMDb ID")
+            Return {results(0)}
+        End If
+        Return results
+    End Function
 
-            logger.Trace("[ModulesManager] [ScrapeData_Movie] Fetching OMDb and OFDb concurrently")
-            Dim firstName = first.ModuleName
-            Dim secondName = second.ModuleName
-            Dim firstTask = Task.Run(Function() FetchMovieProvider(firstName, firstFetch, cancellationPending))
-            Dim secondTask = Task.Run(Function() FetchMovieProvider(secondName, secondFetch, cancellationPending))
-            ' WhenAll drains both requests and returns their results in provider order.
-            Return Task.WhenAll(firstTask, secondTask).GetAwaiter().GetResult()
-        End SyncLock
+    Private Shared Function PrepareMovieProvider(provider As Interfaces.ScraperModule_Data_Movie, imdbId As String, tmdbId As Integer,
+                                                 language As String, options As Structures.ScrapeOptions,
+                                                 cancellationPending As Func(Of Boolean)) As Func(Of Interfaces.ModuleResult_Data_Movie)
+        If provider.ModuleName = "TMDB_Data" Then
+            Return TryCast(provider, Interfaces.MovieMetadataByTMDbId)?.PrepareMovieFetch(tmdbId, language, options, cancellationPending)
+        End If
+        Return TryCast(provider, Interfaces.MovieMetadataByIMDbId)?.PrepareMovieFetch(imdbId, language, options, cancellationPending)
     End Function
 
     Private Shared Function FetchMovieProvider(name As String, fetch As Func(Of Interfaces.ModuleResult_Data_Movie),
                                                 cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_Movie
-        If cancellationPending() Then Return New Interfaces.ModuleResult_Data_Movie With {.Cancelled = True}
+        Do
+            If cancellationPending() Then Return New Interfaces.ModuleResult_Data_Movie With {.Cancelled = True}
+        Loop Until MovieMetadataFetchSlots.Wait(50)
         Try
+            If cancellationPending() Then Return New Interfaces.ModuleResult_Data_Movie With {.Cancelled = True}
             Return fetch()
         Catch ex As Exception
             Return MovieProviderFailed(name, ex)
+        Finally
+            MovieMetadataFetchSlots.Release()
         End Try
     End Function
 

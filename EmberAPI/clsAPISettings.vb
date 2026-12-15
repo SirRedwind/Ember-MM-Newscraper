@@ -397,6 +397,7 @@ Public Class Settings
     Public Property MovieScraperMetaDataIFOScan() As Boolean = True
     Public Property MovieScraperMetaDataScan() As Boolean = True
     Public Property MovieScraperParallelOMDbOFDb() As Boolean = False
+    Public Property MovieScraperParallelTMDbOFDb() As Boolean = False
     Public Property MovieScraperOriginalTitle() As Boolean = True
     Public Property MovieScraperOriginalTitleAsTitle() As Boolean = False
     Public Property MovieScraperOutline() As Boolean = True

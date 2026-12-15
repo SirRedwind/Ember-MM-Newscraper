@@ -49,6 +49,11 @@ Namespace OFDB
 
         Public Function FetchMovie(imdbId As String, options As Structures.ScrapeOptions, language As String,
                                    cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_Movie
+            Return FetchMovie(imdbId, options, language, CaptureProxy(), cancellationPending)
+        End Function
+
+        Friend Function FetchMovie(imdbId As String, options As Structures.ScrapeOptions, language As String,
+                                   proxy As IWebProxy, cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_Movie
             If IsCancelled(cancellationPending) Then Return New Interfaces.ModuleResult_Data_Movie With {.Cancelled = True}
             Dim localized = If(language, String.Empty).StartsWith("de", StringComparison.OrdinalIgnoreCase)
             If String.IsNullOrEmpty(imdbId) OrElse Not Regex.IsMatch(imdbId, "\Att[0-9]{7,}\z") OrElse
@@ -61,7 +66,6 @@ Namespace OFDB
             Using deadline As New CancellationTokenSource(_budget)
                 Try
                     CheckCancellation(deadline, cancellationPending)
-                    Dim proxy = GetConfiguredProxy()
                     Using proxyClient = If(proxy Is Nothing, Nothing, CreateClient(proxy))
                         Dim client = If(proxyClient, defaultClient)
                         Dim search = Download(client, New Uri(_baseUri, "quicksearch.php?term=" & imdbId), phase, deadline, cancellationPending)
@@ -121,13 +125,18 @@ Namespace OFDB
             Return New HttpClient(handler) With {.Timeout = Timeout.InfiniteTimeSpan}
         End Function
 
-        Private Shared Function GetConfiguredProxy() As IWebProxy
+        Friend Shared Function CaptureProxy() As IWebProxy
             Dim settings = Master.eSettings
-            If String.IsNullOrEmpty(settings.ProxyURI) OrElse settings.ProxyPort < 0 Then Return Nothing
-            Dim proxy As New WebProxy(settings.ProxyURI, settings.ProxyPort) With {.BypassProxyOnLocal = True}
+            Dim address = settings.ProxyURI
+            Dim port = settings.ProxyPort
+            If String.IsNullOrEmpty(address) OrElse port < 0 Then Return Nothing
+            Dim proxy As New WebProxy(address, port) With {.BypassProxyOnLocal = True}
             Dim credentials = settings.ProxyCredentials
-            proxy.Credentials = If(Not String.IsNullOrEmpty(credentials.UserName) AndAlso Not String.IsNullOrEmpty(credentials.Password),
-                                   credentials, CredentialCache.DefaultCredentials)
+            If credentials IsNot Nothing AndAlso Not String.IsNullOrEmpty(credentials.UserName) AndAlso Not String.IsNullOrEmpty(credentials.Password) Then
+                proxy.Credentials = New NetworkCredential(credentials.UserName, credentials.Password, credentials.Domain)
+            Else
+                proxy.Credentials = CredentialCache.DefaultCredentials
+            End If
             Return proxy
         End Function
 

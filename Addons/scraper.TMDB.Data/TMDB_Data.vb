@@ -24,6 +24,7 @@ Imports NLog
 Public Class TMDB_Data
     Implements Interfaces.ScraperModule_Data_Movie
     Implements Interfaces.CancellableMovieMetadataProvider
+    Implements Interfaces.MovieMetadataByTMDbId
     Implements Interfaces.CancellableMovieIdLookup
     Implements Interfaces.CancellableTVMetadataProvider
     Implements Interfaces.InteractiveTVSeasonMetadataProvider
@@ -667,18 +668,17 @@ Public Class TMDB_Data
         Dim nMovie As MediaContainers.Movie = Nothing
         Dim FilteredOptions As Structures.ScrapeOptions = Functions.ScrapeOptionsAndAlso(ScrapeOptions, ConfigScrapeOptions_Movie)
 
-        _TMDBAPI_Movie.DefaultLanguage = oDBElement.Language
-
         If ScrapeModifiers.MainNFO AndAlso Not ScrapeModifiers.DoSearch Then
             If oDBElement.Movie.UniqueIDs.TMDbIdSpecified Then
                 'TMDB-ID already available -> scrape and save data into an empty movie container (nMovie)
-                nMovie = _TMDBAPI_Movie.GetInfo_Movie(oDBElement.Movie.UniqueIDs.TMDbId.ToString, FilteredOptions, False)
+                nMovie = _TMDBAPI_Movie.GetInfo_MovieById(oDBElement.Movie.UniqueIDs.TMDbId.ToString, FilteredOptions, oDBElement.Language)
             ElseIf oDBElement.Movie.UniqueIDs.IMDbIdSpecified Then
                 'IMDB-ID already available -> scrape and save data into an empty movie container (nMovie)
-                nMovie = _TMDBAPI_Movie.GetInfo_Movie(oDBElement.Movie.UniqueIDs.IMDbId, FilteredOptions, False)
+                nMovie = _TMDBAPI_Movie.GetInfo_MovieById(oDBElement.Movie.UniqueIDs.IMDbId, FilteredOptions, oDBElement.Language)
             ElseIf Not ScrapeType = Enums.ScrapeType.SingleScrape Then
                 'no IMDB-ID or TMDB-ID for movie --> search first and try to get ID!
                 If oDBElement.Movie.TitleSpecified Then
+                    _TMDBAPI_Movie.DefaultLanguage = oDBElement.Language
                     nMovie = _TMDBAPI_Movie.GetSearchMovieInfo(oDBElement.Movie.Title, oDBElement, ScrapeType, FilteredOptions)
                 End If
                 'if still no search result -> exit
@@ -706,6 +706,7 @@ Public Class TMDB_Data
 
         If ScrapeType = Enums.ScrapeType.SingleScrape OrElse ScrapeType = Enums.ScrapeType.SingleAuto Then
             If Not oDBElement.Movie.UniqueIDs.TMDbIdSpecified Then
+                _TMDBAPI_Movie.DefaultLanguage = oDBElement.Language
                 Using dlgSearch As New dlgTMDBSearchResults_Movie(_SpecialSettings_Movie, _TMDBAPI_Movie)
                     If dlgSearch.ShowDialog(oDBElement.Movie.Title, oDBElement.Filename, FilteredOptions, oDBElement.Movie.Year) = DialogResult.OK Then
                         nMovie = _TMDBAPI_Movie.GetInfo_Movie(dlgSearch.Result.UniqueIDs.TMDbId.ToString, FilteredOptions, False)
@@ -721,6 +722,25 @@ Public Class TMDB_Data
 
         logger.Trace("[TMDB_Data] [Scraper_Movie] [Done]")
         Return New Interfaces.ModuleResult_Data_Movie With {.Result = nMovie}
+    End Function
+
+    Private Function PrepareMovieFetch(tmdbId As Integer, language As String, options As Structures.ScrapeOptions,
+                                       cancellationPending As Func(Of Boolean)) As Func(Of Interfaces.ModuleResult_Data_Movie) Implements Interfaces.MovieMetadataByTMDbId.PrepareMovieFetch
+        Dim scraper = _TMDBAPI_Movie
+        Dim settings = _SpecialSettings_Movie
+        Dim fields = Functions.ScrapeOptionsAndAlso(options, ConfigScrapeOptions_Movie)
+        Return Function()
+                   Using scraper.BeginRequests(cancellationPending)
+                       Try
+                           If Not scraper.EnsureAPI(settings) Then Return New Interfaces.ModuleResult_Data_Movie With {.RetrievalFailed = True}
+                           Dim movie = scraper.GetInfo_MovieById(tmdbId.ToString(), fields, language)
+                           scraper.ThrowIfCancelled()
+                           Return New Interfaces.ModuleResult_Data_Movie With {.Result = movie, .RetrievalFailed = movie Is Nothing AndAlso scraper.RequestFailed}
+                       Catch ex As OperationCanceledException
+                           Return New Interfaces.ModuleResult_Data_Movie With {.Cancelled = True}
+                       End Try
+                   End Using
+               End Function
     End Function
 
     Function Scraper_MovieSet(ByRef oDBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByRef ScrapeType As Enums.ScrapeType, ByRef ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_MovieSet Implements Interfaces.ScraperModule_Data_MovieSet.Scraper
