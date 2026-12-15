@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using EmberAPI;
 using ScraperModule;
 using TMDbLib.Client;
+using TMDbLib.Utilities.Serializer;
 using Result = EmberAPI.Interfaces.ModuleResult_Data_Movie;
 
 // Run beside isolated Release x86 dependencies and Translations.
@@ -81,13 +82,24 @@ static class TMDbInitialization
             Check("known movie returns a result", result.Result.Title, "Fixture title");
             Check("actor artwork uses configured image URL", result.Result.Actors[0].URLOriginal, "https://images.example/original/actor.jpg");
             Check("English client can fetch fallback plot", result.Result.Plot, "Fallback plot");
-            Check("localized title retains the requested language", result.Result.ScrapedFieldLanguages["Title"], "requested:de-DE");
-            Check("English fallback plot records the fallback language", result.Result.ScrapedFieldLanguages["Plot"], "fallback:en-US");
+            Check("title matches German translation payload", result.Result.ScrapedFieldLanguages["Title"], "returned:de-DE");
+            Check("English fallback plot matches English translation payload", result.Result.ScrapedFieldLanguages["Plot"], "returned:en-US");
             Check("one config request covers both clients", server.ConfigRequests, 1);
             Check("both preferred and English details fetched", server.MovieRequests, 2);
             Check("no retrieval failure", result.RetrievalFailed, false);
             Check("next lookup reuses configuration", Scrape(module).Result.Title, "Fixture title");
             Check("config acquired only once", server.ConfigRequests, 1);
+            var spanish = Scrape(module, "es-ES").Result;
+            Check("Spanish title is verified", spanish.ScrapedFieldLanguages["Title"], "returned:es-ES");
+            Check("English plot from Spanish response is identified", spanish.ScrapedFieldLanguages["Plot"], "returned:en-US");
+            var brazilian = Scrape(module, "pt-BR").Result;
+            Check("Brazilian title is verified", brazilian.ScrapedFieldLanguages["Title"], "returned:pt-BR");
+            Check("ambiguous translations stay unknown", brazilian.ScrapedFieldLanguages["Plot"], "unknown");
+            Check("preview uses existing detail requests", server.MovieRequests, 6);
+            Check("translation evidence is appended to each request", server.TranslatedRequests, 6);
+            Master.eSettings.MovieScraperMergePreview = false;
+            Check("disabled preview has no language sidecar", Scrape(module, "es-ES").Result.ScrapedFieldLanguages, null);
+            Check("disabled preview requests no translations", server.TranslatedRequests, 6);
         }
         Master.eSettings.MovieScraperMergePreview = false;
     }
@@ -137,11 +149,11 @@ static class TMDbInitialization
         return module;
     }
 
-    static Result Scrape(TMDB_Data module)
+    static Result Scrape(TMDB_Data module, string language = "de-DE")
     {
         var movie = new Database.DBElement(Enums.ContentType.Movie)
         {
-            Language = "de-DE",
+            Language = language,
             Movie = new EmberAPI.MediaContainers.Movie()
         };
         movie.Movie.UniqueIDs.TMDbId = 42;
@@ -164,7 +176,7 @@ static class TMDbInitialization
         readonly Thread accept;
         public readonly ManualResetEventSlim ConfigEntered = new ManualResetEventSlim();
         public readonly ManualResetEventSlim ReleaseConfig = new ManualResetEventSlim();
-        public int MovieRequests, ConfigRequests;
+        public int MovieRequests, ConfigRequests, TranslatedRequests;
         public volatile bool FailConfig;
 
         public Loopback(bool failConfig)
@@ -177,7 +189,8 @@ static class TMDbInitialization
 
         public TMDbClient NewClient(string key)
         {
-            return new TMDbClient("fixture", false, "127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port);
+            var serializer = (ITMDbSerializer)Activator.CreateInstance(typeof(Scraper).Assembly.GetType("ScraperModule.MoviePreviewSerializer", true), true);
+            return new TMDbClient("fixture", false, "127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port, serializer: serializer);
         }
 
         void Accept()
@@ -212,9 +225,21 @@ static class TMDbInitialization
                 else if (request.Contains("/movie/42?"))
                 {
                     Interlocked.Increment(ref MovieRequests);
-                    var overview = request.Contains("language=en-US") ? "Fallback plot" : "";
-                    body = "{\"id\":42,\"imdb_id\":\"tt1234567\",\"title\":\"Fixture title\",\"overview\":\"" + overview +
-                        "\",\"credits\":{\"cast\":[{\"id\":1,\"name\":\"Actor\",\"character\":\"Role\",\"profile_path\":\"/actor.jpg\"}]}}";
+                    bool spanish = request.Contains("language=es-ES"), brazilian = request.Contains("language=pt-BR");
+                    var title = spanish ? "Titulo espanol" : brazilian ? "Titulo brasileiro" : "Fixture title";
+                    var overview = spanish || request.Contains("language=en-US") ? "Fallback plot" : brazilian ? "Shared plot" : "";
+                    var evidence = "";
+                    if (request.Contains("translations"))
+                    {
+                        Interlocked.Increment(ref TranslatedRequests);
+                        evidence = ",\"translations\":{\"id\":42,\"translations\":[" +
+                            "{\"iso_639_1\":\"de\",\"iso_3166_1\":\"DE\",\"data\":{\"title\":\"Fixture title\"}}," +
+                            "{\"iso_639_1\":\"en\",\"iso_3166_1\":\"US\",\"data\":{\"overview\":\"Fallback plot\"}}," +
+                            "{\"iso_639_1\":\"es\",\"iso_3166_1\":\"ES\",\"data\":{\"title\":\"Titulo espanol\",\"overview\":\"Shared plot\"}}," +
+                            "{\"iso_639_1\":\"pt\",\"iso_3166_1\":\"BR\",\"data\":{\"title\":\"Titulo brasileiro\",\"overview\":\"Shared plot\"}}]}";
+                    }
+                    body = "{\"id\":42,\"imdb_id\":\"tt1234567\",\"title\":\"" + title + "\",\"overview\":\"" + overview +
+                        "\",\"credits\":{\"cast\":[{\"id\":1,\"name\":\"Actor\",\"character\":\"Role\",\"profile_path\":\"/actor.jpg\"}]}" + evidence + "}";
                 }
                 else
                 {

@@ -169,7 +169,7 @@ Public Class Scraper
 #Region "Methods"
 
     Public Sub New()
-        Me.New(Function(key) New TMDbLib.Client.TMDbClient(key, serializer:=New TvFindSerializer()))
+        Me.New(Function(key) New TMDbLib.Client.TMDbClient(key, serializer:=New MoviePreviewSerializer()))
     End Sub
 
     Friend Sub New(createClient As Func(Of String, TMDbLib.Client.TMDbClient))
@@ -506,6 +506,10 @@ Public Class Scraper
         End If
         If FilteredOptions.bMainCertifications Then methods = methods Or TMDbLib.Objects.Movies.MovieMethods.Releases
         If FilteredOptions.bMainTrailer Then methods = methods Or TMDbLib.Objects.Movies.MovieMethods.Videos
+        Dim preview = Master.eSettings.MovieScraperMergePreview
+        If preview AndAlso (FilteredOptions.bMainTitle OrElse FilteredOptions.bMainPlot OrElse FilteredOptions.bMainTagline) Then
+            methods = methods Or TMDbLib.Objects.Movies.MovieMethods.Translations
+        End If
 
         Dim client As TMDbLib.Client.TMDbClient
         Dim englishClient As TMDbLib.Client.TMDbClient
@@ -533,15 +537,13 @@ Public Class Scraper
 
         Dim englishLanguage = englishClient?.DefaultLanguage
         Dim englishCountry = englishClient?.DefaultCountry
-        Dim fallbackMethods = methods And TMDbLib.Objects.Movies.MovieMethods.Videos
+        Dim fallbackMethods = methods And (TMDbLib.Objects.Movies.MovieMethods.Videos Or TMDbLib.Objects.Movies.MovieMethods.Translations)
         Dim fallback As New Lazy(Of TMDbLib.Objects.Movies.Movie)(
             Function() If(useEnglish, ResolveRequest(Function(token) englishClient.GetMovieAsync(result.Id, englishLanguage, englishCountry, fallbackMethods, token),
                                                      "GetMovie (English fallback)"), Nothing))
         Dim nMovie As New MediaContainers.Movie With {.Scrapersource = "TMDB"}
-        Dim preferredLanguage = If(String.IsNullOrEmpty(language), "unknown", "requested:" & language)
-        Dim fallbackLanguage = "fallback:" & englishLanguage
         Dim fieldLanguages As Dictionary(Of String, String) = Nothing
-        If Master.eSettings.MovieScraperMergePreview Then
+        If preview Then
             fieldLanguages = New Dictionary(Of String, String)(StringComparer.Ordinal)
             nMovie.ScrapedFieldLanguages = fieldLanguages
         End If
@@ -636,10 +638,8 @@ Public Class Scraper
         If FilteredOptions.bMainGenres Then
             If If(Result.Genres?.Count, 0) > 0 Then
                 nMovie.Genres.AddRange(Result.Genres.Select(Function(f) f.Name))
-                If fieldLanguages IsNot Nothing Then fieldLanguages("Genres") = preferredLanguage
             ElseIf fallback.Value IsNot Nothing AndAlso If(fallback.Value.Genres?.Count, 0) > 0 Then
                 nMovie.Genres.AddRange(fallback.Value.Genres.Select(Function(f) f.Name))
-                If fieldLanguages IsNot Nothing Then fieldLanguages("Genres") = fallbackLanguage
             End If
         End If
 
@@ -656,10 +656,10 @@ Public Class Scraper
         If FilteredOptions.bMainPlot Then
             If Result.Overview IsNot Nothing AndAlso Not String.IsNullOrEmpty(Result.Overview) Then
                 nMovie.Plot = Result.Overview
-                If fieldLanguages IsNot Nothing Then fieldLanguages("Plot") = preferredLanguage
+                If fieldLanguages IsNot Nothing Then fieldLanguages("Plot") = ReturnedLanguage(Result, nMovie.Plot, Function(d) d.Overview)
             ElseIf fallback.Value IsNot Nothing AndAlso fallback.Value.Overview IsNot Nothing AndAlso Not String.IsNullOrEmpty(fallback.Value.Overview) Then
                 nMovie.Plot = fallback.Value.Overview
-                If fieldLanguages IsNot Nothing Then fieldLanguages("Plot") = fallbackLanguage
+                If fieldLanguages IsNot Nothing Then fieldLanguages("Plot") = ReturnedLanguage(fallback.Value, nMovie.Plot, Function(d) d.Overview)
             End If
         End If
 
@@ -728,10 +728,10 @@ Public Class Scraper
         If FilteredOptions.bMainTagline Then
             If Result.Tagline IsNot Nothing AndAlso Not String.IsNullOrEmpty(Result.Tagline) Then
                 nMovie.Tagline = Result.Tagline
-                If fieldLanguages IsNot Nothing Then fieldLanguages("Tagline") = preferredLanguage
+                If fieldLanguages IsNot Nothing Then fieldLanguages("Tagline") = ReturnedLanguage(Result, nMovie.Tagline, Function(d) d.Tagline)
             ElseIf fallback.Value IsNot Nothing AndAlso fallback.Value.Tagline IsNot Nothing AndAlso Not String.IsNullOrEmpty(fallback.Value.Tagline) Then
                 nMovie.Tagline = fallback.Value.Tagline
-                If fieldLanguages IsNot Nothing Then fieldLanguages("Tagline") = fallbackLanguage
+                If fieldLanguages IsNot Nothing Then fieldLanguages("Tagline") = ReturnedLanguage(fallback.Value, nMovie.Tagline, Function(d) d.Tagline)
             End If
         End If
 
@@ -741,10 +741,10 @@ Public Class Scraper
         If FilteredOptions.bMainTitle Then
             If Not String.IsNullOrEmpty(Result.Title) Then
                 nMovie.Title = Result.Title
-                If fieldLanguages IsNot Nothing Then fieldLanguages("Title") = preferredLanguage
+                If fieldLanguages IsNot Nothing Then fieldLanguages("Title") = ReturnedLanguage(Result, nMovie.Title, Function(d) d.Name)
             ElseIf fallback.Value IsNot Nothing AndAlso Not String.IsNullOrEmpty(fallback.Value.Title) Then
                 nMovie.Title = fallback.Value.Title
-                If fieldLanguages IsNot Nothing Then fieldLanguages("Title") = fallbackLanguage
+                If fieldLanguages IsNot Nothing Then fieldLanguages("Title") = ReturnedLanguage(fallback.Value, nMovie.Title, Function(d) d.Name)
             End If
         End If
 
@@ -780,6 +780,21 @@ Public Class Scraper
         If checkSearchCancellation AndAlso bwTMDB.CancellationPending Then Return Nothing
 
         Return nMovie
+    End Function
+
+    Private Shared Function ReturnedLanguage(movie As TMDbLib.Objects.Movies.Movie, value As String,
+                                             read As Func(Of TMDbLib.Objects.General.TranslationData, String)) As String
+        Dim translations = movie.Translations?.Translations
+        If String.IsNullOrWhiteSpace(value) OrElse translations Is Nothing Then Return "unknown"
+        Dim matches = translations.Where(Function(entry) entry?.Data IsNot Nothing AndAlso
+                                                             Not String.IsNullOrWhiteSpace(entry.Iso_639_1) AndAlso
+                                                             String.Equals(value.Trim(), read(entry.Data)?.Trim(), StringComparison.Ordinal)).
+            ToArray()
+        Dim languages = matches.Select(Function(entry) entry.Iso_639_1).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
+        If languages.Length <> 1 Then Return "unknown"
+        Dim regions = matches.Select(Function(entry) If(entry.Iso_3166_1, "")).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
+        Return "returned:" & languages(0).ToLowerInvariant() &
+            If(regions.Length = 1 AndAlso regions(0).Length > 0, "-" & regions(0).ToUpperInvariant(), "")
     End Function
 
     Private Shared Sub ShareTrailerCatalog(movie As TMDbLib.Objects.Movies.Movie, apiKey As String, language As String, country As String)
