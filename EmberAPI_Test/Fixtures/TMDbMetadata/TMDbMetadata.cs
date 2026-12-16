@@ -888,7 +888,21 @@ static class TMDbMetadata
             var season = scraper.GetInfo_TVSeason(42, 1, ref tvOptions);
             Check("season metadata retained", season.Title, "Season one");
             Check("season TVDb identity retained", season.UniqueIDs.TVDbId, 913);
+            Check("season reports the scoped parent used by its endpoint", season.ScrapedParentIds.TMDbId, 42);
+            Check("requested locale is recorded without a returned-language claim", season.ScrapedFieldLanguages["Title"], "requested:en-US");
             Check("season omits unused credits", server.Targets.Single().Contains("credits"), false);
+
+            scraper.DefaultLanguage = "pt-BR";
+            server.ArtworkBody = path => !path.Contains("/tv/42/season/1?") ? null :
+                path.Contains("language=pt-BR") ? "{\"id\":50,\"season_number\":1}" :
+                "{\"id\":50,\"season_number\":1,\"name\":\"English fallback\"}";
+            server.Clear();
+            season = scraper.GetInfo_TVSeason(42, 1, ref tvOptions);
+            Check("English season fallback remains available", season.Title, "English fallback");
+            Check("English season fallback remains unverified language evidence", season.ScrapedFieldLanguages["Title"], "english-fallback-request");
+            Check("season provenance adds no requests", server.Targets.Count, 2);
+            server.ArtworkBody = null;
+            scraper.DefaultLanguage = "en-US";
 
             server.Clear();
             var mod = new Structures.ScrapeModifiers();

@@ -3938,6 +3938,12 @@ Public Class frmMain
         End If
     End Sub
 
+    Private Sub cmnuSeasonPreviewMetadata_Click(sender As Object, e As EventArgs) Handles cmnuSeasonPreviewMetadata.Click
+        If dgvTVSeasons.SelectedRows.Count <> 1 Then Return
+        Scraper_CreateList_TVSeason(Enums.ScrapeType.SingleScrape, Master.DefaultOptions_TV,
+                                    New Structures.ScrapeModifiers With {.SeasonNFO = True, .TVSeasonMetadataPreview = True})
+    End Sub
+
     Private Sub cmnuSeasonRescrape_Click(ByVal sender As Object, ByVal e As EventArgs) Handles cmnuSeasonScrape.Click
         If dgvTVSeasons.SelectedRows.Count > 0 Then
             Dim ScrapeModifiers As New Structures.ScrapeModifiers
@@ -8045,6 +8051,7 @@ Public Class frmMain
                     cmnuSeasonEdit.Visible = False
                     cmnuSeasonEditSeparator.Visible = False
                     cmnuSeasonScrape.Visible = False
+                    cmnuSeasonPreviewMetadata.Visible = False
 
                     For Each sRow As DataGridViewRow In dgvTVSeasons.SelectedRows
                         'if any one item is set as unmarked, show menu "Mark"
@@ -8094,6 +8101,7 @@ Public Class frmMain
                     cmnuSeasonEdit.Visible = True
                     cmnuSeasonEditSeparator.Visible = True
                     cmnuSeasonScrape.Visible = True
+                    cmnuSeasonPreviewMetadata.Visible = Convert.ToInt32(dgvTVSeasons.Item("Season", dgvHTI.RowIndex).Value) >= 0
 
                     cmnuSeasonTitle.Text = String.Concat(">> ", dgvTVSeasons.Item("Title", dgvHTI.RowIndex).Value, " <<")
                     cmnuSeasonEdit.Enabled = Convert.ToInt32(dgvTVSeasons.Item("Season", dgvHTI.RowIndex).Value) >= 0
@@ -15171,6 +15179,7 @@ Public Class frmMain
                 .SeasonFanart = ScrapeModifiers.SeasonFanart AndAlso SeasonFanartAllowed AndAlso Not CInt(drvRow.Item("Season")) = -1,
                 .SeasonLandscape = ScrapeModifiers.SeasonLandscape AndAlso SeasonLandscapeAllowed AndAlso Not CInt(drvRow.Item("Season")) = -1,
                 .SeasonNFO = ScrapeModifiers.SeasonNFO,
+                .TVSeasonMetadataPreview = ScrapeModifiers.TVSeasonMetadataPreview,
                 .SeasonPoster = ScrapeModifiers.SeasonPoster AndAlso SeasonPosterAllowed AndAlso Not CInt(drvRow.Item("Season")) = -1
             }
 
@@ -15248,7 +15257,7 @@ Public Class frmMain
                     tslLoading.Text = Master.eLang.GetString(139, "Scraping:")
             End Select
 
-            If Not sType = Enums.ScrapeType.SingleScrape Then
+            If sType <> Enums.ScrapeType.SingleScrape OrElse ScrapeModifiers.TVSeasonMetadataPreview Then
                 btnCancel.Text = Master.eLang.GetString(54, "Cancel Scraper")
                 lblCanceling.Text = Master.eLang.GetString(53, "Canceling Scraper...")
                 btnCancel.Visible = True
@@ -15935,6 +15944,7 @@ Public Class frmMain
     Private Sub Scraper_DoWork_TVSeason(ByVal sender As Object, ByVal e As System.ComponentModel.DoWorkEventArgs) Handles bwTVSeasonScraper.DoWork
         Dim Args As Arguments = DirectCast(e.Argument, Arguments)
         Dim Cancelled As Boolean = False
+        Dim previewOnly = Args.ScrapeList.Count = 1 AndAlso Args.ScrapeList(0).ScrapeModifiers.TVSeasonMetadataPreview
         Dim DBScrapeSeason As New Database.DBElement(Enums.ContentType.TVSeason)
 
         logger.Trace(String.Format("[TVSeason Scraper] [Start] Seasons Count [{0}]", Args.ScrapeList.Count.ToString))
@@ -15964,7 +15974,7 @@ Public Class frmMain
             If tScrapeItem.ScrapeModifiers.SeasonNFO Then
                 bwTVSeasonScraper.ReportProgress(-3, String.Concat(Master.eLang.GetString(253, "Scraping Data"), ":"))
                 If ModulesManager.Instance.ScrapeData_TVSeason(DBScrapeSeason, Args.ScrapeOptions, Args.ScrapeList.Count = 1,
-                                                               Function() bwTVSeasonScraper.CancellationPending, allowParentSelection) Then
+                                                               Function() bwTVSeasonScraper.CancellationPending, allowParentSelection, previewOnly) Then
                     Cancelled = True
                     If Args.ScrapeType = Enums.ScrapeType.SingleAuto OrElse Args.ScrapeType = Enums.ScrapeType.SingleField OrElse Args.ScrapeType = Enums.ScrapeType.SingleScrape Then
                         logger.Trace(String.Format("Canceled scraping: {0}: Season {1}", DBScrapeSeason.TVShow.Title, DBScrapeSeason.TVSeason.Season))
@@ -15988,6 +15998,7 @@ Public Class frmMain
             End If
 
             If bwTVSeasonScraper.CancellationPending Then Exit For
+            If previewOnly Then Exit For
 
             If Not Cancelled Then
                 'get all images
@@ -16036,7 +16047,8 @@ Public Class frmMain
             e.Cancel = True
             Return
         End If
-        e.Result = New Results With {.DBElement = DBScrapeSeason, .ScrapeType = Args.ScrapeType, .Cancelled = bwTVSeasonScraper.CancellationPending}
+        e.Result = New Results With {.DBElement = DBScrapeSeason, .ScrapeType = Args.ScrapeType,
+            .Cancelled = bwTVSeasonScraper.CancellationPending, .TVSeasonMetadataPreview = previewOnly}
         logger.Trace("Ended TV Season scrape")
     End Sub
 
@@ -16382,6 +16394,7 @@ Public Class frmMain
             Else
                 Dim Res As Results = DirectCast(e.Result, Results)
 
+                If Res.TVSeasonMetadataPreview Then Return
                 If Res.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso Not Res.Cancelled Then
                     Scraper_Finishing_TVSeason(Res.DBElement)
                 ElseIf Res.Cancelled Then
@@ -19500,6 +19513,7 @@ Public Class frmMain
     End Structure
 
     Private Structure Results
+        Public TVSeasonMetadataPreview As Boolean
 
 #Region "Fields"
 

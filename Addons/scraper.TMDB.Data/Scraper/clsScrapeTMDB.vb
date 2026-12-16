@@ -1176,7 +1176,9 @@ Public Class Scraper
             Return Nothing
         End If
 
-        Dim nTVSeason As New MediaContainers.SeasonDetails With {.Scrapersource = "TMDB"}
+        Dim nTVSeason As New MediaContainers.SeasonDetails With {.Scrapersource = "TMDB",
+            .ScrapedParentIds = New MediaContainers.UniqueidContainer(Enums.ContentType.TVShow) With {.TMDbId = showId},
+            .ScrapedFieldLanguages = New Dictionary(Of String, String)}
 
         'IDs
         nTVSeason.UniqueIDs.TMDbId = CInt(Result.Id)
@@ -1203,8 +1205,11 @@ Public Class Scraper
         If filteredOptions.bSeasonPlot Then
             If Result.Overview IsNot Nothing AndAlso Not String.IsNullOrEmpty(Result.Overview) Then
                 nTVSeason.Plot = Result.Overview
+                nTVSeason.ScrapedFieldLanguages("Plot") = "requested:" & TVLanguage
             ElseIf fallback.Value IsNot Nothing AndAlso fallback.Value.Overview IsNot Nothing AndAlso Not String.IsNullOrEmpty(fallback.Value.Overview) Then
                 nTVSeason.Plot = fallback.Value.Overview
+                nTVSeason.ScrapedFieldLanguages("Plot") = If(fallback.Value.Id = Result.Id AndAlso fallback.Value.SeasonNumber = seasonNumber,
+                    "english-fallback-request", "unverified-fallback")
             End If
         End If
 
@@ -1212,8 +1217,11 @@ Public Class Scraper
         If filteredOptions.bSeasonTitle Then
             If Not String.IsNullOrEmpty(Result.Name) Then
                 nTVSeason.Title = Result.Name
+                nTVSeason.ScrapedFieldLanguages("Title") = "requested:" & TVLanguage
             ElseIf fallback.Value IsNot Nothing AndAlso Not String.IsNullOrEmpty(fallback.Value.Name) Then
                 nTVSeason.Title = fallback.Value.Name
+                nTVSeason.ScrapedFieldLanguages("Title") = If(fallback.Value.Id = Result.Id AndAlso fallback.Value.SeasonNumber = seasonNumber,
+                    "english-fallback-request", "unverified-fallback")
             End If
         End If
 

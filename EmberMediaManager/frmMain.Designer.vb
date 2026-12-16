@@ -399,6 +399,7 @@ Partial Class frmMain
         Me.cmnuSeasonEditDataFields = New System.Windows.Forms.ToolStripMenuItem()
         Me.cmnuSeasonScrapeSeparator = New System.Windows.Forms.ToolStripSeparator()
         Me.cmnuSeasonScrape = New System.Windows.Forms.ToolStripMenuItem()
+        Me.cmnuSeasonPreviewMetadata = New System.Windows.Forms.ToolStripMenuItem()
         Me.cmnuSeasonScrapeSelected = New System.Windows.Forms.ToolStripMenuItem()
         Me.cmnuSeasonScrapeSingleDataField = New System.Windows.Forms.ToolStripMenuItem()
         Me.cmnuSeasonSep3 = New System.Windows.Forms.ToolStripSeparator()
@@ -4509,7 +4510,7 @@ Partial Class frmMain
         '
         'cmnuSeason
         '
-        Me.cmnuSeason.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.cmnuSeasonTitle, Me.cmnuSeasonDatabaseSeparator, Me.cmnuSeasonReload, Me.cmnuSeasonReloadFull, Me.cmnuSeasonMark, Me.cmnuSeasonUnmark, Me.cmnuSeasonWatched, Me.cmnuSeasonUnwatched, Me.cmnuSeasonLock, Me.cmnuSeasonUnlock, Me.cmnuSeasonEditSeparator, Me.cmnuSeasonEdit, Me.cmnuSeasonEditDataFields, Me.cmnuSeasonScrapeSeparator, Me.cmnuSeasonScrape, Me.cmnuSeasonScrapeSelected, Me.cmnuSeasonScrapeSingleDataField, Me.cmnuSeasonSep3, Me.cmnuSeasonBrowseIMDB, Me.cmnuSeasonBrowseTMDB, Me.cmnuSeasonBrowseTVDB, Me.cmnuSeasonOpenFolder, Me.cmnuSeasonRemoveSeparator, Me.cmnuSeasonRemove})
+        Me.cmnuSeason.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.cmnuSeasonTitle, Me.cmnuSeasonDatabaseSeparator, Me.cmnuSeasonReload, Me.cmnuSeasonReloadFull, Me.cmnuSeasonMark, Me.cmnuSeasonUnmark, Me.cmnuSeasonWatched, Me.cmnuSeasonUnwatched, Me.cmnuSeasonLock, Me.cmnuSeasonUnlock, Me.cmnuSeasonEditSeparator, Me.cmnuSeasonEdit, Me.cmnuSeasonEditDataFields, Me.cmnuSeasonScrapeSeparator, Me.cmnuSeasonScrape, Me.cmnuSeasonPreviewMetadata, Me.cmnuSeasonScrapeSelected, Me.cmnuSeasonScrapeSingleDataField, Me.cmnuSeasonSep3, Me.cmnuSeasonBrowseIMDB, Me.cmnuSeasonBrowseTMDB, Me.cmnuSeasonBrowseTVDB, Me.cmnuSeasonOpenFolder, Me.cmnuSeasonRemoveSeparator, Me.cmnuSeasonRemove})
         Me.cmnuSeason.Name = "mnuSeasons"
         Me.cmnuSeason.Size = New System.Drawing.Size(249, 452)
         '
@@ -4623,6 +4624,11 @@ Partial Class frmMain
         Me.cmnuSeasonScrape.ShortcutKeys = CType((System.Windows.Forms.Keys.Control Or System.Windows.Forms.Keys.I), System.Windows.Forms.Keys)
         Me.cmnuSeasonScrape.Size = New System.Drawing.Size(248, 22)
         Me.cmnuSeasonScrape.Text = "(Re)Scrape Season"
+        '
+        'cmnuSeasonPreviewMetadata
+        '
+        Me.cmnuSeasonPreviewMetadata.Name = "cmnuSeasonPreviewMetadata"
+        Me.cmnuSeasonPreviewMetadata.Text = "Preview Season Metadata"
         '
         'cmnuSeasonScrapeSelected
         '
@@ -10707,6 +10713,7 @@ Partial Class frmMain
     Friend WithEvents cmnuSeasonEdit As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents cmnuSeasonScrapeSeparator As System.Windows.Forms.ToolStripSeparator
     Friend WithEvents cmnuSeasonScrape As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents cmnuSeasonPreviewMetadata As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents cmnuSeasonSep3 As System.Windows.Forms.ToolStripSeparator
     Friend WithEvents cmnuSeasonRemove As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents cmnuSeasonReload As System.Windows.Forms.ToolStripMenuItem

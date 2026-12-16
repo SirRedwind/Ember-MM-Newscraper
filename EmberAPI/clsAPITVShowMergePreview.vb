@@ -276,7 +276,7 @@ Friend NotInheritable Class TVShowMergePreview
         Return If(language.Length > 0 AndAlso String.Equals(language, _language.Split("-"c)(0), StringComparison.OrdinalIgnoreCase), 1, 0)
     End Function
 
-    Private Shared Function ReturnedLanguage(label As String) As String
+    Friend Shared Function ReturnedLanguage(label As String) As String
         Dim match = Regex.Match(label, "\Areturned:([a-z]{2,3})(?:-[a-zA-Z0-9]{2,8})*\z", RegexOptions.IgnoreCase)
         Return If(match.Success, match.Groups(1).Value, "")
     End Function
@@ -303,7 +303,7 @@ Friend NotInheritable Class TVShowMergePreview
         Return String.Equals(left.Key, right.Key, StringComparison.Ordinal)
     End Function
 
-    Private Shared Function ExtendsText(truncated As String, candidate As String) As Boolean
+    Friend Shared Function ExtendsText(truncated As String, candidate As String) As Boolean
         Dim prefix = Normalized(truncated.TrimEnd("."c, "…"c).TrimEnd())
         Dim full = Normalized(candidate)
         Return prefix.Split(" "c).Length >= 4 AndAlso full.Length > prefix.Length AndAlso full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) AndAlso
@@ -311,7 +311,7 @@ Friend NotInheritable Class TVShowMergePreview
             full.Skip(prefix.Length).Any(Function(c) Char.IsLetterOrDigit(c))
     End Function
 
-    Private Shared Function Normalized(value As String) As String
+    Friend Shared Function Normalized(value As String) As String
         Return Regex.Replace(If(value, "").Normalize().Trim(), "\s+", " ")
     End Function
 
