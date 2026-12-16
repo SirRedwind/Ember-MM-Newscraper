@@ -451,6 +451,9 @@ Public Class NFO
     Public Shared Function MergeDataScraperResults_TV(ByVal DBTV As Database.DBElement, ByVal ScrapedList As List(Of MediaContainers.TVShow), ByVal ScrapeType As Enums.ScrapeType, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal withEpisodes As Boolean) As Database.DBElement
 
         Dim preserveRatings = Master.eSettings.TVLockShowRating AndAlso DBTV.TVShow.RatingsSpecified
+        Dim episodeDiagnostics = If(withEpisodes AndAlso logger.IsTraceEnabled AndAlso Master.eSettings.TVShowScraperMergePreview AndAlso
+            (ScrapeOptions.bEpisodeTitle OrElse ScrapeOptions.bEpisodePlot),
+            New TVEpisodeMergePreview.WholeShowDiagnostics(DBTV.TVShow, ScrapedList), Nothing)
 
         'protects the first scraped result against overwriting
         Dim new_Actors As Boolean = False
@@ -777,7 +780,7 @@ Public Class NFO
                 Dim day = If(days.Count = 1, days.FirstOrDefault(), String.Empty)
                 If DBTV.Ordering = Enums.EpisodeOrdering.DayOfYear Then
                     If day.Length > 0 AndAlso dates(day).Count() = 1 AndAlso localDates(day).Count() = 1 Then
-                        MergeTVEpisodeForIdentity(localDates(day).Single(), candidates, ScrapeOptions, "air-date")
+                        MergeTVEpisodeForIdentity(localDates(day).Single(), candidates, ScrapeOptions, "air-date", episodeDiagnostics)
                     ElseIf days.Count > 0 Then
                         LogEpisodeIdentity(DBTV, candidates, "ambiguous-or-unmatched-date")
                     End If
@@ -795,7 +798,7 @@ Public Class NFO
 
                 If localEpisodes.Count > 0 Then
                     For Each item In localEpisodes
-                        MergeTVEpisodeForIdentity(item, candidates, ScrapeOptions, "number")
+                        MergeTVEpisodeForIdentity(item, candidates, ScrapeOptions, "number", episodeDiagnostics)
                     Next
                     Continue For
                 End If
@@ -804,7 +807,7 @@ Public Class NFO
                 If day.Length > 0 AndAlso localDates(day).Any() Then
                     If dates(day).Count() = 1 AndAlso localDates(day).Count() = 1 Then
                         Dim item = localDates(day).Single()
-                        If MergeTVEpisodeForIdentity(item, candidates, ScrapeOptions, "air-date") Then
+                        If MergeTVEpisodeForIdentity(item, candidates, ScrapeOptions, "air-date", episodeDiagnostics) Then
                             item.TVEpisode.Episode = number
                             item.TVEpisode.Season = season
                         End If
@@ -826,6 +829,7 @@ Public Class NFO
                 MergeTVEpisodeForIdentity(missing, candidates, ScrapeOptions, "missing-row")
                 If existingMissing.Count = 0 AndAlso missing.TVEpisode.TitleSpecified Then DBTV.Episodes.Add(missing)
             Next
+            episodeDiagnostics?.LogSummary()
         End If
 
         'create the "* All Seasons" entry if needed
@@ -1177,7 +1181,8 @@ Public Class NFO
     End Function
 
     Private Shared Function MergeTVEpisodeForIdentity(item As Database.DBElement, candidates As List(Of MediaContainers.EpisodeDetails),
-                                                       options As Structures.ScrapeOptions, reason As String) As Boolean
+                                                       options As Structures.ScrapeOptions, reason As String,
+                                                       Optional diagnostics As TVEpisodeMergePreview.WholeShowDiagnostics = Nothing) As Boolean
         LogEpisodeIdentity(item, candidates, reason)
         Dim accepted As New List(Of MediaContainers.EpisodeDetails)
         For Each candidate In candidates
@@ -1185,8 +1190,13 @@ Public Class NFO
                 accepted.Any(Function(previous) TVChildIdEvidence(previous.UniqueIDs, candidate.UniqueIDs) = "id-conflict") Then Continue For
             accepted.Add(candidate)
         Next
-        If accepted.Count = 0 Then Return False
+        If accepted.Count = 0 Then
+            If item.FilenameSpecified Then diagnostics?.Skip("identity-conflict")
+            Return False
+        End If
+        Dim stored = diagnostics?.Capture(item)
         MergeDataScraperResults_TVEpisode(item, accepted, options)
+        diagnostics?.Compare(stored, item.TVEpisode, options, candidates, reason = "air-date")
         Return True
     End Function
 

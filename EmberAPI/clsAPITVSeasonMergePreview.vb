@@ -14,6 +14,36 @@ Friend NotInheritable Class TVSeasonMergePreview
         Public Complete As Boolean
     End Structure
 
+    Friend NotInheritable Class TextEvaluation
+        Friend Status As String = "evaluated"
+        Friend ReadOnly Reasons As New Dictionary(Of String, Integer)(StringComparer.Ordinal)
+
+        Friend Sub Record(field As String, reason As String)
+            If field <> "Title" AndAlso field <> "Plot" Then Return
+            Dim count As Integer
+            Reasons.TryGetValue(reason, count)
+            Reasons(reason) = count + 1
+        End Sub
+
+        Friend Function FormatReasons() As String
+            Return String.Join(",", Reasons.OrderBy(Function(entry) entry.Key, StringComparer.Ordinal).
+                Select(Function(entry) entry.Key & ":" & entry.Value))
+        End Function
+    End Class
+
+    Friend Shared Sub LogEvaluation(kind As String, status As String, candidates As Integer, Optional replacements As Integer = 0,
+                                    Optional reasons As String = "")
+        logger.Trace("[TV {0} Merge Evaluation] result={1}; candidates={2}; replacements={3}; reasons={4}",
+            kind, status, candidates, replacements, reasons)
+    End Sub
+
+    Friend Shared Function ApplicationSkip(textRequested As Boolean, identityConfirmed As Boolean) As String
+        If Not Master.eSettings.TVChildScraperApplyVerifiedMerge Then Return "skipped-setting-off"
+        If Not textRequested Then Return "skipped-no-text-fields"
+        If Not identityConfirmed Then Return "skipped-unconfirmed-library-identity"
+        Return String.Empty
+    End Function
+
     Friend Shared Function HasLibraryIdentity(item As Database.DBElement) As Boolean
         Dim show = item.TVShow?.UniqueIDs
         Dim season = item.TVSeason
@@ -50,30 +80,41 @@ Friend NotInheritable Class TVSeasonMergePreview
     Friend Shared Sub ApplyVerifiedText(stored As Database.DBElement, actual As SeasonDetails, options As Structures.ScrapeOptions,
                                         sources As List(Of (Name As String, Priority As Integer, Season As SeasonDetails)))
         If actual.Season <> stored.TVSeason.Season OrElse
-            NFO.TVChildIdEvidence(stored.TVSeason.UniqueIDs, actual.UniqueIDs) <> "id-match" Then Return
+            NFO.TVChildIdEvidence(stored.TVSeason.UniqueIDs, actual.UniqueIDs) <> "id-match" Then
+            LogEvaluation("Season", "skipped-merged-identity", sources.Count)
+            Return
+        End If
         Try
+            Dim evaluation As New TextEvaluation
             Dim changes As New List(Of (Field As String, Value As String, Provider As String, Reason As String))
-            Evaluate(stored, actual, options, Master.eSettings, sources, Sub(field, value, provider, reason) changes.Add((field, value, provider, reason)))
+            Evaluate(stored, actual, options, Master.eSettings, sources, Sub(field, value, provider, reason) changes.Add((field, value, provider, reason)), evaluation)
             For Each change In changes
                 If change.Field = "Title" Then actual.Title = change.Value
                 If change.Field = "Plot" Then actual.Plot = change.Value
                 logger.Trace("[TV Season Verified Merge] field={0}; source={1}; reason={2}", change.Field, change.Provider, change.Reason)
             Next
+            LogEvaluation("Season", evaluation.Status, sources.Count, changes.Count, evaluation.FormatReasons())
         Catch ex As Exception
+            LogEvaluation("Season", "failed", sources.Count)
             logger.Warn("[TV Season Verified Merge] Evaluation failed: {0}", ex.GetType().Name)
         End Try
     End Sub
 
     Private Shared Function Evaluate(stored As Database.DBElement, actual As SeasonDetails, options As Structures.ScrapeOptions,
                                      settings As Settings, sources As List(Of (Name As String, Priority As Integer, Season As SeasonDetails)),
-                                     onReplacement As Action(Of String, String, String, String)) As String()
-        If Not HasLibraryIdentity(stored) Then Return {"skipped=unconfirmed-library-identity"}
+                                     onReplacement As Action(Of String, String, String, String),
+                                     Optional evaluation As TextEvaluation = Nothing) As String()
+        If Not HasLibraryIdentity(stored) Then
+            If evaluation IsNot Nothing Then evaluation.Status = "skipped-unconfirmed-library-identity"
+            Return {"skipped=unconfirmed-library-identity"}
+        End If
         Dim candidates = sources.OrderBy(Function(source) source.Priority).ThenBy(Function(source) source.Name, StringComparer.Ordinal).
             Select(Function(source) (Name:=Token(source.Name) & "@" & source.Priority, Season:=source.Season,
                                      Identity:=IdentityEvidence(stored, source.Season))).ToArray()
         Dim confirmed = candidates.Where(Function(candidate) candidate.Identity = "confirmed").ToArray()
         Dim conflict = candidates.Any(Function(candidate) candidate.Identity = "conflict")
         If confirmed.Length = 0 Then
+            If evaluation IsNot Nothing Then evaluation.Status = If(conflict, "skipped-identity-conflict", "skipped-unconfirmed-provider-identity")
             Return {"skipped=" & If(conflict, "identity-conflict", "unconfirmed-provider-identity") & "; providers=" &
                 String.Join(",", candidates.Select(Function(candidate) candidate.Name & "[" & candidate.Identity & "]"))}
         End If
@@ -102,7 +143,7 @@ Friend NotInheritable Class TVSeasonMergePreview
                             .Identity = source.Identity, .Complete = IsComplete(field.Name, value)}
                     End Function).ToArray()
                 Return CompareField(field.Name, field.Stored, field.Legacy, field.Requested, field.Enabled, field.Locked,
-                                    language, conflict, values, onReplacement)
+                                    language, conflict, values, onReplacement, evaluation)
             End Function).ToArray()
     End Function
 
@@ -117,7 +158,8 @@ Friend NotInheritable Class TVSeasonMergePreview
 
     Friend Shared Function CompareField(field As String, stored As String, legacy As String, requested As Boolean, enabled As Boolean,
                                          locked As Boolean, language As String, conflict As Boolean, candidates As Candidate(),
-                                         Optional onReplacement As Action(Of String, String, String, String) = Nothing) As String
+                                         Optional onReplacement As Action(Of String, String, String, String) = Nothing,
+                                         Optional evaluation As TextEvaluation = Nothing) As String
         Dim before = If(stored, "")
         Dim current = If(legacy, "")
         Dim origins = candidates.Where(Function(candidate) SameText(candidate.Value, current) AndAlso current.Length > 0).ToArray()
@@ -159,6 +201,7 @@ Friend NotInheritable Class TVSeasonMergePreview
                 Next
             End If
         End If
+        evaluation?.Record(field, reason)
         Dim comparison = If(String.Equals(proposed, current, StringComparison.Ordinal), "same",
             If(SameText(proposed, current), "normalized", "different"))
         Return String.Format(CultureInfo.InvariantCulture,

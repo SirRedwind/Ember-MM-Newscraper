@@ -45,38 +45,54 @@ Friend NotInheritable Class TVEpisodeMergePreview
         Dim library = stored.TVEpisode
         If library.Season <> actual.Season OrElse library.Episode <> actual.Episode OrElse library.SubEpisode <> actual.SubEpisode OrElse
             NFO.TVChildIdEvidence(library.UniqueIDs, actual.UniqueIDs) <> "id-match" OrElse
-            (stored.Ordering = Enums.EpisodeOrdering.DayOfYear AndAlso library.Aired <> actual.Aired) Then Return
+            (stored.Ordering = Enums.EpisodeOrdering.DayOfYear AndAlso library.Aired <> actual.Aired) Then
+            TVSeasonMergePreview.LogEvaluation("Episode", "skipped-merged-identity", sources.Count)
+            Return
+        End If
         Try
+            Dim evaluation As New TVSeasonMergePreview.TextEvaluation
             Dim changes As New List(Of (Field As String, Value As String, Provider As String, Reason As String))
-            Evaluate(stored, actual, options, Master.eSettings, sources, Sub(field, value, provider, reason) changes.Add((field, value, provider, reason)))
+            Evaluate(stored, actual, options, Master.eSettings, sources, Sub(field, value, provider, reason) changes.Add((field, value, provider, reason)), evaluation)
             For Each change In changes
                 If change.Field = "Title" Then actual.Title = change.Value
                 If change.Field = "Plot" Then actual.Plot = change.Value
                 logger.Trace("[TV Episode Verified Merge] field={0}; source={1}; reason={2}", change.Field, change.Provider, change.Reason)
             Next
+            TVSeasonMergePreview.LogEvaluation("Episode", evaluation.Status, sources.Count, changes.Count, evaluation.FormatReasons())
         Catch ex As Exception
+            TVSeasonMergePreview.LogEvaluation("Episode", "failed", sources.Count)
             logger.Warn("[TV Episode Verified Merge] Evaluation failed: {0}", ex.GetType().Name)
         End Try
     End Sub
 
     Private Shared Function Evaluate(stored As Database.DBElement, actual As EpisodeDetails, options As Structures.ScrapeOptions,
                                      settings As Settings, sources As List(Of (Name As String, Priority As Integer, Episode As EpisodeDetails)),
-                                     onReplacement As Action(Of String, String, String, String)) As String()
-        If Not HasLibraryIdentity(stored) Then Return {"skipped=unconfirmed-library-identity"}
+                                     onReplacement As Action(Of String, String, String, String),
+                                     Optional evaluation As TVSeasonMergePreview.TextEvaluation = Nothing,
+                                     Optional catalogParent As Func(Of EpisodeDetails, UniqueidContainer) = Nothing,
+                                     Optional uniqueCatalogDate As Boolean = False) As String()
+        If Not HasLibraryIdentity(stored) Then
+            If evaluation IsNot Nothing Then evaluation.Status = "skipped-unconfirmed-library-identity"
+            Return {"skipped=unconfirmed-library-identity"}
+        End If
         Dim candidates = sources.OrderBy(Function(source) source.Priority).ThenBy(Function(source) source.Name, StringComparer.Ordinal).
-            Select(Function(source) (Source:=TVSeasonMergePreview.Token(source.Name) & "@" & source.Priority,
-                                     Episode:=source.Episode, Evidence:=IdentityEvidence(stored, source.Episode))).ToArray()
+            Select(Function(source)
+                       Dim parent = If(source.Episode.ScrapedParentIds, catalogParent?.Invoke(source.Episode))
+                       Return (Source:=TVSeasonMergePreview.Token(source.Name) & "@" & source.Priority, Episode:=source.Episode,
+                               ParentIds:=parent, Evidence:=IdentityEvidence(stored, source.Episode, parent, uniqueCatalogDate))
+                   End Function).ToArray()
         Dim identities = "ordering=" & stored.Ordering.ToString() & "; providers=" &
             String.Join(",", candidates.Select(Function(candidate) candidate.Source & "[" & candidate.Evidence.State &
                 ";" & candidate.Evidence.Mapping & "]"))
         Dim confirmed = candidates.Where(Function(candidate) candidate.Evidence.State = "confirmed").ToArray()
         Dim conflict = candidates.Any(Function(candidate) candidate.Evidence.State = "conflict")
         If confirmed.Length = 0 Then
+            If evaluation IsNot Nothing Then evaluation.Status = If(conflict, "skipped-identity-conflict", "skipped-unconfirmed-provider-identity")
             Return {"skipped=" & If(conflict, "identity-conflict", "unconfirmed-provider-identity") & "; " & identities}
         End If
         conflict = conflict OrElse confirmed.SelectMany(Function(left, index) confirmed.Skip(index + 1).Select(
             Function(right) NFO.TVChildIdEvidence(left.Episode.UniqueIDs, right.Episode.UniqueIDs) = "id-conflict" OrElse
-                NFO.TVChildIdEvidence(left.Episode.ScrapedParentIds, right.Episode.ScrapedParentIds) = "id-conflict")).Any(Function(value) value)
+                NFO.TVChildIdEvidence(left.ParentIds, right.ParentIds) = "id-conflict")).Any(Function(value) value)
 
         Dim library = stored.TVEpisode
         Dim language = If(stored.Language, "").Split("-"c)(0)
@@ -100,20 +116,22 @@ Friend NotInheritable Class TVEpisodeMergePreview
                             .Complete = TVSeasonMergePreview.IsComplete(field.Name, value, seasonTitle:=False)}
                     End Function).ToArray()
                 Return TVSeasonMergePreview.CompareField(field.Name, field.Stored, field.Legacy, field.Requested, field.Enabled,
-                    field.Locked, language, conflict, values, onReplacement)
+                    field.Locked, language, conflict, values, onReplacement, evaluation)
             End Function).Prepend(identities).ToArray()
     End Function
 
-    Private Shared Function IdentityEvidence(stored As Database.DBElement, episode As EpisodeDetails) As (State As String, Mapping As String)
-        Dim parent = If(episode.ScrapedParentIds Is Nothing, "no-shared-id", NFO.TVChildIdEvidence(stored.TVShow.UniqueIDs, episode.ScrapedParentIds))
+    Private Shared Function IdentityEvidence(stored As Database.DBElement, episode As EpisodeDetails, parentIds As UniqueidContainer,
+                                             uniqueCatalogDate As Boolean) As (State As String, Mapping As String)
+        Dim parent = If(parentIds Is Nothing, "no-shared-id", NFO.TVChildIdEvidence(stored.TVShow.UniqueIDs, parentIds))
         Dim child = NFO.TVChildIdEvidence(stored.TVEpisode.UniqueIDs, episode.UniqueIDs)
-        Dim mapping = OrderingEvidence(stored.TVEpisode, episode, stored.Ordering)
+        Dim mapping = OrderingEvidence(stored.TVEpisode, episode, stored.Ordering, uniqueCatalogDate)
         If parent = "id-conflict" OrElse child = "id-conflict" OrElse mapping = "coordinate-conflict" Then Return ("conflict", mapping)
         If parent <> "id-match" OrElse child <> "id-match" OrElse mapping = "unmapped" Then Return ("unverified", mapping)
         Return ("confirmed", mapping)
     End Function
 
-    Private Shared Function OrderingEvidence(local As EpisodeDetails, episode As EpisodeDetails, ordering As Enums.EpisodeOrdering) As String
+    Private Shared Function OrderingEvidence(local As EpisodeDetails, episode As EpisodeDetails, ordering As Enums.EpisodeOrdering,
+                                             uniqueCatalogDate As Boolean) As String
         Select Case ordering
             Case Enums.EpisodeOrdering.Standard
                 If local.Season >= 0 AndAlso local.Episode >= 0 AndAlso episode.Season >= 0 AndAlso episode.Episode >= 0 Then
@@ -135,7 +153,7 @@ Friend NotInheritable Class TVEpisodeMergePreview
 
         Dim localDay As Date
         Dim returnedDay As Date
-        If Not episode.ConfirmedAirDateLookup OrElse
+        If (Not episode.ConfirmedAirDateLookup AndAlso Not uniqueCatalogDate) OrElse
             Not Date.TryParseExact(local.Aired, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, localDay) OrElse
             Not Date.TryParseExact(If(episode.ScrapedAirDate, episode.Aired), "yyyy-MM-dd", CultureInfo.InvariantCulture,
                                    DateTimeStyles.None, returnedDay) Then Return "unmapped"
@@ -147,4 +165,76 @@ Friend NotInheritable Class TVEpisodeMergePreview
             ordering = Enums.EpisodeOrdering.DVD OrElse ordering = Enums.EpisodeOrdering.Absolute Then Return "air-date"
         Return "unmapped"
     End Function
+
+    Friend NotInheritable Class WholeShowDiagnostics
+        Private ReadOnly _libraryShow As New TVShow()
+        Private ReadOnly _catalog As New Dictionary(Of EpisodeDetails, (Name As String, Priority As Integer, Parent As UniqueidContainer))
+        Private ReadOnly _totals As New TVSeasonMergePreview.TextEvaluation
+        Private _evaluated As Integer
+        Private _skipped As Integer
+        Private _proposals As Integer
+
+        Friend Sub New(stored As TVShow, sources As List(Of TVShow))
+            _libraryShow.UniqueIDs.AddRange(stored.UniqueIDs)
+            For index = 0 To sources.Count - 1
+                Dim show = sources(index)
+                For Each episode In show.KnownEpisodes
+                    If Not _catalog.ContainsKey(episode) Then _catalog.Add(episode, (show.Scrapersource, index + 1, show.UniqueIDs))
+                Next
+            Next
+        End Sub
+
+        Friend Function Capture(item As Database.DBElement) As Database.DBElement
+            If Not item.FilenameSpecified Then Return Nothing
+            Dim episode = item.TVEpisode
+            If Not HasScopedId(_libraryShow.UniqueIDs) OrElse Not HasScopedId(episode.UniqueIDs) Then
+                Skip("unconfirmed-library-identity")
+                Return Nothing
+            End If
+            Dim stored As New Database.DBElement(Enums.ContentType.TVEpisode) With {.TVShow = _libraryShow,
+                .Ordering = item.Ordering, .Language = item.Language,
+                .TVEpisode = New EpisodeDetails With {.Title = episode.Title, .Plot = episode.Plot, .Aired = episode.Aired,
+                    .Season = episode.Season, .Episode = episode.Episode, .SubEpisode = episode.SubEpisode}}
+            stored.TVEpisode.UniqueIDs.AddRange(episode.UniqueIDs)
+            Return stored
+        End Function
+
+        Friend Sub Compare(stored As Database.DBElement, actual As EpisodeDetails, options As Structures.ScrapeOptions,
+                           candidates As List(Of EpisodeDetails), uniqueCatalogDate As Boolean)
+            If stored Is Nothing Then Return
+            Try
+                If NFO.TVChildIdEvidence(stored.TVEpisode.UniqueIDs, actual.UniqueIDs) <> "id-match" Then
+                    Skip("merged-identity")
+                    Return
+                End If
+                Dim sources = candidates.Select(Function(episode) (_catalog(episode).Name, _catalog(episode).Priority, episode)).ToList()
+                Dim evaluation As New TVSeasonMergePreview.TextEvaluation
+                Evaluate(stored, actual, options, Master.eSettings, sources, Nothing, evaluation,
+                         Function(episode) _catalog(episode).Parent, uniqueCatalogDate)
+                If evaluation.Status <> "evaluated" Then
+                    Skip(evaluation.Status)
+                    Return
+                End If
+                _evaluated += 1
+                For Each entry In evaluation.Reasons
+                    Dim total As Integer
+                    _totals.Reasons.TryGetValue(entry.Key, total)
+                    _totals.Reasons(entry.Key) = total + entry.Value
+                    If entry.Key = "language" OrElse entry.Key = "completeness" Then _proposals += entry.Value
+                Next
+            Catch ex As Exception
+                Skip("failed-" & ex.GetType().Name)
+            End Try
+        End Sub
+
+        Friend Sub Skip(reason As String)
+            _skipped += 1
+            _totals.Record("Title", reason)
+        End Sub
+
+        Friend Sub LogSummary()
+            logger.Trace("[TV Whole-Show Episode Merge Preview] evaluated={0}; skipped={1}; proposals={2}; replacements=0; reasons={3}",
+                _evaluated, _skipped, _proposals, _totals.FormatReasons())
+        End Sub
+    End Class
 End Class

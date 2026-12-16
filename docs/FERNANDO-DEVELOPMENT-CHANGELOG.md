@@ -4,6 +4,12 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## December 16 child merge evaluation diagnostics
+
+- Standalone interactive season and episode scrapes log one evaluation outcome with the candidate count, skip or decision reasons and the replacement count, including zero. Production verified the standalone diagnostics on December 16. Season 3 of The Witcher reported one candidate and zero replacements. A Grain of Truth reported three candidates and zero replacements after IMDb returned an HTTP 202 WAF challenge. The TVDB and TMDb episode identities matched. The whole-show aggregate remains fixture-tested. All 1,842 files matched the production, standard and profile-free copies. Recovery checkpoint 43 is `fernando-1.11.2-x86-tv-child-merge-diagnostics`.
+- With **Log show metadata merge preview** enabled, a whole-show scrape with episode text fields compares confirmed, file-backed episode matches against the legacy result and emits one aggregate line. It uses the provider catalogs already returned and leaves metadata unchanged. Missing rows are excluded.
+- The isolated x86 fixture passed 21 targeted checks covering evaluation skips, zero replacements, scoped identity, field locks and unchanged legacy output. Standard Release x86 passed SHA-256 verification for all 1,842 files.
+
 ## December 16 verified season and standalone episode text merges
 
 - **Apply verified season and episode text merges** is a separate opt-in that defaults off in **Edit → Settings → TV Shows → Scrapers - Data → Scraper Fields - Global**. Normal standalone scrapes can replace a title or plot with verified language evidence, or complete a demonstrably truncated plot. Both paths require matching provider-scoped identities and respect field locks. Provider priority and legacy text win when evidence is uncertain. Preview commands remain read-only, and whole-show episode processing follows its existing path.

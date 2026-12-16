@@ -46,6 +46,13 @@ static class TVEpisodeMergePreview
             Check(Path.GetFullPath(item.Filename) == Path.Combine(root, "media", "fixture.mkv"), "disposable episode path");
             item.IsOnline = true;
             item.Language = "pt-BR";
+            if (args.Contains("--diagnostics"))
+            {
+                VerifyEvaluationLogging(item);
+                VerifyWholeShowDiagnostics(item);
+                Console.WriteLine("{0} targeted merge diagnostic assertions passed.", checks);
+                return;
+            }
             if (args.Contains("--apply"))
             {
                 VerifyApplication(item);
@@ -62,6 +69,106 @@ static class TVEpisodeMergePreview
             ModulesManager.Instance.externalScrapersModules_Data_TV.Clear();
             Master.DB.Close_MyVideos();
         }
+    }
+
+    static void VerifyEvaluationLogging(Item original)
+    {
+        var season = Master.DB.Load_TVSeason(1454, true, false);
+        season.IsOnline = true;
+        season.Language = "pt-BR";
+        var first = new Probe
+        {
+            Value = new Result { Result = Candidate(original, "Provider episode title", ShortPlot, "requested:en", "requested:pt-BR") },
+            Season = SeasonCandidate(season, "Provider season title", ShortPlot, "requested:en")
+        };
+        first.Season.ScrapedFieldLanguages["Plot"] = "requested:pt-BR";
+        var second = new Probe
+        {
+            Value = new Result { Result = Candidate(original, "Localized title", FullPlot, "requested:pt-BR", "requested:pt-BR") },
+            Season = SeasonCandidate(season, "Localized season title", FullPlot, "requested:pt-BR")
+        };
+        second.Season.ScrapedFieldLanguages["Plot"] = "requested:pt-BR";
+        var manager = new ModulesManager();
+        manager.externalScrapersModules_Data_TV.Add(new ModulesManager._externalScraperModuleClass_Data_TV { ProcessorModule = first, ModuleOrder = 1 });
+        Master.eSettings.TVChildScraperApplyVerifiedMerge = true;
+        var seasonFields = new Structures.ScrapeOptions { bSeasonTitle = true, bSeasonPlot = true };
+        (Item Episode, Item Season) Scrape(string expected)
+        {
+            Trace.Logs.Clear();
+            var e = Clone(original);
+            var s = Clone(season);
+            Check(manager.ScrapeData_TVEpisodeWithOutcome(ref e, Fields, false) == Outcome.Success, "standalone episode legacy result");
+            Check(manager.ScrapeData_TVSeasonWithOutcome(ref s, seasonFields, false, null, false, false) == Outcome.Success, "standalone season legacy result");
+            foreach (var type in new[] { "Episode", "Season" })
+            {
+                var line = Trace.Logs.Single(row => row.StartsWith("[TV " + type + " Merge Evaluation]"));
+                Check(line.Contains("result=" + expected) && line.Contains("replacements=0"), "explicit " + type + " evaluation outcome");
+            }
+            return (e, s);
+        }
+        Scrape("skipped-insufficient-candidates");
+        manager.externalScrapersModules_Data_TV.Add(new ModulesManager._externalScraperModuleClass_Data_TV { ProcessorModule = second, ModuleOrder = 2 });
+        var unlocked = Scrape("evaluated");
+        Check(unlocked.Episode.TVEpisode.Plot == ShortPlot && unlocked.Season.TVSeason.Plot == ShortPlot &&
+            Trace.Logs.Any(line => line.Contains("uncertain-language:2")), "request-only evidence logs zero and keeps provider priority");
+        Master.eSettings.TVLockSeasonPlot = true;
+        Master.eSettings.TVLockEpisodePlot = true;
+        var locked = Scrape("evaluated");
+        Check(locked.Episode.TVEpisode.Plot == original.TVEpisode.Plot && locked.Season.TVSeason.Plot == season.TVSeason.Plot &&
+            Trace.Logs.Count(line => line.Contains("locked:1")) == 2, "locked fields remain unchanged and counted");
+        Master.eSettings.TVLockSeasonPlot = false;
+        Master.eSettings.TVLockEpisodePlot = false;
+    }
+
+    static void VerifyWholeShowDiagnostics(Item original)
+    {
+        (Item Show, string Summary) Merge(bool diagnostics, bool locked = false, bool conflict = false)
+        {
+            Master.eSettings.TVShowScraperMergePreview = diagnostics;
+            Master.eSettings.TVLockEpisodePlot = locked;
+            var library = new TVShow { Title = original.TVShow.Title };
+            library.UniqueIDs.AddRange(original.TVShow.UniqueIDs);
+            var show = new Item(Enums.ContentType.TVShow) { TVShow = library, Language = "pt-BR", Ordering = Enums.EpisodeOrdering.Standard };
+            show.Seasons.Add(new Item(Enums.ContentType.TVSeason) { TVSeason = new SeasonDetails { Season = -1 } });
+            var confirmed = Clone(original);
+            var unknown = Clone(original);
+            unknown.TVEpisode.Episode = 3;
+            unknown.TVEpisode.UniqueIDs.Items.Clear();
+            show.Episodes.AddRange(new[] { confirmed, unknown });
+
+            TVShow Source(string name, string title, string plot, string language, bool wrongChild)
+            {
+                var candidate = new TVShow { Scrapersource = name };
+                candidate.UniqueIDs.AddRange(library.UniqueIDs);
+                var known = Candidate(original, title, plot, language, "returned:pt-BR");
+                known.ScrapedParentIds = null;
+                if (wrongChild) known.UniqueIDs.TMDbId = 99;
+                var unmatched = Candidate(original, "Unknown", plot, language, language);
+                unmatched.Episode = 3;
+                var missing = Candidate(original, "Missing", plot, language, language);
+                missing.Episode = 4;
+                candidate.KnownEpisodes.AddRange(new[] { known, unmatched, missing });
+                return candidate;
+            }
+            Trace.Logs.Clear();
+            NFO.MergeDataScraperResults_TV(show,
+                new List<TVShow> { Source("First", "English title", ShortPlot, "returned:en", false),
+                                   Source("Second", "Titulo brasileiro", FullPlot, "returned:pt-BR", conflict) },
+                Enums.ScrapeType.SingleScrape, Fields, true);
+            var summary = Trace.Logs.SingleOrDefault(line => line.StartsWith("[TV Whole-Show Episode Merge Preview]"));
+            return (show, summary);
+        }
+        var baseline = Merge(false);
+        var compared = Merge(true);
+        string Snapshot(Item show) => string.Join("|", show.Episodes.Select(item =>
+            item.TVEpisode.Episode + ":" + item.TVEpisode.Title + ":" + item.TVEpisode.Plot + ":" + item.TVEpisode.UniqueIDs.TMDbId));
+        Check(baseline.Summary == null && Snapshot(baseline.Show) == Snapshot(compared.Show), "diagnostics leave matched and missing output unchanged");
+        Check(compared.Summary.Contains("evaluated=1; skipped=1; proposals=2; replacements=0"), "only confirmed file-backed match contributes proposals");
+        var locked = Merge(true, locked: true);
+        Check(locked.Summary.Contains("proposals=1; replacements=0") && locked.Summary.Contains("locked:1") &&
+            locked.Show.Episodes[0].TVEpisode.Plot == original.TVEpisode.Plot, "bulk diagnostics respect plot lock and never apply proposals");
+        var conflict = Merge(true, conflict: true);
+        Check(conflict.Summary.Contains("proposals=0; replacements=0") && conflict.Summary.Contains("identity-conflict"), "conflicting scoped ID suppresses bulk proposals");
     }
 
     static void VerifyApplication(Item original)

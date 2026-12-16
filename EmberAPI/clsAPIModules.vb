@@ -1261,7 +1261,10 @@ Public Class ModulesManager
 
     Public Function ScrapeData_TVEpisodeWithOutcome(ByRef DBElement As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal showMessage As Boolean,
                                                    cancellationPending As Func(Of Boolean), previewOnly As Boolean) As MetadataScrapeOutcome
-        If If(cancellationPending?.Invoke(), False) Then Return MetadataScrapeOutcome.Cancelled
+        If If(cancellationPending?.Invoke(), False) Then
+            If Not previewOnly Then TVSeasonMergePreview.LogEvaluation("Episode", "skipped-cancelled", 0)
+            Return MetadataScrapeOutcome.Cancelled
+        End If
         If previewOnly AndAlso Not TVEpisodeMergePreview.HasLibraryIdentity(DBElement) Then
             logger.Trace("[TV Episode Merge Preview] skipped=unconfirmed-library-identity")
             Return MetadataScrapeOutcome.UnconfirmedIdentity
@@ -1271,8 +1274,9 @@ Public Class ModulesManager
             Dim modules As IEnumerable(Of _externalScraperModuleClass_Data_TV) = externalScrapersModules_Data_TV.Where(Function(e) e.ProcessorModule.ScraperEnabled).OrderBy(Function(e) e.ModuleOrder)
             Dim ret As Interfaces.ModuleResult_Data_TVEpisode
             Dim ScrapedList As New List(Of MediaContainers.EpisodeDetails)
-            Dim applyText = Not previewOnly AndAlso Master.eSettings.TVChildScraperApplyVerifiedMerge AndAlso
-                (ScrapeOptions.bEpisodeTitle OrElse ScrapeOptions.bEpisodePlot) AndAlso TVEpisodeMergePreview.HasLibraryIdentity(DBElement)
+            Dim skipEvaluation = If(previewOnly, String.Empty, TVSeasonMergePreview.ApplicationSkip(
+                ScrapeOptions.bEpisodeTitle OrElse ScrapeOptions.bEpisodePlot, TVEpisodeMergePreview.HasLibraryIdentity(DBElement)))
+            Dim applyText = Not previewOnly AndAlso skipEvaluation.Length = 0
             Dim previewSources = If(previewOnly OrElse applyText, New List(Of (Name As String, Priority As Integer, Episode As MediaContainers.EpisodeDetails)), Nothing)
             Dim retrievalFailed As Boolean = False
 
@@ -1285,6 +1289,7 @@ Public Class ModulesManager
 
             If (modules.Count() <= 0) Then
                 logger.Warn("[ModulesManager] [ScrapeData_TVEpisode] [Abort] No scrapers enabled")
+                If Not previewOnly Then TVSeasonMergePreview.LogEvaluation("Episode", "skipped-no-providers", 0)
             Else
                 For Each _externalScraperModule As _externalScraperModuleClass_Data_TV In modules
                     logger.Trace(String.Format("[ModulesManager] [ScrapeData_TVEpisode] [Using] {0}", _externalScraperModule.ProcessorModule.ModuleName))
@@ -1302,6 +1307,7 @@ Public Class ModulesManager
 
                     If ret.Cancelled OrElse If(cancellationPending?.Invoke(), False) Then
                         logger.Trace("[ModulesManager] [ScrapeData_TVEpisode] Cancelled by provider")
+                        If Not previewOnly Then TVSeasonMergePreview.LogEvaluation("Episode", "skipped-cancelled", ScrapedList.Count)
                         Return MetadataScrapeOutcome.Cancelled
                     End If
                     retrievalFailed = retrievalFailed OrElse ret.RetrievalFailed
@@ -1335,7 +1341,10 @@ Public Class ModulesManager
                 Next
 
                 'Merge scraperresults considering global datascraper settings
-                If If(cancellationPending?.Invoke(), False) Then Return MetadataScrapeOutcome.Cancelled
+                If If(cancellationPending?.Invoke(), False) Then
+                    If Not previewOnly Then TVSeasonMergePreview.LogEvaluation("Episode", "skipped-cancelled", ScrapedList.Count)
+                    Return MetadataScrapeOutcome.Cancelled
+                End If
                 If previewOnly AndAlso previewSources.Count > 0 Then
                     Dim merged = CType(DBElement.CloneDeep, Database.DBElement)
                     Dim mergedLegacy = NFO.MergeTVEpisodeSingle(merged, ScrapedList, ScrapeOptions)
@@ -1346,13 +1355,23 @@ Public Class ModulesManager
                     logger.Trace("[TV Episode Merge Preview] skipped=no-provider-results")
                     Return CompleteMetadataScrape("ScrapeData_TVEpisode", 0, retrievalFailed)
                 End If
-                Dim before = If(applyText AndAlso Not retrievalFailed AndAlso previewSources.Count > 1,
-                    CType(DBElement.CloneDeep, Database.DBElement), Nothing)
+                Dim candidateCount = If(previewSources?.Count, ScrapedList.Count)
+                If applyText Then
+                    If retrievalFailed Then
+                        skipEvaluation = "skipped-provider-failure"
+                    ElseIf candidateCount < 2 Then
+                        skipEvaluation = "skipped-insufficient-candidates"
+                    End If
+                End If
+                Dim before = If(skipEvaluation.Length = 0, CType(DBElement.CloneDeep, Database.DBElement), Nothing)
                 If ScrapedList.Count > 0 AndAlso Not NFO.MergeTVEpisodeSingle(DBElement, ScrapedList, ScrapeOptions) Then
+                    TVSeasonMergePreview.LogEvaluation("Episode", "skipped-legacy-identity", candidateCount)
                     Return CompleteMetadataScrape("ScrapeData_TVEpisode", 0, retrievalFailed)
                 End If
                 If before IsNot Nothing AndAlso Not If(cancellationPending?.Invoke(), False) Then
                     TVEpisodeMergePreview.ApplyVerifiedText(before, DBElement.TVEpisode, ScrapeOptions, previewSources)
+                Else
+                    TVSeasonMergePreview.LogEvaluation("Episode", If(before Is Nothing, skipEvaluation, "skipped-cancelled"), candidateCount)
                 End If
 
                 'create cache paths for Actor Thumbs
@@ -1361,6 +1380,7 @@ Public Class ModulesManager
 
             Return CompleteMetadataScrape("ScrapeData_TVEpisode", ScrapedList.Count, retrievalFailed)
         Else
+            If Not previewOnly Then TVSeasonMergePreview.LogEvaluation("Episode", "skipped-offline", 0)
             logger.Trace(String.Format("[ModulesManager] [ScrapeData_TVEpisode] [Abort] [Offline] {0}", DBElement.Filename))
             Return MetadataScrapeOutcome.Offline
         End If
@@ -1388,7 +1408,10 @@ Public Class ModulesManager
 
     Public Function ScrapeData_TVSeasonWithOutcome(ByRef DBElement As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal showMessage As Boolean,
                                                    cancellationPending As Func(Of Boolean), allowParentSelection As Boolean, previewOnly As Boolean) As MetadataScrapeOutcome
-        If If(cancellationPending?.Invoke(), False) Then Return MetadataScrapeOutcome.Cancelled
+        If If(cancellationPending?.Invoke(), False) Then
+            If Not previewOnly Then TVSeasonMergePreview.LogEvaluation("Season", "skipped-cancelled", 0)
+            Return MetadataScrapeOutcome.Cancelled
+        End If
         If previewOnly AndAlso Not TVSeasonMergePreview.HasLibraryIdentity(DBElement) Then
             logger.Trace("[TV Season Merge Preview] skipped=unconfirmed-library-identity")
             Return MetadataScrapeOutcome.UnconfirmedIdentity
@@ -1398,8 +1421,9 @@ Public Class ModulesManager
             Dim modules As IEnumerable(Of _externalScraperModuleClass_Data_TV) = externalScrapersModules_Data_TV.Where(Function(e) e.ProcessorModule.ScraperEnabled).OrderBy(Function(e) e.ModuleOrder)
             Dim ret As Interfaces.ModuleResult_Data_TVSeason
             Dim ScrapedList As New List(Of MediaContainers.SeasonDetails)
-            Dim applyText = Not previewOnly AndAlso Master.eSettings.TVChildScraperApplyVerifiedMerge AndAlso
-                (ScrapeOptions.bSeasonTitle OrElse ScrapeOptions.bSeasonPlot) AndAlso TVSeasonMergePreview.HasLibraryIdentity(DBElement)
+            Dim skipEvaluation = If(previewOnly, String.Empty, TVSeasonMergePreview.ApplicationSkip(
+                ScrapeOptions.bSeasonTitle OrElse ScrapeOptions.bSeasonPlot, TVSeasonMergePreview.HasLibraryIdentity(DBElement)))
+            Dim applyText = Not previewOnly AndAlso skipEvaluation.Length = 0
             Dim previewSources = If(previewOnly OrElse applyText, New List(Of (Name As String, Priority As Integer, Season As MediaContainers.SeasonDetails)), Nothing)
 
             While Not ModulesLoaded
@@ -1412,6 +1436,7 @@ Public Class ModulesManager
 
             If (modules.Count() <= 0) Then
                 logger.Warn("[ModulesManager] [ScrapeData_TVSeason] [Abort] No scrapers enabled")
+                If Not previewOnly Then TVSeasonMergePreview.LogEvaluation("Season", "skipped-no-providers", 0)
             Else
                 For Each _externalScraperModule As _externalScraperModuleClass_Data_TV In modules
                     logger.Trace(String.Format("[ModulesManager] [ScrapeData_TVSeason] [Using] {0}", _externalScraperModule.ProcessorModule.ModuleName))
@@ -1432,7 +1457,10 @@ Public Class ModulesManager
                         RemoveHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_TV
                     End Try
 
-                    If ret.Cancelled OrElse If(cancellationPending?.Invoke(), False) Then Return MetadataScrapeOutcome.Cancelled
+                    If ret.Cancelled OrElse If(cancellationPending?.Invoke(), False) Then
+                        If Not previewOnly Then TVSeasonMergePreview.LogEvaluation("Season", "skipped-cancelled", ScrapedList.Count)
+                        Return MetadataScrapeOutcome.Cancelled
+                    End If
 
                     If ret.Result IsNot Nothing Then
                         logger.Trace("[TV Child Identity] season ordering={0} parent-known={1} parent-resolved={2} provider={3} ids={4} library-season={5} returned-season={6}",
@@ -1465,11 +1493,20 @@ Public Class ModulesManager
                         End If
                     End If
                 Else
-                    Dim before = If(applyText AndAlso resolvedParentId <= 0 AndAlso previewSources.Count > 1,
-                        CType(DBElement.CloneDeep, Database.DBElement), Nothing)
+                    Dim candidateCount = If(previewSources?.Count, ScrapedList.Count)
+                    If applyText Then
+                        If resolvedParentId > 0 Then
+                            skipEvaluation = "skipped-parent-resolved-during-scrape"
+                        ElseIf candidateCount < 2 Then
+                            skipEvaluation = "skipped-insufficient-candidates"
+                        End If
+                    End If
+                    Dim before = If(skipEvaluation.Length = 0, CType(DBElement.CloneDeep, Database.DBElement), Nothing)
                     DBElement = NFO.MergeDataScraperResults_TVSeason(DBElement, ScrapedList, ScrapeOptions)
                     If before IsNot Nothing AndAlso Not If(cancellationPending?.Invoke(), False) Then
                         TVSeasonMergePreview.ApplyVerifiedText(before, DBElement.TVSeason, ScrapeOptions, previewSources)
+                    Else
+                        TVSeasonMergePreview.LogEvaluation("Season", If(before Is Nothing, skipEvaluation, "skipped-cancelled"), candidateCount)
                     End If
                 End If
                 If Not previewOnly AndAlso resolvedParentId > 0 AndAlso DBElement.TVShow.UniqueIDs.TMDbId <= 0 Then
@@ -1487,6 +1524,7 @@ Public Class ModulesManager
             End If
             Return MetadataScrapeOutcome.Success
         Else
+            If Not previewOnly Then TVSeasonMergePreview.LogEvaluation("Season", "skipped-offline", 0)
             logger.Trace(String.Format("[ModulesManager] [ScrapeData_TVSeason] [Abort] [Offline] {0}: Season {1}", DBElement.TVShow.Title, DBElement.TVSeason.Season))
             Return MetadataScrapeOutcome.Offline
         End If
