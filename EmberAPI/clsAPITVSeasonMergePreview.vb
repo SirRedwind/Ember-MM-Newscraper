@@ -32,9 +32,10 @@ Friend NotInheritable Class TVSeasonMergePreview
     End Class
 
     Friend Shared Sub LogEvaluation(kind As String, status As String, candidates As Integer, Optional replacements As Integer = 0,
-                                    Optional reasons As String = "")
-        logger.Trace("[TV {0} Merge Evaluation] result={1}; candidates={2}; replacements={3}; reasons={4}",
-            kind, status, candidates, replacements, reasons)
+                                    Optional reasons As String = "", Optional unavailableProviders As Integer = 0)
+        Dim unavailable = If(unavailableProviders > 0, "; unavailable-providers=" & unavailableProviders, String.Empty)
+        logger.Trace("[TV {0} Merge Evaluation] result={1}; candidates={2}; replacements={3}; reasons={4}{5}",
+            kind, status, candidates, replacements, reasons, unavailable)
     End Sub
 
     Friend Shared Function ApplicationSkip(textRequested As Boolean, identityConfirmed As Boolean) As String

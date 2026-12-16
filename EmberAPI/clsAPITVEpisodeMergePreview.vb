@@ -41,12 +41,13 @@ Friend NotInheritable Class TVEpisodeMergePreview
     End Function
 
     Friend Shared Sub ApplyVerifiedText(stored As Database.DBElement, actual As EpisodeDetails, options As Structures.ScrapeOptions,
-                                        sources As List(Of (Name As String, Priority As Integer, Episode As EpisodeDetails)))
+                                        sources As List(Of (Name As String, Priority As Integer, Episode As EpisodeDetails)),
+                                        unavailableProviders As Integer)
         Dim library = stored.TVEpisode
         If library.Season <> actual.Season OrElse library.Episode <> actual.Episode OrElse library.SubEpisode <> actual.SubEpisode OrElse
             NFO.TVChildIdEvidence(library.UniqueIDs, actual.UniqueIDs) <> "id-match" OrElse
             (stored.Ordering = Enums.EpisodeOrdering.DayOfYear AndAlso library.Aired <> actual.Aired) Then
-            TVSeasonMergePreview.LogEvaluation("Episode", "skipped-merged-identity", sources.Count)
+            TVSeasonMergePreview.LogEvaluation("Episode", "skipped-merged-identity", sources.Count, unavailableProviders:=unavailableProviders)
             Return
         End If
         Try
@@ -58,9 +59,9 @@ Friend NotInheritable Class TVEpisodeMergePreview
                 If change.Field = "Plot" Then actual.Plot = change.Value
                 logger.Trace("[TV Episode Verified Merge] field={0}; source={1}; reason={2}", change.Field, change.Provider, change.Reason)
             Next
-            TVSeasonMergePreview.LogEvaluation("Episode", evaluation.Status, sources.Count, changes.Count, evaluation.FormatReasons())
+            TVSeasonMergePreview.LogEvaluation("Episode", evaluation.Status, sources.Count, changes.Count, evaluation.FormatReasons(), unavailableProviders)
         Catch ex As Exception
-            TVSeasonMergePreview.LogEvaluation("Episode", "failed", sources.Count)
+            TVSeasonMergePreview.LogEvaluation("Episode", "failed", sources.Count, unavailableProviders:=unavailableProviders)
             logger.Warn("[TV Episode Verified Merge] Evaluation failed: {0}", ex.GetType().Name)
         End Try
     End Sub

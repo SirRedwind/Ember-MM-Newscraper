@@ -46,6 +46,12 @@ static class TVEpisodeMergePreview
             Check(Path.GetFullPath(item.Filename) == Path.Combine(root, "media", "fixture.mkv"), "disposable episode path");
             item.IsOnline = true;
             item.Language = "pt-BR";
+            if (args.Contains("--provider-failure"))
+            {
+                VerifyProviderFailure(item);
+                Console.WriteLine("{0} targeted provider failure assertions passed.", checks);
+                return;
+            }
             if (args.Contains("--diagnostics"))
             {
                 VerifyEvaluationLogging(item);
@@ -69,6 +75,70 @@ static class TVEpisodeMergePreview
             ModulesManager.Instance.externalScrapersModules_Data_TV.Clear();
             Master.DB.Close_MyVideos();
         }
+    }
+
+    static void VerifyProviderFailure(Item original)
+    {
+        const string legacyTitle = "Provider episode title";
+        const string preferredTitle = "Titulo brasileiro";
+        var primary = new Probe { Value = new Result { Result = Candidate(original, legacyTitle, ShortPlot, "returned:en", "returned:pt-BR") } };
+        var secondary = new Probe { Value = new Result { Result = Candidate(original, preferredTitle, FullPlot, "returned:pt-BR", "returned:pt-BR") } };
+        var unavailable = new Probe { Value = new Result { RetrievalFailed = true } };
+        var manager = new ModulesManager();
+        manager.externalScrapersModules_Data_TV.AddRange(new[]
+        {
+            new ModulesManager._externalScraperModuleClass_Data_TV { ProcessorModule = primary, ModuleOrder = 1 },
+            new ModulesManager._externalScraperModuleClass_Data_TV { ProcessorModule = secondary, ModuleOrder = 2 },
+            new ModulesManager._externalScraperModuleClass_Data_TV { ProcessorModule = unavailable, ModuleOrder = 3 }
+        });
+        Master.eSettings.TVChildScraperApplyVerifiedMerge = true;
+
+        Item Scrape(Outcome expected, string status, int replacements)
+        {
+            Trace.Logs.Clear();
+            var item = Clone(original);
+            Check(manager.ScrapeData_TVEpisodeWithOutcome(ref item, Fields, false) == expected, "episode outcome " + expected);
+            var log = Trace.Logs.Single(line => line.StartsWith("[TV Episode Merge Evaluation]"));
+            Check(log.Contains("result=" + status) && log.Contains("replacements=" + replacements), "evaluation status " + status);
+            return item;
+        }
+
+        var accepted = Scrape(Outcome.Success, "evaluated", 2);
+        Check(Trace.Logs.Any(line => line.Contains("unavailable-providers=1")), "empty failure is visible");
+        Check(accepted.TVEpisode.Title == preferredTitle && accepted.TVEpisode.Plot == FullPlot, "two confirmed providers still contribute verified text");
+
+        Master.eSettings.TVLockEpisodeTitle = true;
+        Master.eSettings.TVLockEpisodePlot = true;
+        var locked = Scrape(Outcome.Success, "evaluated", 0);
+        Check(locked.TVEpisode.Title == original.TVEpisode.Title && locked.TVEpisode.Plot == original.TVEpisode.Plot, "both text locks remain effective");
+        Master.eSettings.TVLockEpisodeTitle = false;
+        Master.eSettings.TVLockEpisodePlot = false;
+
+        secondary.Value.Result.ScrapedFieldLanguages["Title"] = "requested:pt-BR";
+        secondary.Value.Result.ScrapedFieldLanguages["Plot"] = "requested:pt-BR";
+        var uncertain = Scrape(Outcome.Success, "evaluated", 0);
+        Check(uncertain.TVEpisode.Title == legacyTitle && uncertain.TVEpisode.Plot == ShortPlot, "request locale cannot establish a verified replacement");
+        secondary.Value.Result.ScrapedFieldLanguages["Title"] = "returned:pt-BR";
+        secondary.Value.Result.ScrapedFieldLanguages["Plot"] = "returned:pt-BR";
+
+        secondary.Value.Result.ScrapedParentIds.TMDbId = 999;
+        var conflict = Scrape(Outcome.Success, "evaluated", 0);
+        Check(conflict.TVEpisode.Title == legacyTitle && conflict.TVEpisode.Plot == ShortPlot, "provider parent conflict preserves legacy output");
+        secondary.Value.Result.ScrapedParentIds.TMDbId = 71912;
+
+        unavailable.Value.Result = Candidate(original, "Partial response", FullPlot, "returned:pt-BR", "returned:pt-BR");
+        var partial = Scrape(Outcome.Success, "skipped-provider-failure", 0);
+        Check(partial.TVEpisode.Title == legacyTitle && partial.TVEpisode.Plot == ShortPlot, "failed partial metadata cannot participate in verified merging");
+
+        unavailable.Value = new Result { RetrievalFailed = true, breakChain = true };
+        Scrape(Outcome.Success, "skipped-provider-failure", 0);
+
+        unavailable.Value = new Result { RetrievalFailed = true, Cancelled = true };
+        var cancelled = Scrape(Outcome.Cancelled, "skipped-cancelled", 0);
+        Check(cancelled.TVEpisode.Title == original.TVEpisode.Title && cancelled.TVEpisode.Plot == original.TVEpisode.Plot, "cancellation prevents merge");
+
+        primary.Value = secondary.Value = unavailable.Value = new Result { RetrievalFailed = true };
+        Scrape(Outcome.RetrievalFailed, "skipped-insufficient-candidates", 0);
     }
 
     static void VerifyEvaluationLogging(Item original)

@@ -4,6 +4,13 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## December 16 isolated episode provider failures
+
+- IMDb returned an HTTP 202 WAF challenge for *A Grain of Truth*. The deployed episode evaluator skipped three returned candidates because of the global failure flag, although TVDB and TMDb matched the episode.
+- Standalone verified episode evaluation now continues if a failed provider returns no metadata and allows the chain to continue. The log counts unavailable providers. A failed partial result or stop-chain request still blocks verified text application. Existing identity, lock, language and cancellation checks continue to govern replacements.
+
+- The isolated x86 fixture passed 26 targeted assertions covering confirmed replacements, identity conflicts, locks, request-only language, partial results, chain termination and cancellation. All 1,842 Release x86 files passed SHA-256 verification. All 1,842 files matched production, standard Release x86 and the profile-free checkpoint. The standalone fix is accepted on targeted regression tests and verified deployment. The December 16 production log has no standalone rerun of the fix. The Game of Thrones whole-show diagnostic evaluated 73 episodes and reported zero proposals or replacements. This accepts whole-show diagnostic execution in production. Recovery checkpoint 44 is `fernando-1.11.2-x86-tv-episode-provider-failure`.
+
 ## December 16 child merge evaluation diagnostics
 
 - Standalone interactive season and episode scrapes log one evaluation outcome with the candidate count, skip or decision reasons and the replacement count, including zero. Production verified the standalone diagnostics on December 16. Season 3 of The Witcher reported one candidate and zero replacements. A Grain of Truth reported three candidates and zero replacements after IMDb returned an HTTP 202 WAF challenge. The TVDB and TMDb episode identities matched. The whole-show aggregate remains fixture-tested. All 1,842 files matched the production, standard and profile-free copies. Recovery checkpoint 43 is `fernando-1.11.2-x86-tv-child-merge-diagnostics`.

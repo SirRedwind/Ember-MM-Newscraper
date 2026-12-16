@@ -1279,6 +1279,8 @@ Public Class ModulesManager
             Dim applyText = Not previewOnly AndAlso skipEvaluation.Length = 0
             Dim previewSources = If(previewOnly OrElse applyText, New List(Of (Name As String, Priority As Integer, Episode As MediaContainers.EpisodeDetails)), Nothing)
             Dim retrievalFailed As Boolean = False
+            Dim failureAffectsEvaluation As Boolean = False
+            Dim unavailableProviders As Integer
 
             While Not ModulesLoaded
                 Application.DoEvents()
@@ -1311,6 +1313,13 @@ Public Class ModulesManager
                         Return MetadataScrapeOutcome.Cancelled
                     End If
                     retrievalFailed = retrievalFailed OrElse ret.RetrievalFailed
+                    If ret.RetrievalFailed Then
+                        If ret.Result IsNot Nothing OrElse ret.breakChain Then
+                            failureAffectsEvaluation = True
+                        Else
+                            unavailableProviders += 1
+                        End If
+                    End If
 
                     If ret.Result IsNot Nothing Then
                         previewSources?.Add((_externalScraperModule.ProcessorModule.ModuleName, _externalScraperModule.ModuleOrder, ret.Result))
@@ -1357,7 +1366,7 @@ Public Class ModulesManager
                 End If
                 Dim candidateCount = If(previewSources?.Count, ScrapedList.Count)
                 If applyText Then
-                    If retrievalFailed Then
+                    If failureAffectsEvaluation Then
                         skipEvaluation = "skipped-provider-failure"
                     ElseIf candidateCount < 2 Then
                         skipEvaluation = "skipped-insufficient-candidates"
@@ -1369,9 +1378,10 @@ Public Class ModulesManager
                     Return CompleteMetadataScrape("ScrapeData_TVEpisode", 0, retrievalFailed)
                 End If
                 If before IsNot Nothing AndAlso Not If(cancellationPending?.Invoke(), False) Then
-                    TVEpisodeMergePreview.ApplyVerifiedText(before, DBElement.TVEpisode, ScrapeOptions, previewSources)
+                    TVEpisodeMergePreview.ApplyVerifiedText(before, DBElement.TVEpisode, ScrapeOptions, previewSources, unavailableProviders)
                 Else
-                    TVSeasonMergePreview.LogEvaluation("Episode", If(before Is Nothing, skipEvaluation, "skipped-cancelled"), candidateCount)
+                    TVSeasonMergePreview.LogEvaluation("Episode", If(before Is Nothing, skipEvaluation, "skipped-cancelled"), candidateCount,
+                        unavailableProviders:=unavailableProviders)
                 End If
 
                 'create cache paths for Actor Thumbs
