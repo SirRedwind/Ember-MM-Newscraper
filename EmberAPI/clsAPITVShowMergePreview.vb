@@ -9,6 +9,8 @@ Friend NotInheritable Class TVShowMergePreview
     Private Shared ReadOnly logger As Logger = LogManager.GetCurrentClassLogger()
     Private ReadOnly _stored As TVShow
     Private ReadOnly _language As String
+    Private ReadOnly _identity As (IMDb As String, TMDb As Integer, TVDb As Integer)
+    Private ReadOnly _identityConflict As Boolean
     Private ReadOnly _sources As (Name As String, Priority As Integer, Show As TVShow)()
     Private ReadOnly _decisions As New List(Of Decision)
 
@@ -23,6 +25,7 @@ Friend NotInheritable Class TVShowMergePreview
         Public Language As String
         Public Fit As Integer
         Public Value As Sample
+        Public Confirmed As Boolean
     End Structure
 
     Private NotInheritable Class Decision
@@ -34,11 +37,14 @@ Friend NotInheritable Class TVShowMergePreview
         Public Pick As String
         Public Reason As String
         Public Locked As Boolean
+        Public Write As Action(Of TVShow, String)
+        Public Eligible As Boolean
+        Public Derived As Boolean
     End Class
 
     Friend Shared Function TryCapture(stored As TVShow, language As String, options As Structures.ScrapeOptions,
                                       sources As List(Of (Name As String, Priority As Integer, Show As TVShow))) As TVShowMergePreview
-        If sources Is Nothing OrElse Not logger.IsTraceEnabled Then Return Nothing
+        If sources Is Nothing OrElse Not (logger.IsTraceEnabled OrElse Master.eSettings.TVShowScraperApplyVerifiedMerge) Then Return Nothing
         Try
             Return New TVShowMergePreview(stored, language, options, Master.eSettings, sources)
         Catch ex As Exception
@@ -51,12 +57,17 @@ Friend NotInheritable Class TVShowMergePreview
                     sources As List(Of (Name As String, Priority As Integer, Show As TVShow)))
         _stored = stored
         _language = Clean(language)
+        _identity = (If(Regex.IsMatch(If(stored.UniqueIDs.IMDbId, ""), "\Att[0-9]{7,}\z", RegexOptions.IgnoreCase), stored.UniqueIDs.IMDbId, ""),
+            stored.UniqueIDs.TMDbId, stored.UniqueIDs.TVDbId)
         _sources = sources.OrderBy(Function(s) s.Priority).ThenBy(Function(s) s.Name, StringComparer.Ordinal).ToArray()
 
-        Add("Title", Function(show) Text(show.Title), options.bMainTitle, settings.TVScraperShowTitle, settings.TVLockShowTitle)
+        Add("Title", Function(show) Text(show.Title), options.bMainTitle, settings.TVScraperShowTitle, settings.TVLockShowTitle,
+            write:=Sub(show, value) show.Title = value, derived:=settings.TVScraperShowOriginalTitleAsTitle)
         Add("OriginalTitle", Function(show) Text(show.OriginalTitle), options.bMainOriginalTitle, settings.TVScraperShowOriginalTitle, settings.TVLockShowOriginalTitle)
-        Add("Plot", Function(show) Text(show.Plot), options.bMainPlot, settings.TVScraperShowPlot, settings.TVLockShowPlot)
-        Add("Tagline", Function(show) Text(show.Tagline), options.bMainTagline, settings.TVScraperShowTagline, settings.TVLockShowTagline)
+        Add("Plot", Function(show) Text(show.Plot), options.bMainPlot, settings.TVScraperShowPlot, settings.TVLockShowPlot,
+            write:=Sub(show, value) show.Plot = value)
+        Add("Tagline", Function(show) Text(show.Tagline), options.bMainTagline, settings.TVScraperShowTagline, settings.TVLockShowTagline,
+            write:=Sub(show, value) show.Tagline = value)
         Add("Premiered", Function(show) Text(show.Premiered), options.bMainPremiered, settings.TVScraperShowPremiered, settings.TVLockShowPremiered)
         Add("Runtime", Function(show) Text(show.Runtime), options.bMainRuntime, settings.TVScraperShowRuntime, settings.TVLockShowRuntime)
         Add("Status", Function(show) Text(show.Status), options.bMainStatus, settings.TVScraperShowStatus, settings.TVLockShowStatus)
@@ -77,6 +88,8 @@ Friend NotInheritable Class TVShowMergePreview
             Add("id." & Clean(key), Function(show) Text(show.UniqueIDs.Items.FirstOrDefault(Function(id) id.Type = key)?.Value),
                 True, True, False, identity:=True)
         Next
+        _identityConflict = _decisions.Any(Function(d) d.Reason = "id-conflict" AndAlso
+            (d.Field = "id.imdb" OrElse d.Field = "id.tmdb" OrElse d.Field = "id.tvdb"))
         Dim lockRatings = settings.TVLockShowRating AndAlso stored.RatingsSpecified
         For Each ratingType In shows.SelectMany(Function(show) show.Ratings.Items.Select(Function(rating) rating.Type)).
             Where(Function(key) Not String.IsNullOrEmpty(key)).Distinct(StringComparer.Ordinal).OrderBy(Function(key) key, StringComparer.Ordinal)
@@ -103,7 +116,8 @@ Friend NotInheritable Class TVShowMergePreview
     End Sub
 
     Private Sub Add(field As String, read As Func(Of TVShow, Sample), requested As Boolean, enabled As Boolean, locked As Boolean,
-                    Optional identity As Boolean = False, Optional protectGroup As Boolean = False)
+                    Optional identity As Boolean = False, Optional protectGroup As Boolean = False,
+                    Optional write As Action(Of TVShow, String) = Nothing, Optional derived As Boolean = False)
         Dim before = read(_stored)
         Dim candidates = _sources.Select(
             Function(source)
@@ -111,10 +125,10 @@ Friend NotInheritable Class TVShowMergePreview
                 Dim label As String = Nothing
                 If If(source.Show.ScrapedFieldLanguages?.TryGetValue(field, label), False) Then language = Clean(label)
                 Return New Candidate With {.Source = Clean(source.Name) & "@" & source.Priority, .Value = read(source.Show),
-                    .Language = language, .Fit = LanguageFit(language)}
+                    .Language = language, .Fit = LanguageFit(language), .Confirmed = MatchesIdentity(source.Show.UniqueIDs)}
             End Function).Where(Function(candidate) candidate.Value.Count > 0).ToArray()
         Dim decision As New Decision With {.Field = field, .Read = read, .Stored = before, .Candidates = candidates,
-            .Proposed = before, .Pick = "library", .Locked = locked}
+            .Proposed = before, .Pick = "library", .Locked = locked, .Write = write, .Eligible = requested AndAlso enabled, .Derived = derived}
         If locked AndAlso (before.Count > 0 OrElse protectGroup) Then
             decision.Reason = "locked"
         ElseIf Not requested Then
@@ -147,6 +161,58 @@ Friend NotInheritable Class TVShowMergePreview
         _decisions.Add(decision)
     End Sub
 
+    Friend Sub ApplyVerifiedText(actual As TVShow)
+        For Each decision In _decisions.Where(Function(d) d.Write IsNot Nothing)
+            Try
+                Dim replacement = VerifiedReplacement(decision, decision.Read(actual), actual.UniqueIDs)
+                If Not replacement.Choice.HasValue Then Continue For
+                Dim chosen = replacement.Choice.Value
+                decision.Write(actual, chosen.Value.Key)
+                logger.Trace("[TV Show Verified Merge] field={0}; source={1}; reason={2}", decision.Field, chosen.Source, replacement.Reason)
+            Catch ex As ArgumentException
+                logger.Warn("[TV Show Verified Merge] field={0}; invalid text evidence", decision.Field)
+            End Try
+        Next
+    End Sub
+
+    Private Function VerifiedReplacement(decision As Decision, legacy As Sample, actualIds As UniqueidContainer) As (Choice As Candidate?, Reason As String)
+        If decision.Locked Then Return (Nothing, "locked")
+        If Not decision.Eligible Then Return (Nothing, decision.Reason)
+        If decision.Derived Then Return (Nothing, "derived-title")
+        If _identityConflict OrElse Not MatchesIdentity(actualIds) Then Return (Nothing, "identity-uncertain")
+        If legacy.Count = 0 OrElse Same(legacy, decision.Stored) Then Return (Nothing, "keep-library")
+        Dim origins = decision.Candidates.Where(Function(candidate) Same(candidate.Value, legacy)).ToArray()
+        If origins.Length = 0 OrElse origins.Any(Function(origin) Not origin.Confirmed OrElse ReturnedLanguage(origin.Language).Length = 0) Then
+            Return (Nothing, "provider-priority")
+        End If
+        If origins.Select(Function(origin) ReturnedLanguage(origin.Language)).Distinct(StringComparer.OrdinalIgnoreCase).Skip(1).Any() Then
+            Return (Nothing, "ambiguous-language")
+        End If
+
+        For Each candidate In decision.Candidates
+            If Not candidate.Confirmed OrElse candidate.Fit = 0 OrElse Not candidate.Value.Complete OrElse Same(candidate.Value, legacy) Then Continue For
+            If decision.Candidates.Any(Function(other) Same(other.Value, candidate.Value) AndAlso
+                Not String.Equals(ReturnedLanguage(other.Language), ReturnedLanguage(candidate.Language), StringComparison.OrdinalIgnoreCase)) Then Continue For
+            If origins.All(Function(origin) origin.Fit = 0) Then Return (candidate, "language")
+            If decision.Field = "Plot" AndAlso Not legacy.Complete AndAlso origins.All(Function(origin) origin.Fit > 0) AndAlso
+                ExtendsText(legacy.Key, candidate.Value.Key) Then Return (candidate, "completeness")
+        Next
+        Return (Nothing, "provider-priority")
+    End Function
+
+    Private Function MatchesIdentity(ids As UniqueidContainer) As Boolean
+        Dim imdb = ids.IMDbId
+        Dim tmdb = ids.TMDbId
+        Dim tvdb = ids.TVDbId
+        Dim sameIMDb = _identity.IMDb.Length > 0 AndAlso String.Equals(imdb, _identity.IMDb, StringComparison.OrdinalIgnoreCase)
+        Dim sameTMDb = _identity.TMDb > 0 AndAlso tmdb = _identity.TMDb
+        Dim sameTVDb = _identity.TVDb > 0 AndAlso tvdb = _identity.TVDb
+        Return (sameIMDb OrElse sameTMDb OrElse sameTVDb) AndAlso
+            (_identity.IMDb.Length = 0 OrElse String.IsNullOrEmpty(imdb) OrElse sameIMDb) AndAlso
+            (_identity.TMDb <= 0 OrElse tmdb <= 0 OrElse sameTMDb) AndAlso
+            (_identity.TVDb <= 0 OrElse tvdb <= 0 OrElse sameTVDb)
+    End Function
+
     Friend Sub LogComparison(actual As TVShow)
         Try
             Dim details = Describe(actual)
@@ -172,8 +238,17 @@ Friend NotInheritable Class TVShowMergePreview
                     Select(Function(candidate) candidate.Source)
                 If Same(decision.Stored, legacy) AndAlso legacy.Count > 0 Then known = known.Prepend("library")
                 Dim sources = String.Join(",", known)
-                Dim comparison = If(Same(decision.Proposed, legacy), "same",
-                    If(String.Equals(Normalized(decision.Proposed.Key), Normalized(legacy.Key), StringComparison.OrdinalIgnoreCase), "normalized", "different"))
+                Dim proposed = decision.Proposed
+                Dim pick = decision.Pick
+                Dim reason = decision.Reason
+                If decision.Write IsNot Nothing Then
+                    Dim replacement = VerifiedReplacement(decision, legacy, actual.UniqueIDs)
+                    proposed = If(replacement.Choice?.Value, legacy)
+                    pick = If(replacement.Choice?.Source, If(sources.Length > 0, sources, "legacy"))
+                    reason = replacement.Reason
+                End If
+                Dim comparison = If(Same(proposed, legacy), "same",
+                    If(String.Equals(Normalized(proposed.Key), Normalized(legacy.Key), StringComparison.OrdinalIgnoreCase), "normalized", "different"))
                 If decision.Field = "rating.source.default" AndAlso decision.Proposed.Count > 0 AndAlso legacy.Count = 0 Then
                     comparison = "legacy-rating-artifact"
                 End If
@@ -182,16 +257,19 @@ Friend NotInheritable Class TVShowMergePreview
                 Return String.Format(CultureInfo.InvariantCulture,
                     "field={0}; lock={1}; legacy={2}; proposed={3}; reason={4}; comparison={5}; candidates={6}",
                     decision.Field, decision.Locked, If(sources.Length > 0, sources, If(legacy.Count = 0, "empty", "unattributed")),
-                    decision.Pick, decision.Reason, comparison, String.Join(",", decision.Candidates.Select(
+                    pick, reason, comparison, String.Join(",", decision.Candidates.Select(
                         Function(c) String.Format(CultureInfo.InvariantCulture, "{0}[{1};size={2};complete={3}]", c.Source, c.Language, c.Value.Count, c.Value.Complete)))) & defaults
             End Function).ToArray()
     End Function
 
     Private Function LanguageFit(label As String) As Integer
-        If Not label.StartsWith("returned:", StringComparison.Ordinal) OrElse _language = "unknown" Then Return 0
-        Dim locale = label.Substring("returned:".Length)
-        If String.Equals(locale, _language, StringComparison.OrdinalIgnoreCase) Then Return 2
-        Return If(String.Equals(locale.Split("-"c)(0), _language.Split("-"c)(0), StringComparison.OrdinalIgnoreCase), 1, 0)
+        Dim language = ReturnedLanguage(label)
+        Return If(language.Length > 0 AndAlso String.Equals(language, _language.Split("-"c)(0), StringComparison.OrdinalIgnoreCase), 1, 0)
+    End Function
+
+    Private Shared Function ReturnedLanguage(label As String) As String
+        Dim match = Regex.Match(label, "\Areturned:([a-z]{2,3})(?:-[a-zA-Z0-9]{2,8})*\z", RegexOptions.IgnoreCase)
+        Return If(match.Success, match.Groups(1).Value, "")
     End Function
 
     Private Shared Function Rating(value As RatingDetails) As Sample
@@ -219,7 +297,7 @@ Friend NotInheritable Class TVShowMergePreview
     Private Shared Function ExtendsText(truncated As String, candidate As String) As Boolean
         Dim prefix = Normalized(truncated.TrimEnd("."c, "…"c).TrimEnd())
         Dim full = Normalized(candidate)
-        Return prefix.Length > 0 AndAlso full.Length > prefix.Length AndAlso full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) AndAlso
+        Return prefix.Split(" "c).Length >= 4 AndAlso full.Length > prefix.Length AndAlso full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) AndAlso
             Not (Char.IsLetterOrDigit(prefix(prefix.Length - 1)) AndAlso Char.IsLetterOrDigit(full(prefix.Length))) AndAlso
             full.Skip(prefix.Length).Any(Function(c) Char.IsLetterOrDigit(c))
     End Function

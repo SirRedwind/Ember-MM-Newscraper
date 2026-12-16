@@ -77,6 +77,10 @@ static class TMDbInitialization
             Check("shared title stays unknown", ambiguous.ScrapedFieldLanguages["Title"], "unknown");
             Check("Brazilian plot retains its verified locale", ambiguous.ScrapedFieldLanguages["Plot"], "returned:pt-BR");
             Master.eSettings.TVShowScraperMergePreview = false;
+            Master.eSettings.TVShowScraperApplyVerifiedMerge = true;
+            var applyOnly = capability.PrepareConfirmedTVShowFetch(ids, "es-ES", fields, () => false)().Result;
+            Check("Stage 2 independently gets language evidence", applyOnly.ScrapedFieldLanguages["Title"], "returned:es-ES");
+            Master.eSettings.TVShowScraperApplyVerifiedMerge = false;
 
             var serial = RunTV(module, server, fields, false, 42);
             var parallel = RunTV(module, server, fields, true, 42);

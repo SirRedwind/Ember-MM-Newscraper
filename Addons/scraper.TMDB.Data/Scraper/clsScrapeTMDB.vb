@@ -1226,7 +1226,7 @@ Public Class Scraper
         If showId = -1 Then Return Nothing
         If bwTMDB.CancellationPending Then Return Nothing
 
-        Dim evidence = Master.eSettings.TVShowScraperMergePreview AndAlso scrapeModifiers.MainNFO AndAlso
+        Dim evidence = (Master.eSettings.TVShowScraperMergePreview OrElse Master.eSettings.TVShowScraperApplyVerifiedMerge) AndAlso scrapeModifiers.MainNFO AndAlso
             Not scrapeModifiers.withSeasons AndAlso Not scrapeModifiers.withEpisodes
         Dim methods = ShowMethods(filteredOptions, evidence)
         Dim Result As TMDbLib.Objects.TvShows.TvShow = ResolveRequest(Function(token) TvShowLookup.GetAsync(TVClient, showId, methods, identity, token, TVLanguage), String.Format("GetInfo_TVShow: tmdbID={0}, Language={1}", showId, TVLanguage))
@@ -1251,7 +1251,7 @@ Public Class Scraper
     Friend Function GetConfirmedTVShow(identity As MediaContainers.UniqueidContainer, options As Structures.ScrapeOptions,
                                        recoverSerial As Boolean) As (Show As MediaContainers.TVShow, Missing As Boolean)
         Dim showId = identity.TMDbId
-        Dim evidence = Master.eSettings.TVShowScraperMergePreview
+        Dim evidence = Master.eSettings.TVShowScraperMergePreview OrElse Master.eSettings.TVShowScraperApplyVerifiedMerge
         Dim methods = ShowMethods(options, evidence)
         Dim language = TVLanguage
         Dim client = TVClient

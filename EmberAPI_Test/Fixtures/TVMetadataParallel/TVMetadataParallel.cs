@@ -32,8 +32,11 @@ static class TVMetadataParallel
         using (var reader = new StringReader("<Settings />"))
         {
             var settings = (Settings)serializer.Deserialize(reader);
-            Check(!settings.TVScraperParallel && !settings.TVShowScraperMergePreview, "existing profile defaults off");
+            Check(!settings.TVScraperParallel && !settings.TVShowScraperMergePreview && !settings.TVShowScraperApplyVerifiedMerge,
+                "existing profile defaults off");
         }
+        using (var reader = new StringReader("<Settings><TVShowScraperMergePreview>true</TVShowScraperMergePreview><TVShowScraperApplyVerifiedMerge>true</TVShowScraperApplyVerifiedMerge></Settings>"))
+            Check(((Settings)serializer.Deserialize(reader)).TVShowScraperApplyVerifiedMerge, "Stage 2 has its own setting");
         using (var writer = new StringWriter())
         {
             serializer.Serialize(writer, new Settings { TVScraperParallel = true, TVShowScraperMergePreview = true });
@@ -96,29 +99,37 @@ static class TVMetadataParallel
         item.Seasons.Add(new Item(Enums.ContentType.TVSeason) { TVSeason = new SeasonDetails { Season = -1 } });
         item.TVShow.UniqueIDs.TMDbId = 42;
         item.TVShow.Ratings.Items.Add(new RatingDetails { Type = "default", Value = 2, Max = 10, Votes = 2 });
-        var first = new TVShow { Title = "English title", Plot = "Truncated plot...", Tagline = "Provider tagline" };
+        var first = new TVShow { Title = "English title", Plot = "Uma pessoa encontra carta...", Tagline = "Provider tagline" };
         first.UniqueIDs.TMDbId = 42;
         first.ScrapedFieldLanguages = new Dictionary<string, string> { {"Title", "returned:en-US"}, {"Plot", "returned:pt-BR"} };
         first.Ratings.Add(new RatingDetails { Type = "imdb", Value = 7.3, Max = 10, Votes = 24 });
-        var second = new TVShow { Title = "Titulo brasileiro", Plot = "Truncated plot that continues.", Tagline = "Outro texto" };
-        second.UniqueIDs.TMDbId = 99;
+        var second = new TVShow { Title = "Titulo brasileiro", Plot = "Uma pessoa encontra carta e procura a familia.", Tagline = "Outro texto" };
+        second.UniqueIDs.TMDbId = 42;
         second.ScrapedFieldLanguages = new Dictionary<string, string> { {"Title", "returned:pt-BR"}, {"Plot", "returned:pt-BR"} };
         second.Ratings.Add(new RatingDetails { Type = "imdb", Value = 8, Max = 10, Votes = 10 });
         var fields = new Structures.ScrapeOptions { bMainTitle = true, bMainPlot = true, bMainTagline = true, bMainRating = true };
         var sources = new List<(string, int, TVShow)> { ("ProviderB", 2, second), ("ProviderA", 1, first) };
         var type = typeof(NFO).Assembly.GetType("EmberAPI.TVShowMergePreview");
         var capture = type.GetMethod("TryCapture", BindingFlags.Static | BindingFlags.NonPublic);
+        var conflicted = (TVShow)second.CloneDeep();
+        conflicted.UniqueIDs.TMDbId = 99;
+        var conflict = capture.Invoke(null, new object[] { item.TVShow, "pt-BR", fields,
+            new List<(string, int, TVShow)> { ("ProviderA", 1, first), ("ProviderB", 2, conflicted) } });
+        var conflictItem = (Item)item.CloneDeep();
+        var conflictMerged = NFO.MergeDataScraperResults_TV(conflictItem, new List<TVShow> { first, conflicted }, Enums.ScrapeType.SingleScrape, fields, false).TVShow;
+        var conflictDetails = (string[])type.GetMethod("Describe", PrivateInstance).Invoke(conflict, new object[] { conflictMerged });
+        Check(conflictDetails.Any(line => line.Contains("field=id.tmdb;") && line.Contains("reason=id-conflict; comparison=different")), "conflicting ID proposal retains the stored identity");
+        Check(conflictDetails.Any(line => line.Contains("field=Title;") && line.Contains("reason=identity-uncertain; comparison=same")), "conflict suppresses text proposals");
         var preview = capture.Invoke(null, new object[] { item.TVShow, "pt-BR", fields, sources });
         var merged = NFO.MergeDataScraperResults_TV(item, new List<TVShow> { first, second }, Enums.ScrapeType.SingleScrape, fields, false).TVShow;
         var details = (string[])type.GetMethod("Describe", PrivateInstance).Invoke(preview, new object[] { merged });
         Check(details.Any(line => line.Contains("field=Title;") && line.Contains("legacy=ProviderA@1; proposed=ProviderB@2; reason=language; comparison=different")), "verified locale proposal differs from legacy priority");
         Check(details.Any(line => line.Contains("field=Plot;") && line.Contains("reason=completeness")), "truncation is logged as completeness evidence");
         Check(details.Any(line => line.Contains("field=Tagline; lock=True") && line.Contains("reason=locked; comparison=same")), "field lock records a matching decision");
-        Check(details.Any(line => line.Contains("field=id.tmdb;") && line.Contains("reason=id-conflict; comparison=different")), "conflicting ID proposal retains the stored identity");
         Check(details.Any(line => line.Contains("field=rating.default;") && line.Contains("legacy-default=imdb; proposed-default=imdb")), "effective rating default is compared separately");
         Check(details.Any(line => line.Contains("field=rating.source.default;") && line.Contains("comparison=legacy-rating-artifact;")), "legacy rating aliases have a separate decision");
         Check(details.Any(line => line.Contains("field=rating.imdb;") && line.Contains("legacy=ProviderB@2; proposed=ProviderA@1")), "same-source ratings distinguish legacy and proposed priority");
-        Check(merged.Title == "English title" && merged.Tagline == "Stored tagline" && merged.UniqueIDs.TMDbId == 99, "diagnostic proposals leave existing values alone");
+        Check(merged.Title == "English title" && merged.Tagline == "Stored tagline" && merged.UniqueIDs.TMDbId == 42, "diagnostic proposals leave existing values alone");
         Check(details.All(line => !line.Contains("English title") && !line.Contains("Titulo brasileiro")), "preview logs no raw field text");
         var xml = new System.Xml.Serialization.XmlSerializer(typeof(TVShow));
         using (var writer = new StringWriter())

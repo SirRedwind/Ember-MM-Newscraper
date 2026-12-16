@@ -341,7 +341,7 @@ Namespace TVDBs
             If bwTVDB.CancellationPending Then Return Nothing
 
             token.ThrowIfCancellationRequested()
-            If Master.eSettings.TVShowScraperMergePreview AndAlso ScrapeModifiers.MainNFO AndAlso
+            If (Master.eSettings.TVShowScraperMergePreview OrElse Master.eSettings.TVShowScraperApplyVerifiedMerge) AndAlso ScrapeModifiers.MainNFO AndAlso
                 Not ScrapeModifiers.withSeasons AndAlso Not ScrapeModifiers.withEpisodes Then
                 nTVShow.ScrapedFieldLanguages = New Dictionary(Of String, String) From {
                     {"Title", If(String.IsNullOrWhiteSpace(recordLanguage), "unknown", "record:" & recordLanguage)},
