@@ -55,8 +55,7 @@ Friend NotInheritable Class TVEpisodeMergePreview
             Dim changes As New List(Of (Field As String, Value As String, Provider As String, Reason As String))
             Evaluate(stored, actual, options, Master.eSettings, sources, Sub(field, value, provider, reason) changes.Add((field, value, provider, reason)), evaluation)
             For Each change In changes
-                If change.Field = "Title" Then actual.Title = change.Value
-                If change.Field = "Plot" Then actual.Plot = change.Value
+                SetVerifiedText(actual, change.Field, change.Value)
                 logger.Trace("[TV Episode Verified Merge] field={0}; source={1}; reason={2}", change.Field, change.Provider, change.Reason)
             Next
             TVSeasonMergePreview.LogEvaluation("Episode", evaluation.Status, sources.Count, changes.Count, evaluation.FormatReasons(), unavailableProviders)
@@ -64,6 +63,15 @@ Friend NotInheritable Class TVEpisodeMergePreview
             TVSeasonMergePreview.LogEvaluation("Episode", "failed", sources.Count, unavailableProviders:=unavailableProviders)
             logger.Warn("[TV Episode Verified Merge] Evaluation failed: {0}", ex.GetType().Name)
         End Try
+    End Sub
+
+    Private Shared Sub SetVerifiedText(episode As EpisodeDetails, field As String, value As String)
+        Select Case field
+            Case "Title"
+                episode.Title = value
+            Case "Plot"
+                episode.Plot = value
+        End Select
     End Sub
 
     Private Shared Function Evaluate(stored As Database.DBElement, actual As EpisodeDetails, options As Structures.ScrapeOptions,
@@ -167,15 +175,20 @@ Friend NotInheritable Class TVEpisodeMergePreview
         Return "unmapped"
     End Function
 
-    Friend NotInheritable Class WholeShowDiagnostics
+    Friend NotInheritable Class WholeShowEvaluation
         Private ReadOnly _libraryShow As New TVShow()
         Private ReadOnly _catalog As New Dictionary(Of EpisodeDetails, (Name As String, Priority As Integer, Parent As UniqueidContainer))
         Private ReadOnly _totals As New TVSeasonMergePreview.TextEvaluation
+        Private ReadOnly _apply As Boolean
+        Private ReadOnly _cancellationPending As Func(Of Boolean)
+        Private ReadOnly _pending As New List(Of (Episode As EpisodeDetails, Field As String, Value As String))
         Private _evaluated As Integer
         Private _skipped As Integer
         Private _proposals As Integer
 
-        Friend Sub New(stored As TVShow, sources As List(Of TVShow))
+        Friend Sub New(stored As TVShow, sources As List(Of TVShow), apply As Boolean, cancellationPending As Func(Of Boolean))
+            _apply = apply
+            _cancellationPending = cancellationPending
             _libraryShow.UniqueIDs.AddRange(stored.UniqueIDs)
             For index = 0 To sources.Count - 1
                 Dim show = sources(index)
@@ -186,7 +199,7 @@ Friend NotInheritable Class TVEpisodeMergePreview
         End Sub
 
         Friend Function Capture(item As Database.DBElement) As Database.DBElement
-            If Not item.FilenameSpecified Then Return Nothing
+            If Not item.FilenameSpecified OrElse If(_cancellationPending?.Invoke(), False) Then Return Nothing
             Dim episode = item.TVEpisode
             If Not HasScopedId(_libraryShow.UniqueIDs) OrElse Not HasScopedId(episode.UniqueIDs) Then
                 Skip("unconfirmed-library-identity")
@@ -210,7 +223,13 @@ Friend NotInheritable Class TVEpisodeMergePreview
                 End If
                 Dim sources = candidates.Select(Function(episode) (_catalog(episode).Name, _catalog(episode).Priority, episode)).ToList()
                 Dim evaluation As New TVSeasonMergePreview.TextEvaluation
-                Evaluate(stored, actual, options, Master.eSettings, sources, Nothing, evaluation,
+                Dim proposals As List(Of (Episode As EpisodeDetails, Field As String, Value As String)) = Nothing
+                Dim propose As Action(Of String, String, String, String) = Nothing
+                If _apply Then
+                    proposals = New List(Of (Episode As EpisodeDetails, Field As String, Value As String))
+                    propose = Sub(field, value, provider, reason) proposals.Add((actual, field, value))
+                End If
+                Evaluate(stored, actual, options, Master.eSettings, sources, propose, evaluation,
                          Function(episode) _catalog(episode).Parent, uniqueCatalogDate)
                 If evaluation.Status <> "evaluated" Then
                     Skip(evaluation.Status)
@@ -223,6 +242,7 @@ Friend NotInheritable Class TVEpisodeMergePreview
                     _totals.Reasons(entry.Key) = total + entry.Value
                     If entry.Key = "language" OrElse entry.Key = "completeness" Then _proposals += entry.Value
                 Next
+                If proposals IsNot Nothing Then _pending.AddRange(proposals)
             Catch ex As Exception
                 Skip("failed-" & ex.GetType().Name)
             End Try
@@ -233,9 +253,27 @@ Friend NotInheritable Class TVEpisodeMergePreview
             _totals.Record("Title", reason)
         End Sub
 
-        Friend Sub LogSummary()
-            logger.Trace("[TV Whole-Show Episode Merge Preview] evaluated={0}; skipped={1}; proposals={2}; replacements=0; reasons={3}",
-                _evaluated, _skipped, _proposals, _totals.FormatReasons())
+        Friend Sub Complete(actualShow As TVShow)
+            If Not _apply Then
+                logger.Trace("[TV Whole-Show Episode Merge Preview] evaluated={0}; skipped={1}; proposals={2}; replacements=0; reasons={3}",
+                    _evaluated, _skipped, _proposals, _totals.FormatReasons())
+                Return
+            End If
+
+            Dim outcome = "evaluated"
+            Dim replacements As Integer
+            If If(_cancellationPending?.Invoke(), False) Then
+                outcome = "skipped-cancelled"
+            ElseIf NFO.TVChildIdEvidence(_libraryShow.UniqueIDs, actualShow.UniqueIDs) <> "id-match" Then
+                outcome = "skipped-merged-show-identity"
+            Else
+                For Each change In _pending
+                    SetVerifiedText(change.Episode, change.Field, change.Value)
+                Next
+                replacements = _pending.Count
+            End If
+            logger.Trace("[TV Whole-Show Episode Merge Evaluation] result={0}; evaluated={1}; skipped={2}; proposals={3}; replacements={4}; reasons={5}",
+                outcome, _evaluated, _skipped, _proposals, replacements, _totals.FormatReasons())
         End Sub
     End Class
 End Class

@@ -4,6 +4,11 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## December 16 verified episode text merging in whole-show scrapes
+
+- **Apply verified season and episode text merges** also applies to episode text in whole-show metadata scrapes. The existing evaluator requires confirmed parent and episode identities, respects locks and provider priority, and keeps legacy text when language or completeness evidence is uncertain. Missing episodes follow the legacy path. Proposals are applied in memory after the serial merge and before the existing database and NFO save flow. No new requests or settings were added.
+- The isolated x86 fixture passed 29 targeted checks covering actual text replacement, lock preservation, missing episodes, identity and language conflicts, cancellation and normal serialized SQLite and episode NFO persistence. All 1,842 files matched by SHA-256 across production, standard Release x86 and the preserved profile-free copy. Production accepted the standalone and whole-show evaluation paths on December 16. At 11:49, Shaerrawedd evaluated three candidates despite one unavailable provider and retained both legacy text fields. The Game of Thrones whole-show scrape evaluated 73 episodes and kept all 146 legacy text decisions, with no skips, proposals or replacements. Positive replacements and persistence remain fixture-tested. Recovery checkpoint 45 is `fernando-1.11.2-x86-tv-whole-episode-merge`.
+
 ## December 16 isolated episode provider failures
 
 - IMDb returned an HTTP 202 WAF challenge for *A Grain of Truth*. The deployed episode evaluator skipped three returned candidates because of the global failure flag, although TVDB and TMDb matched the episode.

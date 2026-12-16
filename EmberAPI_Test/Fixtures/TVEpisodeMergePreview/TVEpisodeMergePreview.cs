@@ -46,6 +46,12 @@ static class TVEpisodeMergePreview
             Check(Path.GetFullPath(item.Filename) == Path.Combine(root, "media", "fixture.mkv"), "disposable episode path");
             item.IsOnline = true;
             item.Language = "pt-BR";
+            if (args.Contains("--apply-whole-show"))
+            {
+                VerifyWholeShowApplication(item);
+                Console.WriteLine("{0} targeted whole-show application assertions passed.", checks);
+                return;
+            }
             if (args.Contains("--provider-failure"))
             {
                 VerifyProviderFailure(item);
@@ -75,6 +81,102 @@ static class TVEpisodeMergePreview
             ModulesManager.Instance.externalScrapersModules_Data_TV.Clear();
             Master.DB.Close_MyVideos();
         }
+    }
+
+    static void VerifyWholeShowApplication(Item original)
+    {
+        const string earlier = "English title";
+        const string preferred = "Titulo brasileiro";
+        var library = Master.DB.Load_TVShow_Full(original.ShowID);
+        library.IsOnline = true;
+        library.Language = "pt-BR";
+        var missing = library.Episodes.Single(e => e.ID == 633753);
+        Check(!missing.FilenameSpecified && !missing.FilenameIDSpecified, "isolated missing episode");
+        var root = Path.GetFullPath(library.ShowPath);
+        Check(library.Episodes.Where(e => e.FilenameSpecified).All(e => Path.GetDirectoryName(Path.GetFullPath(e.Filename)) == root.TrimEnd(Path.DirectorySeparatorChar)),
+            "all file-backed episodes are disposable");
+
+        var first = new Probe();
+        var second = new Probe();
+        var manager = new ModulesManager();
+        manager.externalScrapersModules_Data_TV.AddRange(new[]
+        {
+            new ModulesManager._externalScraperModuleClass_Data_TV { ProcessorModule = second, ModuleOrder = 2 },
+            new ModulesManager._externalScraperModuleClass_Data_TV { ProcessorModule = first, ModuleOrder = 1 }
+        });
+        Master.eSettings.TVLockEpisodeRating = true;
+
+        TVShow Source(string title, string plot, string language, bool uncertain, bool wrongParent)
+        {
+            var source = new TVShow { Scrapersource = language };
+            source.UniqueIDs.AddRange(library.TVShow.UniqueIDs);
+            var fileEpisode = Candidate(original, title, plot, uncertain ? "requested:pt-BR" : "returned:" + language,
+                uncertain ? "requested:pt-BR" : "returned:pt-BR");
+            fileEpisode.ScrapedParentIds = wrongParent ? new UniqueidContainer(Enums.ContentType.TVShow) { TMDbId = 99 } : null;
+            var absentEpisode = Candidate(missing, title, plot, "returned:" + language, "returned:pt-BR");
+            absentEpisode.Aired = missing.TVEpisode.Aired;
+            absentEpisode.ScrapedParentIds = null;
+            source.KnownEpisodes.AddRange(new[] { fileEpisode, absentEpisode });
+            return source;
+        }
+
+        Item Merge(bool apply, bool locked = false, bool uncertain = false, bool wrongParent = false, bool cancel = false)
+        {
+            Master.eSettings.TVChildScraperApplyVerifiedMerge = apply;
+            Master.eSettings.TVLockEpisodePlot = locked;
+            Master.eSettings.TVLockEpisodeTitle = locked;
+            first.ShowValue = Source(earlier, ShortPlot, "en", false, false);
+            second.ShowValue = Source(preferred, FullPlot, "pt-BR", uncertain, wrongParent);
+            var show = Clone(library);
+            var modifiers = new Structures.ScrapeModifiers { MainNFO = true, EpisodeNFO = true, withEpisodes = true };
+            var firstBefore = first.ShowCalls;
+            var secondBefore = second.ShowCalls;
+            var fields = Fields;
+            Trace.Logs.Clear();
+            var outcome = manager.ScrapeData_TVShowWithOutcome(ref show, ref modifiers, Enums.ScrapeType.SingleScrape, fields, false,
+                () => cancel && second.ShowCalls > secondBefore);
+            Check(outcome == (cancel ? Outcome.Cancelled : Outcome.Success), "whole-show outcome");
+            Check(first.ShowCalls == firstBefore + 1 && second.ShowCalls == secondBefore + 1 &&
+                first.EpisodeCalls == 0 && second.EpisodeCalls == 0, "only the configured whole-show requests run");
+            return show;
+        }
+
+        EpisodeDetails FileEpisode(Item show) => show.Episodes.Single(e => e.ID == original.ID).TVEpisode;
+        var baseline = Merge(false);
+        Check(FileEpisode(baseline).Title == earlier && FileEpisode(baseline).Plot == ShortPlot, "opt-out follows legacy");
+        var accepted = Merge(true);
+        Check(FileEpisode(accepted).Title == preferred && FileEpisode(accepted).Plot == FullPlot, "verified language and completeness apply in whole-show mode");
+        Check(Trace.Logs.Any(line => line.StartsWith("[TV Whole-Show Episode Merge Evaluation]") && line.Contains("proposals=2; replacements=2")), "one aggregate reports applied text");
+        var legacyMissing = baseline.Episodes.Single(e => e.ID == missing.ID);
+        var savedMissing = accepted.Episodes.Single(e => e.ID == missing.ID);
+        Check(!savedMissing.FilenameSpecified && savedMissing.TVEpisode.Title == legacyMissing.TVEpisode.Title &&
+            savedMissing.TVEpisode.Plot == legacyMissing.TVEpisode.Plot, "missing row follows legacy");
+        var lockedEpisode = FileEpisode(Merge(true, locked: true));
+        Check(lockedEpisode.Title == original.TVEpisode.Title && lockedEpisode.Plot == original.TVEpisode.Plot, "both text locks preserve stored values");
+        foreach (var episode in new[] { FileEpisode(Merge(true, uncertain: true)), FileEpisode(Merge(true, wrongParent: true)) })
+            Check(episode.Title == earlier && episode.Plot == ShortPlot, "uncertain language or conflicting parent retains legacy text");
+        var cancelled = FileEpisode(Merge(true, cancel: true));
+        Check(cancelled.Title == original.TVEpisode.Title && cancelled.Plot == original.TVEpisode.Plot, "cancelled whole-show operation keeps stored text");
+
+        Master.eSettings.TVUseFrodo = true;
+        Master.eSettings.TVShowNFOFrodo = true;
+        Master.eSettings.TVEpisodeNFOFrodo = true;
+        Master.DB.Save_TVShow(ref accepted, false, true, false, true);
+        var reloaded = Master.DB.Load_TVEpisode(original.ID, true);
+        var reloadedMissing = Master.DB.Load_TVEpisode(missing.ID, true);
+        Check(reloaded.TVEpisode.Title == preferred && reloaded.TVEpisode.Plot == FullPlot &&
+            reloaded.TVEpisode.UniqueIDs.TMDbId == original.TVEpisode.UniqueIDs.TMDbId &&
+            reloaded.TVEpisode.UniqueIDs.TVDbId == original.TVEpisode.UniqueIDs.TVDbId &&
+            reloaded.TVEpisode.Season == original.TVEpisode.Season && reloaded.TVEpisode.Episode == original.TVEpisode.Episode,
+            "serial show save persists text and retains the file-backed identity");
+        Check(!reloadedMissing.FilenameSpecified && !reloadedMissing.FilenameIDSpecified &&
+            reloadedMissing.TVEpisode.Title == legacyMissing.TVEpisode.Title && reloadedMissing.TVEpisode.Plot == legacyMissing.TVEpisode.Plot,
+            "serial show save retains the missing row and legacy text");
+        string Ratings(EpisodeDetails episode) => string.Join("|", episode.Ratings.Items.Select(r => $"{r.Type}:{r.Value}:{r.Max}:{r.Votes}:{r.IsDefault}"));
+        Check(Ratings(reloaded.TVEpisode) == Ratings(original.TVEpisode), "episode ratings survive serial persistence");
+        var nfo = XDocument.Load(Path.ChangeExtension(original.Filename, ".nfo"));
+        Check(nfo.Descendants("title").Any(x => x.Value == preferred) && nfo.Descendants("plot").Any(x => x.Value == FullPlot),
+            "serial show save updates the disposable episode NFO");
     }
 
     static void VerifyProviderFailure(Item original)
@@ -509,14 +611,21 @@ static class TVEpisodeMergePreview
     {
         public Result Value;
         public SeasonDetails Season;
+        public TVShow ShowValue;
+        public int ShowCalls;
+        public int EpisodeCalls;
         public string ModuleName => "Probe";
         public string ModuleVersion => "1";
         public bool ScraperEnabled { get; set; } = true;
-        public Result Scraper_TVEpisode(ref Item item, Structures.ScrapeOptions fields) => Value;
+        public Result Scraper_TVEpisode(ref Item item, Structures.ScrapeOptions fields) { EpisodeCalls++; return Value; }
         public Interfaces.ModuleResult_Data_TVSeason Scraper_TVSeason(ref Item item, Structures.ScrapeOptions fields) =>
             new Interfaces.ModuleResult_Data_TVSeason { Result = Season };
         public Interfaces.ModuleResult_Data_TVShow Scraper_TVShow(ref Item item, ref Structures.ScrapeModifiers modifiers,
-            ref Enums.ScrapeType type, ref Structures.ScrapeOptions fields) => default;
+            ref Enums.ScrapeType type, ref Structures.ScrapeOptions fields)
+        {
+            ShowCalls++;
+            return new Interfaces.ModuleResult_Data_TVShow { Result = ShowValue };
+        }
         public event Interfaces.ScraperModule_Data_TV.ModuleSettingsChangedEventHandler ModuleSettingsChanged { add { } remove { } }
         public event Interfaces.ScraperModule_Data_TV.ScraperEventEventHandler ScraperEvent { add { } remove { } }
         public event Interfaces.ScraperModule_Data_TV.ScraperSetupChangedEventHandler ScraperSetupChanged { add { } remove { } }

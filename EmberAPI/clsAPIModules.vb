@@ -1567,6 +1567,7 @@ Public Class ModulesManager
             Dim ret As Interfaces.ModuleResult_Data_TVShow
             Dim ScrapedList As New List(Of MediaContainers.TVShow)
             Dim retrievalFailed As Boolean = False
+            Dim failureAffectsEpisodeText As Boolean
             Dim confirmedShowOnly = cancellationPending IsNot Nothing AndAlso ScrapeModifiers.MainNFO AndAlso
                 Not ScrapeModifiers.DoSearch AndAlso Not ScrapeModifiers.withEpisodes AndAlso Not ScrapeModifiers.withSeasons
             Dim parallelShow = confirmedShowOnly AndAlso Master.eSettings.TVScraperParallel AndAlso
@@ -1650,6 +1651,8 @@ Public Class ModulesManager
                         If ret.Cancelled OrElse cancellationPending() Then Return MetadataScrapeOutcome.Cancelled
                     End If
                     retrievalFailed = retrievalFailed OrElse ret.RetrievalFailed
+                    failureAffectsEpisodeText = failureAffectsEpisodeText OrElse
+                        (ret.RetrievalFailed AndAlso (ret.Result IsNot Nothing OrElse ret.breakChain))
 
                     If ret.Result IsNot Nothing Then
                         ScrapedList.Add(ret.Result)
@@ -1673,7 +1676,10 @@ Public Class ModulesManager
 
                 'Merge scraperresults considering global datascraper settings
                 Dim preview = TVShowMergePreview.TryCapture(DBElement.TVShow, DBElement.Language, ScrapeOptions, previewSources)
-                DBElement = NFO.MergeDataScraperResults_TV(DBElement, ScrapedList, ScrapeType, ScrapeOptions, ScrapeModifiers.withEpisodes)
+                Dim allowEpisodeText = ScrapeModifiers.EpisodeNFO AndAlso Not ScrapeModifiers.DoSearch AndAlso Not failureAffectsEpisodeText
+                DBElement = NFO.MergeDataScraperResults_TV(DBElement, ScrapedList, ScrapeType, ScrapeOptions, ScrapeModifiers.withEpisodes,
+                    allowEpisodeText, cancellationPending)
+                If ScrapeModifiers.withEpisodes AndAlso If(cancellationPending?.Invoke(), False) Then Return MetadataScrapeOutcome.Cancelled
                 If useMergePreview Then preview?.LogComparison(DBElement.TVShow)
                 If applyVerifiedMerge AndAlso Not retrievalFailed AndAlso Not If(cancellationPending?.Invoke(), False) Then
                     preview?.ApplyVerifiedText(DBElement.TVShow)
