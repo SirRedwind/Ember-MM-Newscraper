@@ -47,7 +47,7 @@ The current local release line is **1.11.2 x86 / .NET Framework 4.8**. The [deve
 1. **Improve each metadata provider independently.** Prioritize unresolved provider failures. Verify live endpoints and field coverage, measure request counts and elapsed time, and exercise timeouts, cancellation, and fallback before accepting performance changes.
 2. **Verify metadata protection and provider priority.** Compare each provider's isolated results and merged results for confirmed IDs, missing fields, localized text, and existing or locked values. Use the existing save path for production acceptance.
 3. **Validate the automatic TV scheduling UI in production.** Checkpoint 35 preserves the verified Stage 1 deployment and isolated live acceptance of OMDb and Trakt overlap, saved rating equivalence, locks and cancellation. Production UI validation remains pending.
-4. **Validate the standalone episode preview and completion feedback in production.** Checkpoint 40 records three successful season previews on confirmed IDs. The new episode preview passed isolated worker and provider regression tests. Verify the status messages and representative aired, DVD, absolute and air-date libraries before considering text application.
+4. **Validate the shared season and standalone episode text opt-in.** Checkpoint 41 records verified preview deployment and matching aired episode and season decisions. Checkpoint 42 records verified deployment and isolated live acceptance of legacy fallback, locks and persistence. Positive text replacement remains fixture-tested. Production UI validation and alternate-ordering verification remain pending.
 
 ## Deferred
 
@@ -57,6 +57,6 @@ The current local release line is **1.11.2 x86 / .NET Framework 4.8**. The [deve
 - Production accepted the opt-in TMDb/OFDb pair's execution and timing with all six movie data providers enabled. Recovery checkpoint 30 preserves the verified deployment. Equivalence and cancellation during retrieval were verified in x86 fixtures. Intelligent merging remains deferred.
 - Production accepted automatic movie metadata scheduling with all six data providers enabled. Recovery checkpoint 31 preserves the verified deployment. Serial metadata equivalence and failure handling were verified in fixtures.
 - Checkpoint 33 preserves the production-accepted diagnostic preview, including normalization and rating designation. Extend verified movie text merging to other fields only after establishing field-specific evidence and save behavior.
-- Applying intelligent season and episode decisions and parallel child retrieval remain deferred. Verify meaningful returned-language evidence and locks before any application stage. Keep numbering and writes serialized.
+- Whole-show episode text application and parallel child retrieval remain deferred. Keep numbering and writes serialized.
 - Investigate repeated Amazon-hosted artwork HTTP 404 responses. Establish which source supplied the failing URL and why it was retried before changing artwork behavior.
 - Evaluate the remaining trailer providers separately. Embedded YouTube playback remains a possible follow-up using the official IFrame Player.

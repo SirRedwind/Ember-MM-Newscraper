@@ -44,6 +44,29 @@ Friend NotInheritable Class TVSeasonMergePreview
     Friend Shared Function Describe(stored As Database.DBElement, actual As SeasonDetails, options As Structures.ScrapeOptions,
                                     settings As Settings,
                                     sources As List(Of (Name As String, Priority As Integer, Season As SeasonDetails))) As String()
+        Return Evaluate(stored, actual, options, settings, sources, Nothing)
+    End Function
+
+    Friend Shared Sub ApplyVerifiedText(stored As Database.DBElement, actual As SeasonDetails, options As Structures.ScrapeOptions,
+                                        sources As List(Of (Name As String, Priority As Integer, Season As SeasonDetails)))
+        If actual.Season <> stored.TVSeason.Season OrElse
+            NFO.TVChildIdEvidence(stored.TVSeason.UniqueIDs, actual.UniqueIDs) <> "id-match" Then Return
+        Try
+            Dim changes As New List(Of (Field As String, Value As String, Provider As String, Reason As String))
+            Evaluate(stored, actual, options, Master.eSettings, sources, Sub(field, value, provider, reason) changes.Add((field, value, provider, reason)))
+            For Each change In changes
+                If change.Field = "Title" Then actual.Title = change.Value
+                If change.Field = "Plot" Then actual.Plot = change.Value
+                logger.Trace("[TV Season Verified Merge] field={0}; source={1}; reason={2}", change.Field, change.Provider, change.Reason)
+            Next
+        Catch ex As Exception
+            logger.Warn("[TV Season Verified Merge] Evaluation failed: {0}", ex.GetType().Name)
+        End Try
+    End Sub
+
+    Private Shared Function Evaluate(stored As Database.DBElement, actual As SeasonDetails, options As Structures.ScrapeOptions,
+                                     settings As Settings, sources As List(Of (Name As String, Priority As Integer, Season As SeasonDetails)),
+                                     onReplacement As Action(Of String, String, String, String)) As String()
         If Not HasLibraryIdentity(stored) Then Return {"skipped=unconfirmed-library-identity"}
         Dim candidates = sources.OrderBy(Function(source) source.Priority).ThenBy(Function(source) source.Name, StringComparer.Ordinal).
             Select(Function(source) (Name:=Token(source.Name) & "@" & source.Priority, Season:=source.Season,
@@ -79,7 +102,7 @@ Friend NotInheritable Class TVSeasonMergePreview
                             .Identity = source.Identity, .Complete = IsComplete(field.Name, value)}
                     End Function).ToArray()
                 Return CompareField(field.Name, field.Stored, field.Legacy, field.Requested, field.Enabled, field.Locked,
-                                    language, conflict, values)
+                                    language, conflict, values, onReplacement)
             End Function).ToArray()
     End Function
 
@@ -93,7 +116,8 @@ Friend NotInheritable Class TVSeasonMergePreview
     End Function
 
     Friend Shared Function CompareField(field As String, stored As String, legacy As String, requested As Boolean, enabled As Boolean,
-                                         locked As Boolean, language As String, conflict As Boolean, candidates As Candidate()) As String
+                                         locked As Boolean, language As String, conflict As Boolean, candidates As Candidate(),
+                                         Optional onReplacement As Action(Of String, String, String, String) = Nothing) As String
         Dim before = If(stored, "")
         Dim current = If(legacy, "")
         Dim origins = candidates.Where(Function(candidate) SameText(candidate.Value, current) AndAlso current.Length > 0).ToArray()
@@ -130,6 +154,7 @@ Friend NotInheritable Class TVSeasonMergePreview
                     End If
                     proposed = candidate.Value
                     provider = candidate.Source
+                    onReplacement?.Invoke(field, proposed, provider, reason)
                     Exit For
                 Next
             End If

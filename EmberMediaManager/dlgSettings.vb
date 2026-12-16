@@ -3262,6 +3262,7 @@ Public Class dlgSettings
             chkTVScraperParallel.Checked = .TVScraperParallel
             chkTVShowMergePreview.Checked = .TVShowScraperMergePreview
             chkTVShowApplyVerifiedMerge.Checked = .TVShowScraperApplyVerifiedMerge
+            chkTVChildApplyVerifiedMerge.Checked = .TVChildScraperApplyVerifiedMerge
             chkTVScraperShowRuntime.Checked = .TVScraperShowRuntime
             chkTVScraperShowStatus.Checked = .TVScraperShowStatus
             chkTVScraperShowStudio.Checked = .TVScraperShowStudio
@@ -5337,6 +5338,7 @@ Public Class dlgSettings
             .TVScraperParallel = chkTVScraperParallel.Checked
             .TVShowScraperMergePreview = chkTVShowMergePreview.Checked
             .TVShowScraperApplyVerifiedMerge = chkTVShowApplyVerifiedMerge.Checked
+            .TVChildScraperApplyVerifiedMerge = chkTVChildApplyVerifiedMerge.Checked
             .TVScraperRatingDefaultType = txtTVScraperRatingDefaultType.Text
             .TVScraperShowRuntime = chkTVScraperShowRuntime.Checked
             .TVScraperShowStatus = chkTVScraperShowStatus.Checked
@@ -8251,6 +8253,7 @@ Public Class dlgSettings
         chkTVScraperParallel.CheckedChanged,
         chkTVShowMergePreview.CheckedChanged,
         chkTVShowApplyVerifiedMerge.CheckedChanged,
+        chkTVChildApplyVerifiedMerge.CheckedChanged,
         chkTVScraperShowStatus.CheckedChanged,
         chkTVScraperShowTagline.CheckedChanged,
         chkTVScraperShowTitle.CheckedChanged,

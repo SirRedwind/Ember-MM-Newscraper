@@ -37,6 +37,31 @@ Friend NotInheritable Class TVEpisodeMergePreview
     Friend Shared Function Describe(stored As Database.DBElement, actual As EpisodeDetails, options As Structures.ScrapeOptions,
                                     settings As Settings,
                                     sources As List(Of (Name As String, Priority As Integer, Episode As EpisodeDetails))) As String()
+        Return Evaluate(stored, actual, options, settings, sources, Nothing)
+    End Function
+
+    Friend Shared Sub ApplyVerifiedText(stored As Database.DBElement, actual As EpisodeDetails, options As Structures.ScrapeOptions,
+                                        sources As List(Of (Name As String, Priority As Integer, Episode As EpisodeDetails)))
+        Dim library = stored.TVEpisode
+        If library.Season <> actual.Season OrElse library.Episode <> actual.Episode OrElse library.SubEpisode <> actual.SubEpisode OrElse
+            NFO.TVChildIdEvidence(library.UniqueIDs, actual.UniqueIDs) <> "id-match" OrElse
+            (stored.Ordering = Enums.EpisodeOrdering.DayOfYear AndAlso library.Aired <> actual.Aired) Then Return
+        Try
+            Dim changes As New List(Of (Field As String, Value As String, Provider As String, Reason As String))
+            Evaluate(stored, actual, options, Master.eSettings, sources, Sub(field, value, provider, reason) changes.Add((field, value, provider, reason)))
+            For Each change In changes
+                If change.Field = "Title" Then actual.Title = change.Value
+                If change.Field = "Plot" Then actual.Plot = change.Value
+                logger.Trace("[TV Episode Verified Merge] field={0}; source={1}; reason={2}", change.Field, change.Provider, change.Reason)
+            Next
+        Catch ex As Exception
+            logger.Warn("[TV Episode Verified Merge] Evaluation failed: {0}", ex.GetType().Name)
+        End Try
+    End Sub
+
+    Private Shared Function Evaluate(stored As Database.DBElement, actual As EpisodeDetails, options As Structures.ScrapeOptions,
+                                     settings As Settings, sources As List(Of (Name As String, Priority As Integer, Episode As EpisodeDetails)),
+                                     onReplacement As Action(Of String, String, String, String)) As String()
         If Not HasLibraryIdentity(stored) Then Return {"skipped=unconfirmed-library-identity"}
         Dim candidates = sources.OrderBy(Function(source) source.Priority).ThenBy(Function(source) source.Name, StringComparer.Ordinal).
             Select(Function(source) (Source:=TVSeasonMergePreview.Token(source.Name) & "@" & source.Priority,
@@ -75,7 +100,7 @@ Friend NotInheritable Class TVEpisodeMergePreview
                             .Complete = TVSeasonMergePreview.IsComplete(field.Name, value, seasonTitle:=False)}
                     End Function).ToArray()
                 Return TVSeasonMergePreview.CompareField(field.Name, field.Stored, field.Legacy, field.Requested, field.Enabled,
-                    field.Locked, language, conflict, values)
+                    field.Locked, language, conflict, values, onReplacement)
             End Function).Prepend(identities).ToArray()
     End Function
 

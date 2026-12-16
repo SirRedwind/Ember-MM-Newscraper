@@ -4,6 +4,15 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## December 16 verified season and standalone episode text merges
+
+- **Apply verified season and episode text merges** is a separate opt-in that defaults off in **Edit → Settings → TV Shows → Scrapers - Data → Scraper Fields - Global**. Normal standalone scrapes can replace a title or plot with verified language evidence, or complete a demonstrably truncated plot. Both paths require matching provider-scoped identities and respect field locks. Provider priority and legacy text win when evidence is uncertain. Preview commands remain read-only, and whole-show episode processing follows its existing path.
+- Targeted Release x86 replay passed 31 checks on an isolated production database copy. It verified the off-by-default setting, confirmed and conflicting identities, both plot locks, uncertain request language, completeness, legacy preview behavior and normal SQLite and episode NFO persistence. SQLite integrity, IDs, coordinates, aired dates, ratings, artwork references and sibling rows were verified independently. Production data hashes were unchanged.
+- All 1,842 files matched by SHA-256 across production, the standard Release x86 and the profile-free checkpoint copy. The saved production opt-in was enabled. Recovery checkpoint 42 is `fernando-1.11.2-x86-tv-child-merge-stage2`.
+
+- Isolated live acceptance on The Witcher used TMDb for Season 3 and TVDB plus TMDb for the aired Season 1, Episode 2. With request-only language evidence, opt-in results matched the legacy merge. Title and plot locks preserved the seeded values. Unlocked text persisted in SQLite and the episode NFO, and database integrity, identities, ratings and artwork references were verified. Positive verified-text replacement remains fixture-tested. Production UI validation is pending.
+- The interactive **(Re)Scrape Season** and **(Re)Scrape Episode** commands save after **OK** in their editors. **Cancel** discards the pending metadata.
+
 ## December 15 standalone episode merge preview and completion feedback
 
 - Show, season and episode preview commands report completion, cancellation and failure in the main status bar and through Ember notifications when enabled. Failure messages distinguish an offline source, no provider result and unconfirmed identity. The existing show review dialog remains available after successful retrieval.

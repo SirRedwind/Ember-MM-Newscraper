@@ -9,6 +9,8 @@ using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Windows.Forms;
+using System.Xml.Linq;
+using System.Xml.Serialization;
 using EmberAPI;
 using EmberAPI.MediaContainers;
 using Item = EmberAPI.Database.DBElement;
@@ -27,7 +29,7 @@ static class TVEpisodeMergePreview
     static int checks;
 
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
         var root = Directory.GetCurrentDirectory();
         Master.SettingsPath = Path.Combine(root, "Profiles", "Default");
@@ -44,6 +46,12 @@ static class TVEpisodeMergePreview
             Check(Path.GetFullPath(item.Filename) == Path.Combine(root, "media", "fixture.mkv"), "disposable episode path");
             item.IsOnline = true;
             item.Language = "pt-BR";
+            if (args.Contains("--apply"))
+            {
+                VerifyApplication(item);
+                Console.WriteLine("{0} targeted verified child merge checks passed.", checks);
+                return;
+            }
             VerifyOrders(item);
             VerifyProposals(item);
             VerifyWorker(item);
@@ -54,6 +62,100 @@ static class TVEpisodeMergePreview
             ModulesManager.Instance.externalScrapersModules_Data_TV.Clear();
             Master.DB.Close_MyVideos();
         }
+    }
+
+    static void VerifyApplication(Item original)
+    {
+        var serializer = new XmlSerializer(typeof(Settings));
+        using (var old = new StringReader("<Settings />"))
+            Check(!((Settings)serializer.Deserialize(old)).TVChildScraperApplyVerifiedMerge, "existing profiles default off");
+        using (var options = new StringReader("<Settings><TVChildScraperApplyVerifiedMerge>true</TVChildScraperApplyVerifiedMerge></Settings>"))
+        {
+            var saved = (Settings)serializer.Deserialize(options);
+            Check(saved.TVChildScraperApplyVerifiedMerge && !saved.TVShowScraperApplyVerifiedMerge, "independent opt-in persists");
+        }
+        var season = Master.DB.Load_TVSeason(1454, true, false);
+        season.IsOnline = true;
+        season.Language = "pt-BR";
+        const string earlier = "English title";
+        const string later = "Titulo brasileiro";
+        var primary = new Probe { Value = new Result { Result = Candidate(original, earlier, ShortPlot, "returned:en", "returned:pt-BR") },
+            Season = SeasonCandidate(season, earlier, ShortPlot, "returned:en") };
+        var secondary = new Probe { Value = new Result { Result = Candidate(original, later, FullPlot, "returned:pt-BR", "returned:pt-BR") },
+            Season = SeasonCandidate(season, later, FullPlot, "returned:pt-BR") };
+        var manager = new ModulesManager();
+        manager.externalScrapersModules_Data_TV.Add(new ModulesManager._externalScraperModuleClass_Data_TV
+            { ProcessorModule = secondary, ModuleOrder = 2 });
+        manager.externalScrapersModules_Data_TV.Add(new ModulesManager._externalScraperModuleClass_Data_TV
+            { ProcessorModule = primary, ModuleOrder = 1 });
+        var seasonFields = new Structures.ScrapeOptions { bSeasonTitle = true, bSeasonPlot = true };
+
+        (Item Episode, Item Season) Merge(bool preview = false)
+        {
+            var e = Clone(original);
+            var s = Clone(season);
+            Check(manager.ScrapeData_TVEpisodeWithOutcome(ref e, Fields, false, () => false, preview) == Outcome.Success, "episode coordinator succeeded");
+            Check(manager.ScrapeData_TVSeasonWithOutcome(ref s, seasonFields, false, () => false, false, preview) == Outcome.Success, "season coordinator succeeded");
+            return (e, s);
+        }
+        void VerifyText((Item Episode, Item Season) result, string title, string plot)
+        {
+            Check(result.Episode.TVEpisode.Title == title && result.Episode.TVEpisode.Plot == plot, "episode text followed policy");
+            Check(result.Season.TVSeason.Title == title && result.Season.TVSeason.Plot == plot, "season text followed policy");
+        }
+
+        VerifyText(Merge(), earlier, ShortPlot);
+        Master.eSettings.TVChildScraperApplyVerifiedMerge = true;
+        var preview = Merge(true);
+        Check(preview.Episode.TVEpisode.Plot == original.TVEpisode.Plot && preview.Season.TVSeason.Plot == season.TVSeason.Plot,
+            "preview commands cannot apply even when opt-in is enabled");
+        Master.eSettings.TVLockEpisodePlot = true;
+        Master.eSettings.TVLockSeasonPlot = true;
+        var locked = Merge();
+        Check(locked.Episode.TVEpisode.Plot == original.TVEpisode.Plot && locked.Season.TVSeason.Plot == season.TVSeason.Plot, "both plot locks preserved");
+        Master.eSettings.TVLockEpisodePlot = false;
+        Master.eSettings.TVLockSeasonPlot = false;
+        secondary.Value.Result.ScrapedFieldLanguages["Title"] = "requested:pt-BR";
+        secondary.Season.ScrapedFieldLanguages["Title"] = "requested:pt-BR";
+        secondary.Value.Result.Plot = "A different plot that cannot complete the original excerpt.";
+        secondary.Season.Plot = secondary.Value.Result.Plot;
+        VerifyText(Merge(), earlier, ShortPlot);
+        secondary.Value.Result.ScrapedFieldLanguages["Title"] = "returned:pt-BR";
+        secondary.Season.ScrapedFieldLanguages["Title"] = "returned:pt-BR";
+        secondary.Value.Result.Plot = FullPlot;
+        secondary.Season.Plot = FullPlot;
+        secondary.Value.Result.ScrapedParentIds.TMDbId = 100;
+        secondary.Season.ScrapedParentIds.TMDbId = 100;
+        VerifyText(Merge(), earlier, ShortPlot);
+        secondary.Value.Result.ScrapedParentIds.TMDbId = 71912;
+        secondary.Season.ScrapedParentIds.TMDbId = 71912;
+        var positive = Merge();
+        VerifyText(positive, later, FullPlot);
+
+        Master.eSettings.TVUseFrodo = true;
+        Master.eSettings.TVEpisodeNFOFrodo = true;
+        var episodeToSave = positive.Episode;
+        var seasonToSave = positive.Season;
+        Master.DB.Save_TVEpisode(episodeToSave, false, true, false, false, false);
+        Master.DB.Save_TVSeason(ref seasonToSave, false, false, false);
+        var reloaded = (Episode: Master.DB.Load_TVEpisode(original.ID, true), Season: Master.DB.Load_TVSeason(season.ID, true, false));
+        VerifyText(reloaded, later, FullPlot);
+        Check(reloaded.Episode.TVEpisode.UniqueIDs.TMDbId == original.TVEpisode.UniqueIDs.TMDbId &&
+            reloaded.Episode.TVEpisode.Episode == original.TVEpisode.Episode &&
+            reloaded.Season.TVSeason.UniqueIDs.TMDbId == season.TVSeason.UniqueIDs.TMDbId &&
+            reloaded.Season.TVSeason.Season == season.TVSeason.Season, "episode and season IDs and coordinates persist");
+        var nfo = XDocument.Load(Path.ChangeExtension(original.Filename, ".nfo"));
+        Check(nfo.Descendants("title").Any(tag => tag.Value == later) && nfo.Descendants("plot").Any(tag => tag.Value == FullPlot),
+            "episode text persisted through the normal NFO writer");
+    }
+
+    static SeasonDetails SeasonCandidate(Item item, string title, string plot, string evidence)
+    {
+        var result = new SeasonDetails { Title = title, Plot = plot, Season = item.TVSeason.Season,
+            ScrapedParentIds = new UniqueidContainer(Enums.ContentType.TVShow) { TMDbId = 71912 },
+            ScrapedFieldLanguages = new Dictionary<string, string> { ["Title"] = evidence, ["Plot"] = "returned:pt-BR" } };
+        result.UniqueIDs.AddRange(item.TVSeason.UniqueIDs);
+        return result;
     }
 
     static void VerifyOrders(Item original)
@@ -229,11 +331,13 @@ static class TVEpisodeMergePreview
     sealed class Probe : Interfaces.ScraperModule_Data_TV
     {
         public Result Value;
+        public SeasonDetails Season;
         public string ModuleName => "Probe";
         public string ModuleVersion => "1";
         public bool ScraperEnabled { get; set; } = true;
         public Result Scraper_TVEpisode(ref Item item, Structures.ScrapeOptions fields) => Value;
-        public Interfaces.ModuleResult_Data_TVSeason Scraper_TVSeason(ref Item item, Structures.ScrapeOptions fields) => default;
+        public Interfaces.ModuleResult_Data_TVSeason Scraper_TVSeason(ref Item item, Structures.ScrapeOptions fields) =>
+            new Interfaces.ModuleResult_Data_TVSeason { Result = Season };
         public Interfaces.ModuleResult_Data_TVShow Scraper_TVShow(ref Item item, ref Structures.ScrapeModifiers modifiers,
             ref Enums.ScrapeType type, ref Structures.ScrapeOptions fields) => default;
         public event Interfaces.ScraperModule_Data_TV.ModuleSettingsChangedEventHandler ModuleSettingsChanged { add { } remove { } }

@@ -1271,7 +1271,9 @@ Public Class ModulesManager
             Dim modules As IEnumerable(Of _externalScraperModuleClass_Data_TV) = externalScrapersModules_Data_TV.Where(Function(e) e.ProcessorModule.ScraperEnabled).OrderBy(Function(e) e.ModuleOrder)
             Dim ret As Interfaces.ModuleResult_Data_TVEpisode
             Dim ScrapedList As New List(Of MediaContainers.EpisodeDetails)
-            Dim previewSources = If(previewOnly, New List(Of (Name As String, Priority As Integer, Episode As MediaContainers.EpisodeDetails)), Nothing)
+            Dim applyText = Not previewOnly AndAlso Master.eSettings.TVChildScraperApplyVerifiedMerge AndAlso
+                (ScrapeOptions.bEpisodeTitle OrElse ScrapeOptions.bEpisodePlot) AndAlso TVEpisodeMergePreview.HasLibraryIdentity(DBElement)
+            Dim previewSources = If(previewOnly OrElse applyText, New List(Of (Name As String, Priority As Integer, Episode As MediaContainers.EpisodeDetails)), Nothing)
             Dim retrievalFailed As Boolean = False
 
             While Not ModulesLoaded
@@ -1344,8 +1346,13 @@ Public Class ModulesManager
                     logger.Trace("[TV Episode Merge Preview] skipped=no-provider-results")
                     Return CompleteMetadataScrape("ScrapeData_TVEpisode", 0, retrievalFailed)
                 End If
+                Dim before = If(applyText AndAlso Not retrievalFailed AndAlso previewSources.Count > 1,
+                    CType(DBElement.CloneDeep, Database.DBElement), Nothing)
                 If ScrapedList.Count > 0 AndAlso Not NFO.MergeTVEpisodeSingle(DBElement, ScrapedList, ScrapeOptions) Then
                     Return CompleteMetadataScrape("ScrapeData_TVEpisode", 0, retrievalFailed)
+                End If
+                If before IsNot Nothing AndAlso Not If(cancellationPending?.Invoke(), False) Then
+                    TVEpisodeMergePreview.ApplyVerifiedText(before, DBElement.TVEpisode, ScrapeOptions, previewSources)
                 End If
 
                 'create cache paths for Actor Thumbs
@@ -1391,7 +1398,9 @@ Public Class ModulesManager
             Dim modules As IEnumerable(Of _externalScraperModuleClass_Data_TV) = externalScrapersModules_Data_TV.Where(Function(e) e.ProcessorModule.ScraperEnabled).OrderBy(Function(e) e.ModuleOrder)
             Dim ret As Interfaces.ModuleResult_Data_TVSeason
             Dim ScrapedList As New List(Of MediaContainers.SeasonDetails)
-            Dim previewSources = If(previewOnly, New List(Of (Name As String, Priority As Integer, Season As MediaContainers.SeasonDetails)), Nothing)
+            Dim applyText = Not previewOnly AndAlso Master.eSettings.TVChildScraperApplyVerifiedMerge AndAlso
+                (ScrapeOptions.bSeasonTitle OrElse ScrapeOptions.bSeasonPlot) AndAlso TVSeasonMergePreview.HasLibraryIdentity(DBElement)
+            Dim previewSources = If(previewOnly OrElse applyText, New List(Of (Name As String, Priority As Integer, Season As MediaContainers.SeasonDetails)), Nothing)
 
             While Not ModulesLoaded
                 Application.DoEvents()
@@ -1456,7 +1465,12 @@ Public Class ModulesManager
                         End If
                     End If
                 Else
+                    Dim before = If(applyText AndAlso resolvedParentId <= 0 AndAlso previewSources.Count > 1,
+                        CType(DBElement.CloneDeep, Database.DBElement), Nothing)
                     DBElement = NFO.MergeDataScraperResults_TVSeason(DBElement, ScrapedList, ScrapeOptions)
+                    If before IsNot Nothing AndAlso Not If(cancellationPending?.Invoke(), False) Then
+                        TVSeasonMergePreview.ApplyVerifiedText(before, DBElement.TVSeason, ScrapeOptions, previewSources)
+                    End If
                 End If
                 If Not previewOnly AndAlso resolvedParentId > 0 AndAlso DBElement.TVShow.UniqueIDs.TMDbId <= 0 Then
                     DBElement.TVShow.UniqueIDs.TMDbId = resolvedParentId
