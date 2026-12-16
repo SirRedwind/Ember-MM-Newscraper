@@ -470,7 +470,6 @@ Public Class NFO
         Dim new_Title As Boolean = False
         Dim new_UserRating As Boolean = False
 
-        Dim KnownEpisodesIndex As New List(Of KnownEpisode)
         Dim KnownSeasonsIndex As New List(Of Integer)
 
         For Each scrapedshow In ScrapedList
@@ -683,33 +682,6 @@ Public Class NFO
                 End If
             Next
 
-            'Create KnownEpisodes index (season and episode number)
-            If withEpisodes Then
-                For Each kEpisode As MediaContainers.EpisodeDetails In scrapedshow.KnownEpisodes
-                    Dim nKnownEpisode As New KnownEpisode With {.AiredDate = kEpisode.Aired,
-                                                                .Episode = kEpisode.Episode,
-                                                                .EpisodeAbsolute = kEpisode.EpisodeAbsolute,
-                                                                .EpisodeCombined = kEpisode.EpisodeCombined,
-                                                                .EpisodeDVD = kEpisode.EpisodeDVD,
-                                                                .Season = kEpisode.Season,
-                                                                .SeasonCombined = kEpisode.SeasonCombined,
-                                                                .SeasonDVD = kEpisode.SeasonDVD}
-                    If KnownEpisodesIndex.Where(Function(f) f.Episode = nKnownEpisode.Episode AndAlso f.Season = nKnownEpisode.Season).Count = 0 Then
-                        KnownEpisodesIndex.Add(nKnownEpisode)
-
-                        'try to get an episode information with more numbers
-                    ElseIf KnownEpisodesIndex.Where(Function(f) f.Episode = nKnownEpisode.Episode AndAlso f.Season = nKnownEpisode.Season AndAlso
-                                ((nKnownEpisode.EpisodeAbsolute > -1 AndAlso Not f.EpisodeAbsolute = nKnownEpisode.EpisodeAbsolute) OrElse
-                                 (nKnownEpisode.EpisodeCombined > -1 AndAlso Not f.EpisodeCombined = nKnownEpisode.EpisodeCombined) OrElse
-                                 (nKnownEpisode.EpisodeDVD > -1 AndAlso Not f.EpisodeDVD = nKnownEpisode.EpisodeDVD) OrElse
-                                 (nKnownEpisode.SeasonCombined > -1 AndAlso Not f.SeasonCombined = nKnownEpisode.SeasonCombined) OrElse
-                                 (nKnownEpisode.SeasonDVD > -1 AndAlso Not f.SeasonDVD = nKnownEpisode.SeasonDVD))).Count = 1 Then
-                        Dim toRemove As KnownEpisode = KnownEpisodesIndex.FirstOrDefault(Function(f) f.Episode = nKnownEpisode.Episode AndAlso f.Season = nKnownEpisode.Season)
-                        KnownEpisodesIndex.Remove(toRemove)
-                        KnownEpisodesIndex.Add(nKnownEpisode)
-                    End If
-                Next
-            End If
         Next
 
         'Certification for MPAA
@@ -783,72 +755,76 @@ Public Class NFO
                 lEpisode = Master.DB.Load_TVShowInfoIntoDBElement(lEpisode, DBTV)
             Next
 
-            For Each aKnownEpisode As KnownEpisode In KnownEpisodesIndex.OrderBy(Function(f) f.Episode).OrderBy(Function(f) f.Season)
+            Dim orderedGroups = ScrapedList.SelectMany(Function(show) show.KnownEpisodes).
+                GroupBy(Function(episode) (Season:=episode.Season, Episode:=episode.Episode)).
+                OrderBy(Function(group) group.Key.Season).ThenBy(Function(group) group.Key.Episode).ToList()
+            Dim dates = orderedGroups.SelectMany(Function(group) group.Select(Function(episode) EpisodeAirDate(episode.Aired)).
+                Where(Function(aired) aired.Length > 0).Distinct().Select(Function(aired) (Day:=aired, Key:=group.Key))).
+                ToLookup(Function(entry) entry.Day, Function(entry) entry.Key)
+            Dim localDates = DBTV.Episodes.Where(Function(item) item.FilenameSpecified AndAlso
+                (item.TVEpisode.Episode = -1 OrElse DBTV.Ordering = Enums.EpisodeOrdering.DayOfYear)).
+                ToLookup(Function(item) EpisodeAirDate(item.TVEpisode.Aired))
+            Dim coordinates = orderedGroups.Select(Function(group) LibraryEpisodeCoordinate(group, DBTV.Ordering)).ToList()
+            Dim coordinateCounts = coordinates.Where(Function(coordinate) coordinate.HasValue).
+                ToLookup(Function(coordinate) coordinate.Value)
 
-                'convert the episode and season number if needed
-                Dim iEpisode As Integer = -1
-                Dim iSeason As Integer = -1
-                Dim strAiredDate As String = aKnownEpisode.AiredDate
-                If DBTV.Ordering = Enums.EpisodeOrdering.Absolute Then
-                    iEpisode = aKnownEpisode.EpisodeAbsolute
-                    iSeason = 1
-                ElseIf DBTV.Ordering = Enums.EpisodeOrdering.DVD Then
-                    iEpisode = CInt(aKnownEpisode.EpisodeDVD)
-                    iSeason = aKnownEpisode.SeasonDVD
-                ElseIf DBTV.Ordering = Enums.EpisodeOrdering.Standard Then
-                    iEpisode = aKnownEpisode.Episode
-                    iSeason = aKnownEpisode.Season
-                End If
-
-                If Not iEpisode = -1 AndAlso Not iSeason = -1 Then
-                    'create a list of specified episode informations from all scrapers
-                    Dim ScrapedEpisodeList As New List(Of MediaContainers.EpisodeDetails)
-                    For Each nShow As MediaContainers.TVShow In ScrapedList
-                        For Each nEpisodeDetails As MediaContainers.EpisodeDetails In nShow.KnownEpisodes.Where(Function(f) f.Episode = aKnownEpisode.Episode AndAlso f.Season = aKnownEpisode.Season)
-                            ScrapedEpisodeList.Add(nEpisodeDetails)
-                        Next
-                    Next
-
-                    'check if we have a local episode file for this scraped episode
-                    Dim lEpisodeList = DBTV.Episodes.Where(Function(f) Not String.IsNullOrEmpty(f.Filename) AndAlso f.TVEpisode.Episode = iEpisode AndAlso f.TVEpisode.Season = iSeason)
-
-                    If lEpisodeList IsNot Nothing AndAlso lEpisodeList.Count > 0 Then
-                        For Each nEpisode As Database.DBElement In lEpisodeList
-                            MergeDataScraperResults_TVEpisode(nEpisode, ScrapedEpisodeList, ScrapeOptions)
-                        Next
-                    Else
-                        'try to get the episode by AiredDate
-                        Dim dEpisodeList = DBTV.Episodes.Where(Function(f) f.FilenameSpecified AndAlso
-                                                                   f.TVEpisode.Episode = -1 AndAlso
-                                                                   f.TVEpisode.AiredSpecified AndAlso
-                                                                   f.TVEpisode.Aired = strAiredDate)
-
-                        If dEpisodeList IsNot Nothing AndAlso dEpisodeList.Count > 0 Then
-                            For Each nEpisode As Database.DBElement In dEpisodeList
-                                MergeDataScraperResults_TVEpisode(nEpisode, ScrapedEpisodeList, ScrapeOptions)
-                                'we have to add the proper season and episode number if the episode was found by AiredDate
-                                nEpisode.TVEpisode.Episode = iEpisode
-                                nEpisode.TVEpisode.Season = iSeason
-                            Next
-                        Else
-                            'no local episode found -> add it as "missing" episode
-                            Dim existingMissing = DBTV.Episodes.Where(Function(episode) episode.IDSpecified AndAlso Not episode.FilenameIDSpecified AndAlso
-                                Not episode.FilenameSpecified AndAlso episode.TVEpisode.Season = iSeason AndAlso episode.TVEpisode.Episode = iEpisode).Take(2).ToList()
-                            Dim mEpisode = If(existingMissing.Count = 1, existingMissing(0),
-                                New Database.DBElement(Enums.ContentType.TVEpisode) With {.TVEpisode = New MediaContainers.EpisodeDetails With {.Episode = iEpisode, .Season = iSeason}})
-                            mEpisode = Master.DB.Load_TVShowInfoIntoDBElement(mEpisode, DBTV)
-                            MergeDataScraperResults_TVEpisode(mEpisode, ScrapedEpisodeList, ScrapeOptions)
-                            If existingMissing.Count = 1 Then Continue For
-                            If mEpisode.TVEpisode.TitleSpecified Then
-                                DBTV.Episodes.Add(mEpisode)
-                            Else
-                                logger.Warn(String.Format("Missing Episode Ignored | {0} - S{1}E{2} | No Episode Title found", mEpisode.TVShow.Title, mEpisode.TVEpisode.Season, mEpisode.TVEpisode.Episode))
-                            End If
-                        End If
+            For index = 0 To orderedGroups.Count - 1
+                Dim group = orderedGroups(index)
+                Dim candidates = group.ToList()
+                Dim coordinate = coordinates(index)
+                Dim days = candidates.Select(Function(episode) EpisodeAirDate(episode.Aired)).
+                    Where(Function(aired) aired.Length > 0).Distinct().Take(2).ToList()
+                Dim day = If(days.Count = 1, days.FirstOrDefault(), String.Empty)
+                If DBTV.Ordering = Enums.EpisodeOrdering.DayOfYear Then
+                    If day.Length > 0 AndAlso dates(day).Count() = 1 AndAlso localDates(day).Count() = 1 Then
+                        MergeTVEpisodeForIdentity(localDates(day).Single(), candidates, ScrapeOptions, "air-date")
+                    ElseIf days.Count > 0 Then
+                        LogEpisodeIdentity(DBTV, candidates, "ambiguous-or-unmatched-date")
                     End If
-                Else
-                    logger.Warn("No valid episode or season number found")
+                    Continue For
                 End If
+
+                If Not coordinate.HasValue OrElse coordinateCounts(coordinate.Value).Count() <> 1 Then
+                    LogEpisodeIdentity(DBTV, candidates, "unsupported-or-ambiguous-coordinate")
+                    Continue For
+                End If
+                Dim season = coordinate.Value.Season
+                Dim number = coordinate.Value.Episode
+                Dim localEpisodes = DBTV.Episodes.Where(Function(item) item.FilenameSpecified AndAlso
+                    item.TVEpisode.Season = season AndAlso item.TVEpisode.Episode = number).ToList()
+
+                If localEpisodes.Count > 0 Then
+                    For Each item In localEpisodes
+                        MergeTVEpisodeForIdentity(item, candidates, ScrapeOptions, "number")
+                    Next
+                    Continue For
+                End If
+
+                'Only a date unique in both catalogs can identify an unnumbered local file.
+                If day.Length > 0 AndAlso localDates(day).Any() Then
+                    If dates(day).Count() = 1 AndAlso localDates(day).Count() = 1 Then
+                        Dim item = localDates(day).Single()
+                        If MergeTVEpisodeForIdentity(item, candidates, ScrapeOptions, "air-date") Then
+                            item.TVEpisode.Episode = number
+                            item.TVEpisode.Season = season
+                        End If
+                    Else
+                        LogEpisodeIdentity(DBTV, candidates, "ambiguous-date")
+                    End If
+                    Continue For
+                End If
+
+                Dim existingMissing = DBTV.Episodes.Where(Function(item) item.IDSpecified AndAlso Not item.FilenameIDSpecified AndAlso
+                    Not item.FilenameSpecified AndAlso item.TVEpisode.Season = season AndAlso item.TVEpisode.Episode = number).Take(2).ToList()
+                If existingMissing.Count > 1 Then
+                    logger.Trace("[TV Child Identity] episode ordering={0} result=ambiguous-missing-row", DBTV.Ordering)
+                    Continue For
+                End If
+                Dim missing = If(existingMissing.Count = 1, existingMissing(0),
+                    New Database.DBElement(Enums.ContentType.TVEpisode) With {.TVEpisode = New MediaContainers.EpisodeDetails With {.Season = season, .Episode = number}})
+                missing = Master.DB.Load_TVShowInfoIntoDBElement(missing, DBTV)
+                MergeTVEpisodeForIdentity(missing, candidates, ScrapeOptions, "missing-row")
+                If existingMissing.Count = 0 AndAlso missing.TVEpisode.TitleSpecified Then DBTV.Episodes.Add(missing)
             Next
         End If
 
@@ -906,11 +882,11 @@ Public Class NFO
             End If
 
             'Plot
-            If (Not DBTVSeason.TVSeason.PlotSpecified OrElse Not Master.eSettings.TVLockEpisodePlot) AndAlso ScrapeOptions.bSeasonPlot AndAlso
-                scrapedseason.PlotSpecified AndAlso Master.eSettings.TVScraperEpisodePlot AndAlso Not new_Plot Then
+            If (Not DBTVSeason.TVSeason.PlotSpecified OrElse Not Master.eSettings.TVLockSeasonPlot) AndAlso ScrapeOptions.bSeasonPlot AndAlso
+                scrapedseason.PlotSpecified AndAlso Master.eSettings.TVScraperSeasonPlot AndAlso Not new_Plot Then
                 DBTVSeason.TVSeason.Plot = scrapedseason.Plot
                 new_Plot = True
-            ElseIf Master.eSettings.TVScraperCleanFields AndAlso Not Master.eSettings.TVScraperEpisodePlot AndAlso Not Master.eSettings.TVLockEpisodePlot Then
+            ElseIf Master.eSettings.TVScraperCleanFields AndAlso Not Master.eSettings.TVScraperSeasonPlot AndAlso Not Master.eSettings.TVLockSeasonPlot Then
                 DBTVSeason.TVSeason.Plot = String.Empty
             End If
 
@@ -1126,62 +1102,120 @@ Public Class NFO
     End Function
 
     Public Shared Function MergeDataScraperResults_TVEpisode_Single(ByRef DBTVEpisode As Database.DBElement, ByVal ScrapedList As List(Of MediaContainers.EpisodeDetails), ByVal ScrapeOptions As Structures.ScrapeOptions) As Database.DBElement
-        Dim KnownEpisodesIndex As New List(Of KnownEpisode)
-
-        For Each kEpisode As MediaContainers.EpisodeDetails In ScrapedList
-            Dim nKnownEpisode As New KnownEpisode With {.AiredDate = kEpisode.Aired,
-                                                        .Episode = kEpisode.Episode,
-                                                        .EpisodeAbsolute = kEpisode.EpisodeAbsolute,
-                                                        .EpisodeCombined = kEpisode.EpisodeCombined,
-                                                        .EpisodeDVD = kEpisode.EpisodeDVD,
-                                                        .Season = kEpisode.Season,
-                                                        .SeasonCombined = kEpisode.SeasonCombined,
-                                                        .SeasonDVD = kEpisode.SeasonDVD}
-            If KnownEpisodesIndex.Where(Function(f) f.Episode = nKnownEpisode.Episode AndAlso f.Season = nKnownEpisode.Season).Count = 0 Then
-                KnownEpisodesIndex.Add(nKnownEpisode)
-
-                'try to get an episode information with more numbers
-            ElseIf KnownEpisodesIndex.Where(Function(f) f.Episode = nKnownEpisode.Episode AndAlso f.Season = nKnownEpisode.Season AndAlso
-                        ((nKnownEpisode.EpisodeAbsolute > -1 AndAlso Not f.EpisodeAbsolute = nKnownEpisode.EpisodeAbsolute) OrElse
-                         (nKnownEpisode.EpisodeCombined > -1 AndAlso Not f.EpisodeCombined = nKnownEpisode.EpisodeCombined) OrElse
-                         (nKnownEpisode.EpisodeDVD > -1 AndAlso Not f.EpisodeDVD = nKnownEpisode.EpisodeDVD) OrElse
-                         (nKnownEpisode.SeasonCombined > -1 AndAlso Not f.SeasonCombined = nKnownEpisode.SeasonCombined) OrElse
-                         (nKnownEpisode.SeasonDVD > -1 AndAlso Not f.SeasonDVD = nKnownEpisode.SeasonDVD))).Count = 1 Then
-                Dim toRemove As KnownEpisode = KnownEpisodesIndex.FirstOrDefault(Function(f) f.Episode = nKnownEpisode.Episode AndAlso f.Season = nKnownEpisode.Season)
-                KnownEpisodesIndex.Remove(toRemove)
-                KnownEpisodesIndex.Add(nKnownEpisode)
-            End If
-        Next
-
-        If KnownEpisodesIndex.Count = 1 Then
-            'convert the episode and season number if needed
-            Dim iEpisode As Integer = -1
-            Dim iSeason As Integer = -1
-            Dim strAiredDate As String = KnownEpisodesIndex.Item(0).AiredDate
-            If DBTVEpisode.Ordering = Enums.EpisodeOrdering.Absolute Then
-                iEpisode = KnownEpisodesIndex.Item(0).EpisodeAbsolute
-                iSeason = 1
-            ElseIf DBTVEpisode.Ordering = Enums.EpisodeOrdering.DVD Then
-                iEpisode = CInt(KnownEpisodesIndex.Item(0).EpisodeDVD)
-                iSeason = KnownEpisodesIndex.Item(0).SeasonDVD
-            ElseIf DBTVEpisode.Ordering = Enums.EpisodeOrdering.Standard Then
-                iEpisode = KnownEpisodesIndex.Item(0).Episode
-                iSeason = KnownEpisodesIndex.Item(0).Season
-            End If
-
-            If Not iEpisode = -1 AndAlso Not iSeason = -1 Then
-                MergeDataScraperResults_TVEpisode(DBTVEpisode, ScrapedList, ScrapeOptions)
-                If DBTVEpisode.TVEpisode.Episode = -1 Then DBTVEpisode.TVEpisode.Episode = iEpisode
-                If DBTVEpisode.TVEpisode.Season = -1 Then DBTVEpisode.TVEpisode.Season = iSeason
-            Else
-                logger.Warn("No valid episode or season number found")
-            End If
-        Else
-            logger.Warn("Episode could not be clearly determined.")
-        End If
-
+        MergeTVEpisodeSingle(DBTVEpisode, ScrapedList, ScrapeOptions)
         Return DBTVEpisode
     End Function
+
+    Friend Shared Function MergeTVEpisodeSingle(item As Database.DBElement, candidates As List(Of MediaContainers.EpisodeDetails),
+                                                options As Structures.ScrapeOptions) As Boolean
+        Dim local = item.TVEpisode
+        Dim eligible = candidates.Where(Function(candidate) TVChildIdEvidence(local.UniqueIDs, candidate.UniqueIDs) <> "id-conflict").ToList()
+        Dim groups = eligible.GroupBy(Function(candidate) (candidate.Season, candidate.Episode)).ToList()
+        If groups.Count <> 1 Then
+            LogEpisodeIdentity(item, candidates, "ambiguous-or-no-candidate")
+            Return False
+        End If
+
+        Dim coordinate = LibraryEpisodeCoordinate(groups(0), item.Ordering)
+        Dim idMatch = eligible.Any(Function(candidate) TVChildIdEvidence(local.UniqueIDs, candidate.UniqueIDs) = "id-match")
+        Dim day = EpisodeAirDate(local.Aired)
+        Dim hasAlternate = eligible.Any(Function(candidate) (item.Ordering = Enums.EpisodeOrdering.DVD AndAlso
+            candidate.SeasonDVD >= 0 AndAlso candidate.EpisodeDVD >= 0) OrElse
+            (item.Ordering = Enums.EpisodeOrdering.Absolute AndAlso candidate.EpisodeAbsolute >= 0))
+        Dim dateLookup = item.Ordering = Enums.EpisodeOrdering.DayOfYear OrElse (day.Length > 0 AndAlso
+            (local.Episode < 0 OrElse (Not hasAlternate AndAlso Not coordinate.HasValue AndAlso
+                eligible.Any(Function(candidate) candidate.ConfirmedAirDateLookup))))
+        If dateLookup Then
+            Dim days = eligible.Select(Function(candidate) EpisodeAirDate(candidate.Aired)).
+                Where(Function(aired) aired.Length > 0).Distinct().Take(2).ToList()
+            If Not idMatch AndAlso (day.Length = 0 OrElse days.Count <> 1 OrElse days(0) <> day) Then
+                LogEpisodeIdentity(item, candidates, "unverified-date")
+                Return False
+            End If
+        ElseIf Not idMatch AndAlso (Not coordinate.HasValue OrElse
+            (local.Season >= 0 AndAlso local.Season <> coordinate.Value.Season) OrElse
+            (local.Episode >= 0 AndAlso local.Episode <> coordinate.Value.Episode)) Then
+            LogEpisodeIdentity(item, candidates, "unsupported-or-conflicting-coordinate")
+            Return False
+        End If
+
+        If Not MergeTVEpisodeForIdentity(item, eligible, options, If(dateLookup, "air-date", "number")) Then Return False
+        If coordinate.HasValue Then
+            If local.Season < 0 Then local.Season = coordinate.Value.Season
+            If local.Episode < 0 Then local.Episode = coordinate.Value.Episode
+        End If
+        Return True
+    End Function
+
+    Private Shared Function LibraryEpisodeCoordinate(candidates As IEnumerable(Of MediaContainers.EpisodeDetails),
+                                                      ordering As Enums.EpisodeOrdering) As (Season As Integer, Episode As Integer)?
+        Select Case ordering
+            Case Enums.EpisodeOrdering.Standard
+                Dim first = candidates.First()
+                If first.Season >= 0 AndAlso first.Episode >= 0 Then Return (first.Season, first.Episode)
+            Case Enums.EpisodeOrdering.DVD
+                Dim pairs = candidates.Where(Function(candidate) candidate.SeasonDVD >= 0 AndAlso candidate.EpisodeDVD >= 0).
+                    Select(Function(candidate) (candidate.SeasonDVD, candidate.EpisodeDVD)).Distinct().Take(2).ToList()
+                If pairs.Count = 1 Then
+                    Dim pair = pairs(0)
+                    If pair.EpisodeDVD <= Integer.MaxValue AndAlso Math.Truncate(pair.EpisodeDVD) = pair.EpisodeDVD Then
+                        Return (pair.SeasonDVD, CInt(pair.EpisodeDVD))
+                    End If
+                End If
+            Case Enums.EpisodeOrdering.Absolute
+                Dim numbers = candidates.Select(Function(candidate) candidate.EpisodeAbsolute).
+                    Where(Function(number) number >= 0).Distinct().Take(2).ToList()
+                If numbers.Count = 1 Then Return (1, numbers(0))
+        End Select
+        Return Nothing
+    End Function
+
+    Private Shared Function EpisodeAirDate(aired As String) As String
+        Dim day As Date
+        Return If(Date.TryParseExact(aired, "yyyy-MM-dd", Globalization.CultureInfo.InvariantCulture,
+                                     Globalization.DateTimeStyles.None, day), day.ToString("yyyy-MM-dd", Globalization.CultureInfo.InvariantCulture), String.Empty)
+    End Function
+
+    Private Shared Function MergeTVEpisodeForIdentity(item As Database.DBElement, candidates As List(Of MediaContainers.EpisodeDetails),
+                                                       options As Structures.ScrapeOptions, reason As String) As Boolean
+        LogEpisodeIdentity(item, candidates, reason)
+        Dim accepted As New List(Of MediaContainers.EpisodeDetails)
+        For Each candidate In candidates
+            If TVChildIdEvidence(item.TVEpisode.UniqueIDs, candidate.UniqueIDs) = "id-conflict" OrElse
+                accepted.Any(Function(previous) TVChildIdEvidence(previous.UniqueIDs, candidate.UniqueIDs) = "id-conflict") Then Continue For
+            accepted.Add(candidate)
+        Next
+        If accepted.Count = 0 Then Return False
+        MergeDataScraperResults_TVEpisode(item, accepted, options)
+        Return True
+    End Function
+
+    Friend Shared Function TVChildIdEvidence(stored As MediaContainers.UniqueidContainer,
+                                            returned As MediaContainers.UniqueidContainer) As String
+        Dim matched As Boolean = False
+        For Each incoming In returned.Items.Where(Function(id) id.TypeSpecified AndAlso id.ValueSpecified AndAlso
+            Not String.Equals(id.Type, "unknown", StringComparison.OrdinalIgnoreCase) AndAlso
+            Not String.Equals(id.Type, "default", StringComparison.OrdinalIgnoreCase))
+            Dim known = stored.Items.FirstOrDefault(Function(id) id.ValueSpecified AndAlso
+                String.Equals(id.Type, incoming.Type, StringComparison.OrdinalIgnoreCase))
+            If known Is Nothing Then Continue For
+            If Not String.Equals(known.Value, incoming.Value, StringComparison.OrdinalIgnoreCase) Then Return "id-conflict"
+            matched = True
+        Next
+        Return If(matched, "id-match", "no-shared-id")
+    End Function
+
+    Private Shared Sub LogEpisodeIdentity(item As Database.DBElement, candidates As IEnumerable(Of MediaContainers.EpisodeDetails), reason As String)
+        If Not logger.IsTraceEnabled Then Return
+        Dim known = item.TVEpisode?.UniqueIDs
+        For Each candidate In candidates
+            logger.Trace("[TV Child Identity] episode ordering={0} parent-known={1} provider={2} ids={3} aired={4}/{5} dvd={6}/{7} absolute={8} date={9} result={10}",
+                item.Ordering, item.TVShow.UniqueIDsSpecified, candidate.Scrapersource,
+                If(known Is Nothing, "no-library-episode", TVChildIdEvidence(known, candidate.UniqueIDs)),
+                candidate.Season, candidate.Episode, candidate.SeasonDVD, candidate.EpisodeDVD.ToString(Globalization.CultureInfo.InvariantCulture),
+                candidate.EpisodeAbsolute, EpisodeAirDate(candidate.Aired), reason)
+        Next
+    End Sub
 
     Public Shared Function CleanNFO_Movies(ByVal mNFO As MediaContainers.Movie) As MediaContainers.Movie
         If mNFO IsNot Nothing Then

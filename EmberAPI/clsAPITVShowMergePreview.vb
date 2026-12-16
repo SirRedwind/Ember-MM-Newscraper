@@ -26,6 +26,7 @@ Friend NotInheritable Class TVShowMergePreview
         Public Fit As Integer
         Public Value As Sample
         Public Confirmed As Boolean
+        Public NormalizedValue As Sample?
     End Structure
 
     Private NotInheritable Class Decision
@@ -76,7 +77,9 @@ Friend NotInheritable Class TVShowMergePreview
         Add("UserRating", Function(show) Text(If(show.UserRatingSpecified, show.UserRating.ToString(CultureInfo.InvariantCulture), Nothing)), options.bMainUserRating, settings.TVScraperShowUserRating, settings.TVLockShowUserRating)
         Add("Actors", Function(show) Rows(show.Actors.Where(Function(actor) actor IsNot Nothing).Select(Function(actor) actor.Name & "|" & actor.Role & "|" & actor.URLOriginal)), options.bMainActors, settings.TVScraperShowActors, settings.TVLockShowActors)
         Add("Certifications", Function(show) Rows(show.Certifications), options.bMainCertifications, settings.TVScraperShowCert, settings.TVLockShowCert)
-        Add("Countries", Function(show) Rows(show.Countries), options.bMainCountries, settings.TVScraperShowCountry, settings.TVLockShowCountry)
+        Add("Countries", Function(show) Rows(show.Countries), options.bMainCountries, settings.TVScraperShowCountry, settings.TVLockShowCountry,
+            normalize:=Function(show) Rows(APIXML.CountryMapping.PreviewMapping(
+                If(settings.TVScraperShowCountryLimit > 0, show.Countries.Take(settings.TVScraperShowCountryLimit), show.Countries))))
         Add("Creators", Function(show) Rows(show.Creators), options.bMainCreators, settings.TVScraperShowCreators, settings.TVLockShowCreators)
         Add("Genres", Function(show) Rows(show.Genres), options.bMainGenres, settings.TVScraperShowGenre, settings.TVLockShowGenre)
         Add("Studios", Function(show) Rows(show.Studios), options.bMainStudios, settings.TVScraperShowStudio, settings.TVLockShowStudio)
@@ -117,7 +120,8 @@ Friend NotInheritable Class TVShowMergePreview
 
     Private Sub Add(field As String, read As Func(Of TVShow, Sample), requested As Boolean, enabled As Boolean, locked As Boolean,
                     Optional identity As Boolean = False, Optional protectGroup As Boolean = False,
-                    Optional write As Action(Of TVShow, String) = Nothing, Optional derived As Boolean = False)
+                    Optional write As Action(Of TVShow, String) = Nothing, Optional derived As Boolean = False,
+                    Optional normalize As Func(Of TVShow, Sample) = Nothing)
         Dim before = read(_stored)
         Dim candidates = _sources.Select(
             Function(source)
@@ -125,7 +129,8 @@ Friend NotInheritable Class TVShowMergePreview
                 Dim label As String = Nothing
                 If If(source.Show.ScrapedFieldLanguages?.TryGetValue(field, label), False) Then language = Clean(label)
                 Return New Candidate With {.Source = Clean(source.Name) & "@" & source.Priority, .Value = read(source.Show),
-                    .Language = language, .Fit = LanguageFit(language), .Confirmed = MatchesIdentity(source.Show.UniqueIDs)}
+                    .Language = language, .Fit = LanguageFit(language), .Confirmed = MatchesIdentity(source.Show.UniqueIDs),
+                    .NormalizedValue = normalize?.Invoke(source.Show)}
             End Function).Where(Function(candidate) candidate.Value.Count > 0).ToArray()
         Dim decision As New Decision With {.Field = field, .Read = read, .Stored = before, .Candidates = candidates,
             .Proposed = before, .Pick = "library", .Locked = locked, .Write = write, .Eligible = requested AndAlso enabled, .Derived = derived}
@@ -234,7 +239,8 @@ Friend NotInheritable Class TVShowMergePreview
         Return _decisions.Select(
             Function(decision)
                 Dim legacy = decision.Read(actual)
-                Dim known = decision.Candidates.Where(Function(candidate) Same(candidate.Value, legacy)).
+                Dim known = decision.Candidates.Where(Function(candidate) Same(candidate.Value, legacy) OrElse
+                    (candidate.NormalizedValue.HasValue AndAlso Same(candidate.NormalizedValue.Value, legacy))).
                     Select(Function(candidate) candidate.Source)
                 If Same(decision.Stored, legacy) AndAlso legacy.Count > 0 Then known = known.Prepend("library")
                 Dim sources = String.Join(",", known)
@@ -249,6 +255,9 @@ Friend NotInheritable Class TVShowMergePreview
                 End If
                 Dim comparison = If(Same(proposed, legacy), "same",
                     If(String.Equals(Normalized(proposed.Key), Normalized(legacy.Key), StringComparison.OrdinalIgnoreCase), "normalized", "different"))
+                If comparison = "different" AndAlso decision.Field = "Countries" AndAlso legacy.Count > 0 AndAlso
+                    decision.Candidates.Any(Function(candidate) candidate.Source = pick AndAlso candidate.NormalizedValue.HasValue AndAlso
+                        Same(candidate.NormalizedValue.Value, legacy)) Then comparison = "normalized"
                 If decision.Field = "rating.source.default" AndAlso decision.Proposed.Count > 0 AndAlso legacy.Count = 0 Then
                     comparison = "legacy-rating-artifact"
                 End If

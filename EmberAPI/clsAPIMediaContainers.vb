@@ -133,6 +133,9 @@ Namespace MediaContainers
 
 #Region "Properties"
 
+        <XmlIgnore()>
+        Public Property ConfirmedAirDateLookup As Boolean
+
         <XmlElement("id")>
         Public Property DefaultId() As DefaultId
             Get

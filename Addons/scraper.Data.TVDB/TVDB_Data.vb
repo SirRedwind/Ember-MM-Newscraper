@@ -369,7 +369,7 @@ Public Class TVDB_Data
         Dim FilteredOptions As Structures.ScrapeOptions = Functions.ScrapeOptionsAndAlso(ScrapeOptions, ConfigScrapeOptions)
 
         If oDBTVEpisode.TVShow.UniqueIDs.TVDbIdSpecified Then
-            If Not oDBTVEpisode.TVEpisode.Episode = -1 AndAlso Not oDBTVEpisode.TVEpisode.Season = -1 Then
+            If oDBTVEpisode.Ordering <> Enums.EpisodeOrdering.DayOfYear AndAlso oDBTVEpisode.TVEpisode.Episode >= 0 AndAlso oDBTVEpisode.TVEpisode.Season >= 0 Then
                 nTVEpisode = _scraper.GetTVEpisodeInfo(oDBTVEpisode.TVShow.UniqueIDs.TVDbId, oDBTVEpisode.TVEpisode.Season, oDBTVEpisode.TVEpisode.Episode, oDBTVEpisode.Ordering, FilteredOptions)
             ElseIf oDBTVEpisode.TVEpisode.AiredSpecified Then
                 nTVEpisode = _scraper.GetTVEpisodeInfo(oDBTVEpisode.TVShow.UniqueIDs.TVDbId, oDBTVEpisode.TVEpisode.Aired, FilteredOptions)

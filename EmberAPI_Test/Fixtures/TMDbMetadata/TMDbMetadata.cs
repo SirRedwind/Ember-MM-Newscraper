@@ -87,6 +87,14 @@ static class TMDbMetadata
             Console.WriteLine("Passed {0} TMDb season episode assertions.", assertions);
             return;
         }
+#if !BASELINE
+        if (args.Contains("--tv-air-date"))
+        {
+            VerifyAirDateIdentity();
+            Console.WriteLine("Passed {0} TMDb air-date identity assertions.", assertions);
+            return;
+        }
+#endif
         if (args.Contains("--tvdb-lookup") || args.Contains("--tvdb-lookup-baseline"))
         {
             VerifyTvDbLookup(args.Contains("--tvdb-lookup-baseline"));
@@ -742,7 +750,7 @@ static class TMDbMetadata
                 var modifiers = new Structures.ScrapeModifiers { withEpisodes = true };
                 var options = EpisodeOptions();
                 var method = typeof(Scraper).GetMethod("BeginRequests", Private);
-                using ((IDisposable)method.Invoke(scraper, new object[] { (Func<bool>)(() => cancel.IsCancellationRequested) }))
+                using ((IDisposable)method.Invoke(scraper, new object[] { (Func<bool>)(() => cancel.IsCancellationRequested), "en-US" }))
                 {
                     try
                     {
@@ -809,6 +817,34 @@ static class TMDbMetadata
     }
 
 #if !BASELINE
+    static void VerifyAirDateIdentity()
+    {
+        using (var server = new Server())
+        {
+            var scraper = Configured(server);
+            var fields = new Structures.ScrapeOptions { bEpisodeTitle = true };
+            const string seasonTwo = "{\"id\":51,\"season_number\":2,\"episodes\":[{\"season_number\":2,\"episode_number\":1,\"air_date\":\"2020-02-03\"}]}";
+            server.ArtworkBody = path =>
+                path.Contains("/tv/42?") ? Show.Replace("[{\"season_number\":1}]", "[{\"season_number\":1},{\"season_number\":2}]") :
+                path.Contains("/tv/42/season/2?") ? seasonTwo : null;
+            server.Clear();
+            Check("same date in different seasons is ambiguous", scraper.GetInfo_TVEpisode(42, "2020-02-03", ref fields), null);
+            Check("ambiguous date fetches both seasons and skips episode details", server.Targets.Count, 3);
+
+            server.ResponseStatus = path => path.Contains("/tv/42/season/2?") ? "404 Not Found" : null;
+            Check("missing later season prevents confirming uniqueness", scraper.GetInfo_TVEpisode(42, "2020-02-03", ref fields), null);
+            server.ResponseStatus = null;
+            server.ArtworkBody = path =>
+                path.Contains("/tv/42?") ? Show.Replace("[{\"season_number\":1}]", "[{\"season_number\":1},{\"season_number\":2}]") :
+                path.Contains("/tv/42/season/2?") ? seasonTwo.Replace("2020-02-03", "2020-02-04") : null;
+            server.Clear();
+            var result = scraper.GetInfo_TVEpisode(42, "2020-02-03", ref fields);
+            Check("unique date still returns the correct episode ID", result.UniqueIDs.TMDbId, 43);
+            Check("date evidence is captured when the metadata date field is disabled", result.ConfirmedAirDateLookup && result.Aired == "2020-02-03", true);
+            Check("details are retrieved after all seasons have been checked", server.Targets.Last().Contains("/episode/2?"), true);
+        }
+    }
+
     static void VerifyDetails()
     {
         using (var server = new Server())

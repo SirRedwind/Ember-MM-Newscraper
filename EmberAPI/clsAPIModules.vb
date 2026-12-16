@@ -1293,20 +1293,24 @@ Public Class ModulesManager
                     retrievalFailed = retrievalFailed OrElse ret.RetrievalFailed
 
                     If ret.Result IsNot Nothing Then
+                        If NFO.TVChildIdEvidence(DBElement.TVEpisode.UniqueIDs, ret.Result.UniqueIDs) = "id-conflict" Then
+                            logger.Trace("[TV Child Identity] episode provider={0} result=id-conflict", _externalScraperModule.ProcessorModule.ModuleName)
+                            If ret.breakChain Then Exit For
+                            Continue For
+                        End If
                         ScrapedList.Add(ret.Result)
 
                         'set new informations for following scrapers
                         If ret.Result.UniqueIDsSpecified Then
                             oEpisode.TVEpisode.UniqueIDs.AddRange(ret.Result.UniqueIDs)
                         End If
-                        If ret.Result.AiredSpecified Then
+                        If Not oEpisode.TVEpisode.AiredSpecified AndAlso ret.Result.AiredSpecified Then
                             oEpisode.TVEpisode.Aired = ret.Result.Aired
                         End If
-                        If ret.Result.EpisodeSpecified Then
-                            oEpisode.TVEpisode.Episode = ret.Result.Episode
-                        End If
-                        If ret.Result.SeasonSpecified Then
-                            oEpisode.TVEpisode.Season = ret.Result.Season
+                        'Only the aired order accepts newly identified aired coordinates.
+                        If oEpisode.Ordering = Enums.EpisodeOrdering.Standard Then
+                            If oEpisode.TVEpisode.Episode < 0 AndAlso ret.Result.EpisodeSpecified Then oEpisode.TVEpisode.Episode = ret.Result.Episode
+                            If oEpisode.TVEpisode.Season < 0 AndAlso ret.Result.SeasonSpecified Then oEpisode.TVEpisode.Season = ret.Result.Season
                         End If
                         If ret.Result.TitleSpecified Then
                             oEpisode.TVEpisode.Title = ret.Result.Title
@@ -1316,7 +1320,10 @@ Public Class ModulesManager
                 Next
 
                 'Merge scraperresults considering global datascraper settings
-                DBElement = NFO.MergeDataScraperResults_TVEpisode_Single(DBElement, ScrapedList, ScrapeOptions)
+                If If(cancellationPending?.Invoke(), False) Then Return MetadataScrapeOutcome.Cancelled
+                If ScrapedList.Count > 0 AndAlso Not NFO.MergeTVEpisodeSingle(DBElement, ScrapedList, ScrapeOptions) Then
+                    Return CompleteMetadataScrape("ScrapeData_TVEpisode", 0, retrievalFailed)
+                End If
 
                 'create cache paths for Actor Thumbs
                 DBElement.TVEpisode.CreateCachePaths_ActorsThumbs()
@@ -1379,6 +1386,10 @@ Public Class ModulesManager
                     If ret.Cancelled OrElse If(cancellationPending?.Invoke(), False) Then Return True
 
                     If ret.Result IsNot Nothing Then
+                        logger.Trace("[TV Child Identity] season ordering={0} parent-known={1} parent-resolved={2} provider={3} ids={4} library-season={5} returned-season={6}",
+                            DBElement.Ordering, DBElement.TVShow.UniqueIDsSpecified, ret.ResolvedParentTMDbId > 0,
+                            _externalScraperModule.ProcessorModule.ModuleName, NFO.TVChildIdEvidence(DBElement.TVSeason.UniqueIDs, ret.Result.UniqueIDs),
+                            DBElement.TVSeason.Season, ret.Result.Season)
                         ScrapedList.Add(ret.Result)
                         If ret.ResolvedParentTMDbId > 0 AndAlso oSeason.TVShow.UniqueIDs.TMDbId <= 0 Then
                             resolvedParentId = ret.ResolvedParentTMDbId

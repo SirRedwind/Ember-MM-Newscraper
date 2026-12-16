@@ -967,7 +967,7 @@ Public Class TMDB_Data
         End If
 
         If oDBElement.TVShow.UniqueIDs.TMDbIdSpecified Then
-            If Not oDBElement.TVEpisode.Episode = -1 AndAlso Not oDBElement.TVEpisode.Season = -1 Then
+            If oDBElement.Ordering = Enums.EpisodeOrdering.Standard AndAlso oDBElement.TVEpisode.Episode >= 0 AndAlso oDBElement.TVEpisode.Season >= 0 Then
                 nTVEpisode = _TMDBAPI_TV.GetInfo_TVEpisode(oDBElement.TVShow.UniqueIDs.TMDbId, oDBElement.TVEpisode.Season, oDBElement.TVEpisode.Episode, FilteredOptions)
             ElseIf oDBElement.TVEpisode.AiredSpecified Then
                 nTVEpisode = _TMDBAPI_TV.GetInfo_TVEpisode(oDBElement.TVShow.UniqueIDs.TMDbId, oDBElement.TVEpisode.Aired, FilteredOptions)

@@ -910,19 +910,33 @@ Public Class Scraper
         ShowInfo = ResolveRequest(Function(token) TVClient.GetTvShowAsync(showId, language:=TVLanguage, cancellationToken:=token), String.Format("GetInfo_TVEpisodeByAirDate/GetTvShow: tmdbID={0}, Language={1}", showId, TVLanguage))
         If ShowInfo Is Nothing OrElse ShowInfo.Seasons Is Nothing Then Return Nothing
 
-        For Each aSeason As TMDbLib.Objects.Search.SearchTvSeason In ShowInfo.Seasons
-            If aSeason Is Nothing Then Continue For
-            Dim SeasonInfo As TMDbLib.Objects.TvShows.TvSeason = ResolveRequest(Function(token) TVClient.GetTvSeasonAsync(showId, aSeason.SeasonNumber, language:=TVLanguage, cancellationToken:=token), String.Format("GetInfo_TVEpisodeByAirDate/GetTvSeason: tmdbID={0}, Season={1}, Language={2}", showId, aSeason.SeasonNumber, TVLanguage))
-            If SeasonInfo Is Nothing OrElse SeasonInfo.Episodes Is Nothing Then Continue For
-            Dim EpisodeList As IEnumerable(Of TMDbLib.Objects.Search.TvSeasonEpisode) = SeasonInfo.Episodes.Where(Function(f) f IsNot Nothing AndAlso f.AirDate.HasValue AndAlso f.AirDate.Value.Date = targetDate.Date).Take(2).ToList()
-            If EpisodeList IsNot Nothing AndAlso EpisodeList.Count = 1 Then
-                Return GetInfo_TVEpisode(showId, EpisodeList(0).SeasonNumber, EpisodeList(0).EpisodeNumber, filteredOptions)
-            ElseIf EpisodeList.Count > 0 Then
+        Dim match As TMDbLib.Objects.Search.TvSeasonEpisode = Nothing
+        For Each seasonNumber In ShowInfo.Seasons.Where(Function(season) season IsNot Nothing).
+            Select(Function(season) season.SeasonNumber).Distinct()
+            ThrowIfCancelled()
+            Dim season = ResolveRequest(Function(token) TVClient.GetTvSeasonAsync(showId, seasonNumber, language:=TVLanguage, cancellationToken:=token),
+                                        String.Format("GetInfo_TVEpisodeByAirDate/GetTvSeason: tmdbID={0}, Season={1}, Language={2}", showId, seasonNumber, TVLanguage))
+            If season Is Nothing OrElse season.Episodes Is Nothing Then
+                _Logger.Trace("[TV Child Identity] episode provider=TMDB result=incomplete-date-catalog")
                 Return Nothing
             End If
+            For Each candidate In season.Episodes.Where(Function(episode) episode IsNot Nothing AndAlso
+                episode.AirDate.HasValue AndAlso episode.AirDate.Value.Date = targetDate.Date)
+                If match IsNot Nothing Then
+                    _Logger.Trace("[TV Child Identity] episode provider=TMDB result=ambiguous-date")
+                    Return Nothing
+                End If
+                match = candidate
+            Next
         Next
 
-        Return Nothing
+        If match Is Nothing Then Return Nothing
+        Dim result = GetInfo_TVEpisode(showId, match.SeasonNumber, match.EpisodeNumber, filteredOptions)
+        If result IsNot Nothing Then
+            result.ConfirmedAirDateLookup = True
+            If Not result.AiredSpecified Then result.Aired = targetDate.ToString("yyyy-MM-dd", Globalization.CultureInfo.InvariantCulture)
+        End If
+        Return result
     End Function
 
     Public Function GetInfo_TVEpisode(ByVal showId As Integer, ByVal seasonNumber As Integer, ByVal episodeNumber As Integer, ByRef filteredOptions As Structures.ScrapeOptions) As MediaContainers.EpisodeDetails

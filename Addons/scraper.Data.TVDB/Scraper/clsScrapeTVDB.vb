@@ -379,23 +379,25 @@ Namespace TVDBs
                 End If
                 Dim TVShowInfo = APIResult.Result
 
-                Dim EpisodeInfo As TVDB.Model.Episode = Nothing
+                Dim matches As IEnumerable(Of TVDB.Model.Episode)
 
                 Select Case tEpisodeOrdering
                     Case Enums.EpisodeOrdering.Absolute
-                        EpisodeInfo = TVShowInfo.Episodes.FirstOrDefault(Function(f) f.AbsoluteNumber = EpisodeNumber)
+                        matches = TVShowInfo.Episodes.Where(Function(f) f.AbsoluteNumber = EpisodeNumber)
                     Case Enums.EpisodeOrdering.DVD
-                        EpisodeInfo = TVShowInfo.Episodes.FirstOrDefault(Function(f) f.DVDEpisodeNumber = EpisodeNumber AndAlso f.DVDSeason = SeasonNumber)
+                        matches = TVShowInfo.Episodes.Where(Function(f) f.DVDEpisodeNumber = EpisodeNumber AndAlso f.DVDSeason = SeasonNumber)
                     Case Enums.EpisodeOrdering.Standard
-                        EpisodeInfo = TVShowInfo.Episodes.FirstOrDefault(Function(f) f.Number = EpisodeNumber AndAlso f.SeasonNumber = SeasonNumber)
+                        matches = TVShowInfo.Episodes.Where(Function(f) f.Number = EpisodeNumber AndAlso f.SeasonNumber = SeasonNumber)
+                    Case Else
+                        Return Nothing
                 End Select
 
-                If Not EpisodeInfo Is Nothing Then
-                    Dim nEpisode As MediaContainers.EpisodeDetails = MapEpisode(EpisodeInfo, TVShowInfo, tvdbID, FilteredOptions)
-                    Return nEpisode
-                Else
+                Dim episodes = matches.Take(2).ToList()
+                If episodes.Count <> 1 Then
+                    If episodes.Count > 1 Then _Logger.Trace("[TV Child Identity] episode provider=TVDB ordering={0} result=ambiguous-coordinate", tEpisodeOrdering)
                     Return Nothing
                 End If
+                Return MapEpisode(episodes(0), TVShowInfo, tvdbID, FilteredOptions)
             Catch ex As Exception
                 _Logger.Error(String.Concat("TVDB Scraper: Can't get informations for TV Show with ID: ", tvdbID))
                 Return Nothing
@@ -412,19 +414,21 @@ Namespace TVDBs
             End If
             Dim TVShowInfo = APIResult.Result
 
-            Dim EpisodeList As IEnumerable(Of TVDB.Model.Episode) = TVShowInfo.Episodes.Where(Function(f) f.FirstAired = dAired)
-            If EpisodeList IsNot Nothing AndAlso EpisodeList.Count = 1 Then
-                Dim nEpisode As MediaContainers.EpisodeDetails = MapEpisode(EpisodeList(0), TVShowInfo, tvdbId, filteredOptions)
-                Return nEpisode
-            Else
+            Dim episodes = TVShowInfo.Episodes.Where(Function(episode) episode.FirstAired.Date = dAired.Date).Take(2).ToList()
+            If episodes.Count <> 1 Then
+                If episodes.Count > 1 Then _Logger.Trace("[TV Child Identity] episode provider=TVDB result=ambiguous-date")
                 Return Nothing
             End If
+            Dim result = MapEpisode(episodes(0), TVShowInfo, tvdbId, filteredOptions)
+            result.ConfirmedAirDateLookup = True
+            If Not result.AiredSpecified Then result.Aired = dAired.ToString("yyyy-MM-dd", Globalization.CultureInfo.InvariantCulture)
+            Return result
 
         End Function
 
         Private Function MapEpisode(ByVal EpisodeInfo As TVDB.Model.Episode, ByVal TVShowInfo As TVDBSeriesArchive,
                                     ByVal seriesId As Integer, ByVal FilteredOptions As Structures.ScrapeOptions) As MediaContainers.EpisodeDetails
-            Dim nEpisode As New MediaContainers.EpisodeDetails
+            Dim nEpisode As New MediaContainers.EpisodeDetails With {.Scrapersource = "TVDB"}
 
             'IDs
             nEpisode.UniqueIDs.TVDbId = EpisodeInfo.Id

@@ -758,6 +758,29 @@ static class TVDBActors
         if (!metadata || artwork.MainPosters.Count == 0 || still.EpisodePosters.Count == 0) Environment.ExitCode = 2;
     }
 
+    static void TestEpisodeIdentity()
+    {
+        var series = SeriesXml.Replace("</Episode>", "<DVD_season>3</DVD_season><DVD_episodenumber>4.2</DVD_episodenumber><absolute_number>18</absolute_number></Episode>");
+        var duplicate = "<Episode><id>457</id><seasonid>790</seasonid><SeasonNumber>2</SeasonNumber><EpisodeNumber>1</EpisodeNumber>" +
+            "<DVD_season>3</DVD_season><DVD_episodenumber>4</DVD_episodenumber><absolute_number>18</absolute_number>" +
+            "<EpisodeName>Second episode</EpisodeName><FirstAired>2020-01-02</FirstAired></Episode>";
+        using (var server = new ArtworkServer(MakeArchive(Cast, series.Replace("</Data>", duplicate + "</Data>"), Banners), null))
+        {
+            var data = new ScraperModule.TVDBs.Scraper(new ScraperModule.TVDB_Data.SpecialSettings { APIKey = "fixture", Language = "en" });
+            SetField(data, "_TVDBMirror", new Mirror { Address = server.Host });
+            var options = new Structures.ScrapeOptions { bEpisodeTitle = true };
+            var first = data.GetTVEpisodeInfo(123, 1, 2, Enums.EpisodeOrdering.Standard, ref options);
+            Check("aired key resolves the correct episode", 456, first.UniqueIDs.TVDbId);
+            Check("DVD precision is retained in the provider result", 4.2, first.EpisodeDVD);
+            Check("exact integer DVD lookup skips the neighboring fraction", 457,
+                data.GetTVEpisodeInfo(123, 3, 4, Enums.EpisodeOrdering.DVD, ref options).UniqueIDs.TVDbId);
+            Check("duplicate absolute numbering is ambiguous", null,
+                data.GetTVEpisodeInfo(123, 1, 18, Enums.EpisodeOrdering.Absolute, ref options));
+            Check("same-day episodes across seasons are ambiguous", null, data.GetTVEpisodeInfo(123, "2020-01-02", ref options));
+            Check("episode verification reuses the existing archive", 1, server.Targets.Count);
+        }
+    }
+
     [STAThread]
     static void Main(string[] args)
     {
@@ -768,6 +791,12 @@ static class TVDBActors
             return;
         }
         WebRequest.DefaultWebProxy = null;
+        if (args.Length > 0 && args[0] == "--episode-identity")
+        {
+            TestEpisodeIdentity();
+            Console.WriteLine("Passed " + checks + " TVDB episode identity assertions.");
+            return;
+        }
         if (args.Length > 0 && args[0] == "--parallel-show")
         {
             TestParallelShow();

@@ -129,6 +129,13 @@ Public Class clsXMLSimpleMapping
         Return Not bNoChanges
     End Function
 
+    Friend Function PreviewMapping(values As IEnumerable(Of String)) As List(Of String)
+        Dim mapped = values.Select(Function(value) If(Mappings.FirstOrDefault(Function(entry) entry.Input = value)?.MappedTo, value)).
+            Distinct().ToList()
+        mapped.Sort()
+        Return mapped
+    End Function
+
     Public Function RunMapping(ByRef listToBeMapped As List(Of String), Optional ByVal addNewInputs As Boolean = True) As Boolean
         Dim nResult As New List(Of String)
         Dim bNewInputAdded As Boolean
