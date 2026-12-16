@@ -136,6 +136,15 @@ Namespace MediaContainers
         <XmlIgnore()>
         Public Property ConfirmedAirDateLookup As Boolean
 
+        <XmlIgnore()>
+        Public Property ScrapedParentIds As UniqueidContainer
+
+        <XmlIgnore()>
+        Public Property ScrapedAirDate As String
+
+        <XmlIgnore()>
+        Public Property ScrapedFieldLanguages As Dictionary(Of String, String)
+
         <XmlElement("id")>
         Public Property DefaultId() As DefaultId
             Get

@@ -942,7 +942,11 @@ Public Class Scraper
     Public Function GetInfo_TVEpisode(ByVal showId As Integer, ByVal seasonNumber As Integer, ByVal episodeNumber As Integer, ByRef filteredOptions As Structures.ScrapeOptions) As MediaContainers.EpisodeDetails
         Dim result = RequestTVEpisode(showId, seasonNumber, episodeNumber, EpisodeMethods(filteredOptions))
         If result Is Nothing Then Return Nothing
-        Return MapTVEpisode(showId, result, filteredOptions)
+        Dim episode = MapTVEpisode(showId, result, filteredOptions, captureEvidence:=True)
+        If result.SeasonNumber = seasonNumber AndAlso result.EpisodeNumber = episodeNumber Then
+            episode.ScrapedParentIds = New MediaContainers.UniqueidContainer(Enums.ContentType.TVShow) With {.TMDbId = showId}
+        End If
+        Return episode
     End Function
 
     Private Shared Function EpisodeMethods(filteredOptions As Structures.ScrapeOptions) As TvEpisodeMethods
@@ -964,10 +968,15 @@ Public Class Scraper
     End Function
 
     Private Function MapTVEpisode(showId As Integer, result As TvEpisode, filteredOptions As Structures.ScrapeOptions,
-                                  Optional englishSeasonEpisode As TvSeasonEpisode = Nothing) As MediaContainers.EpisodeDetails
+                                  Optional englishSeasonEpisode As TvSeasonEpisode = Nothing,
+                                  Optional captureEvidence As Boolean = False) As MediaContainers.EpisodeDetails
         Dim fallback = EnglishFallback(Function(token) TVEnglishClient.GetTvEpisodeAsync(showId, result.SeasonNumber, result.EpisodeNumber, cancellationToken:=token), "GetTVEpisode (English fallback)")
 
         Dim nTVEpisode As New MediaContainers.EpisodeDetails With {.Scrapersource = "TMDB"}
+        If captureEvidence Then
+            nTVEpisode.ScrapedAirDate = result.AirDate?.ToString("yyyy-MM-dd", Globalization.CultureInfo.InvariantCulture)
+            nTVEpisode.ScrapedFieldLanguages = New Dictionary(Of String, String)
+        End If
 
         'IDs
         nTVEpisode.UniqueIDs.TMDbId = CInt(Result.Id)
@@ -1041,7 +1050,11 @@ Public Class Scraper
         If filteredOptions.bEpisodePlot Then
             Dim plot = If(String.IsNullOrEmpty(result.Overview), englishSeasonEpisode?.Overview, result.Overview)
             If String.IsNullOrEmpty(plot) Then plot = fallback.Value?.Overview
-            If Not String.IsNullOrEmpty(plot) Then nTVEpisode.Plot = plot
+            If Not String.IsNullOrEmpty(plot) Then
+                nTVEpisode.Plot = plot
+                If captureEvidence Then nTVEpisode.ScrapedFieldLanguages("Plot") =
+                    If(String.IsNullOrEmpty(result.Overview), "english-fallback-request", "requested:" & TVLanguage)
+            End If
         End If
 
         'Rating
@@ -1065,7 +1078,11 @@ Public Class Scraper
         If filteredOptions.bEpisodeTitle Then
             Dim title = If(String.IsNullOrEmpty(result.Name), englishSeasonEpisode?.Name, result.Name)
             If String.IsNullOrEmpty(title) Then title = fallback.Value?.Name
-            If Not String.IsNullOrEmpty(title) Then nTVEpisode.Title = title
+            If Not String.IsNullOrEmpty(title) Then
+                nTVEpisode.Title = title
+                If captureEvidence Then nTVEpisode.ScrapedFieldLanguages("Title") =
+                    If(String.IsNullOrEmpty(result.Name), "english-fallback-request", "requested:" & TVLanguage)
+            End If
         End If
 
         Return nTVEpisode

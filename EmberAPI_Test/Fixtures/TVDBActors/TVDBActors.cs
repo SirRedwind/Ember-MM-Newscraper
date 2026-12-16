@@ -771,6 +771,8 @@ static class TVDBActors
             var options = new Structures.ScrapeOptions { bEpisodeTitle = true };
             var first = data.GetTVEpisodeInfo(123, 1, 2, Enums.EpisodeOrdering.Standard, ref options);
             Check("aired key resolves the correct episode", 456, first.UniqueIDs.TVDbId);
+            Check("standalone archive result carries its series identity", 123, first.ScrapedParentIds.TVDbId);
+            Check("archive locale is request evidence only", "requested:en", first.ScrapedFieldLanguages["Title"]);
             Check("DVD precision is retained in the provider result", 4.2, first.EpisodeDVD);
             Check("exact integer DVD lookup skips the neighboring fraction", 457,
                 data.GetTVEpisodeInfo(123, 3, 4, Enums.EpisodeOrdering.DVD, ref options).UniqueIDs.TVDbId);

@@ -176,6 +176,7 @@ Public Class frmMain
     Private _SelectedScrapeTypeMode As String = String.Empty
     Private _SelectedContentType As String = String.Empty
     Private _scrapeStartPending As Boolean = False
+    Private _metadataPreviewWorker As Object
 
     Private oldStatus As String = String.Empty
 
@@ -3820,6 +3821,15 @@ Public Class frmMain
         End Using
 
         MainTab_SetCount_TV()
+    End Sub
+
+    Private Sub cmnuEpisodePreviewMetadata_Click(sender As Object, e As EventArgs) Handles cmnuEpisodePreviewMetadata.Click
+        If dgvTVEpisodes.SelectedRows.Count <> 1 Then Return
+        Dim settings = Master.eSettings
+        Dim options As New Structures.ScrapeOptions With {.bEpisodeTitle = settings.TVScraperEpisodeTitle,
+            .bEpisodePlot = settings.TVScraperEpisodePlot, .bEpisodeAired = settings.TVScraperEpisodeAired}
+        Scraper_CreateList_TVEpisode(Enums.ScrapeType.SingleScrape, options,
+                                     New Structures.ScrapeModifiers With {.EpisodeNFO = True, .TVEpisodeMetadataPreview = True})
     End Sub
 
     Private Sub cmnuEpisodeRescrape_Click(ByVal sender As Object, ByVal e As EventArgs) Handles cmnuEpisodeScrape.Click
@@ -7584,6 +7594,7 @@ Public Class frmMain
                         cmnuEpisodeEdit.Visible = False
                         cmnuEpisodeScrapeSeparator.Visible = True
                         cmnuEpisodeScrape.Visible = False
+                        cmnuEpisodePreviewMetadata.Visible = False
                         cmnuEpisodeChange.Visible = False
                         cmnuEpisodeSep3.Visible = False
                         cmnuEpisodeOpenFolder.Visible = False
@@ -7655,6 +7666,7 @@ Public Class frmMain
                         cmnuEpisodeEdit.Visible = True
                         cmnuEpisodeScrapeSeparator.Visible = True
                         cmnuEpisodeScrape.Visible = True
+                        cmnuEpisodePreviewMetadata.Visible = True
                         cmnuEpisodeChange.Visible = True
                         cmnuEpisodeSep3.Visible = True
                         cmnuEpisodeOpenFolder.Visible = True
@@ -15035,6 +15047,7 @@ Public Class frmMain
                 .EpisodeMeta = ScrapeModifiers.EpisodeMeta,
                 .ForceMediaInfo = ScrapeModifiers.ForceMediaInfo,
                 .EpisodeNFO = ScrapeModifiers.EpisodeNFO,
+                .TVEpisodeMetadataPreview = ScrapeModifiers.TVEpisodeMetadataPreview,
                 .EpisodePoster = ScrapeModifiers.EpisodePoster AndAlso PosterAllowed
             }
 
@@ -15111,7 +15124,7 @@ Public Class frmMain
                     tslLoading.Text = Master.eLang.GetString(139, "Scraping:")
             End Select
 
-            If Not sType = Enums.ScrapeType.SingleScrape Then
+            If sType <> Enums.ScrapeType.SingleScrape OrElse ScrapeModifiers.TVEpisodeMetadataPreview Then
                 btnCancel.Text = Master.eLang.GetString(54, "Cancel Scraper")
                 lblCanceling.Text = Master.eLang.GetString(53, "Canceling Scraper...")
                 btnCancel.Visible = True
@@ -15444,7 +15457,7 @@ Public Class frmMain
                     tslLoading.Text = Master.eLang.GetString(139, "Scraping:")
             End Select
 
-            If Not sType = Enums.ScrapeType.SingleScrape Then
+            If sType <> Enums.ScrapeType.SingleScrape OrElse ScrapeModifiers.TVShowMetadataPreview Then
                 btnCancel.Text = Master.eLang.GetString(54, "Cancel Scraper")
                 lblCanceling.Text = Master.eLang.GetString(53, "Canceling Scraper...")
                 btnCancel.Visible = True
@@ -15828,6 +15841,8 @@ Public Class frmMain
 
     Private Sub Scraper_DoWork_TVEpisode(ByVal sender As Object, ByVal e As System.ComponentModel.DoWorkEventArgs) Handles bwTVEpisodeScraper.DoWork
         Dim Args As Arguments = DirectCast(e.Argument, Arguments)
+        Dim preview = Args.ScrapeList.Count = 1 AndAlso Args.ScrapeList(0).ScrapeModifiers.TVEpisodeMetadataPreview
+        If preview Then _metadataPreviewWorker = sender
         Dim Cancelled As Boolean = False
         Dim DBScrapeEpisode As New Database.DBElement(Enums.ContentType.TVEpisode)
         Dim mediaInfoContext As New MediaInfoOperationContext(Function() bwTVEpisodeScraper.CancellationPending)
@@ -15850,6 +15865,13 @@ Public Class frmMain
 
             DBScrapeEpisode = Master.DB.Load_TVEpisode(Convert.ToInt64(tScrapeItem.DataRow.Item("idEpisode")), True)
             'ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.BeforeEdit_Movie, Nothing, DBScrapeMovie)
+
+            If preview Then
+                bwTVEpisodeScraper.ReportProgress(-3, "Previewing episode metadata")
+                e.Result = ModulesManager.Instance.ScrapeData_TVEpisodeWithOutcome(DBScrapeEpisode, Args.ScrapeOptions, False,
+                    Function() bwTVEpisodeScraper.CancellationPending, True)
+                Return
+            End If
 
             If tScrapeItem.ScrapeModifiers.EpisodeNFO Then
                 bwTVEpisodeScraper.ReportProgress(-3, String.Concat(Master.eLang.GetString(253, "Scraping Data"), ":"))
@@ -15945,6 +15967,7 @@ Public Class frmMain
         Dim Args As Arguments = DirectCast(e.Argument, Arguments)
         Dim Cancelled As Boolean = False
         Dim previewOnly = Args.ScrapeList.Count = 1 AndAlso Args.ScrapeList(0).ScrapeModifiers.TVSeasonMetadataPreview
+        If previewOnly Then _metadataPreviewWorker = sender
         Dim DBScrapeSeason As New Database.DBElement(Enums.ContentType.TVSeason)
 
         logger.Trace(String.Format("[TVSeason Scraper] [Start] Seasons Count [{0}]", Args.ScrapeList.Count.ToString))
@@ -15973,8 +15996,13 @@ Public Class frmMain
 
             If tScrapeItem.ScrapeModifiers.SeasonNFO Then
                 bwTVSeasonScraper.ReportProgress(-3, String.Concat(Master.eLang.GetString(253, "Scraping Data"), ":"))
-                If ModulesManager.Instance.ScrapeData_TVSeason(DBScrapeSeason, Args.ScrapeOptions, Args.ScrapeList.Count = 1,
-                                                               Function() bwTVSeasonScraper.CancellationPending, allowParentSelection, previewOnly) Then
+                Dim outcome = ModulesManager.Instance.ScrapeData_TVSeasonWithOutcome(DBScrapeSeason, Args.ScrapeOptions,
+                    Not previewOnly AndAlso Args.ScrapeList.Count = 1, Function() bwTVSeasonScraper.CancellationPending, allowParentSelection, previewOnly)
+                If previewOnly AndAlso outcome <> MetadataScrapeOutcome.Success Then
+                    e.Result = outcome
+                    Return
+                End If
+                If outcome <> MetadataScrapeOutcome.Success Then
                     Cancelled = True
                     If Args.ScrapeType = Enums.ScrapeType.SingleAuto OrElse Args.ScrapeType = Enums.ScrapeType.SingleField OrElse Args.ScrapeType = Enums.ScrapeType.SingleScrape Then
                         logger.Trace(String.Format("Canceled scraping: {0}: Season {1}", DBScrapeSeason.TVShow.Title, DBScrapeSeason.TVSeason.Season))
@@ -16054,6 +16082,8 @@ Public Class frmMain
 
     Private Sub Scraper_DoWork_TVShow(ByVal sender As Object, ByVal e As System.ComponentModel.DoWorkEventArgs) Handles bwTVScraper.DoWork
         Dim Args As Arguments = DirectCast(e.Argument, Arguments)
+        Dim preview = Args.ScrapeList.Count = 1 AndAlso Args.ScrapeList(0).ScrapeModifiers.TVShowMetadataPreview
+        If preview Then _metadataPreviewWorker = sender
         Dim Cancelled As Boolean = False
         Dim DBScrapeShow As New Database.DBElement(Enums.ContentType.TVShow)
         Dim mediaInfoContext As New MediaInfoOperationContext(Function() bwTVScraper.CancellationPending)
@@ -16084,7 +16114,7 @@ Public Class frmMain
                 (tScrapeItem.ScrapeModifiers.withSeasons AndAlso tScrapeItem.ScrapeModifiers.SeasonNFO)) Then
                 bwTVScraper.ReportProgress(-3, String.Concat(Master.eLang.GetString(253, "Scraping Data"), ":"))
                 Dim outcome = ModulesManager.Instance.ScrapeData_TVShowWithOutcome(
-                    DBScrapeShow, tScrapeItem.ScrapeModifiers, Args.ScrapeType, Args.ScrapeOptions, Args.ScrapeList.Count = 1,
+                    DBScrapeShow, tScrapeItem.ScrapeModifiers, Args.ScrapeType, Args.ScrapeOptions, Not preview AndAlso Args.ScrapeList.Count = 1,
                     Function() bwTVScraper.CancellationPending)
                 If FinishSingleMetadataScrape(Args.ScrapeType, outcome, bwTVScraper.CancellationPending, e) Then Return
                 Cancelled = outcome <> MetadataScrapeOutcome.Success
@@ -16350,11 +16380,14 @@ Public Class frmMain
     End Sub
 
     Private Sub Scraper_RunWorkerCompleted_TVEpisode(ByVal sender As Object, ByVal e As System.ComponentModel.RunWorkerCompletedEventArgs) Handles bwTVEpisodeScraper.RunWorkerCompleted
+        Dim preview = ReferenceEquals(_metadataPreviewWorker, sender)
         Try
             If e.Error IsNot Nothing Then
                 logger.Error(e.Error, "Scraper_RunWorkerCompleted_TVEpisode")
             ElseIf e.Cancelled Then
                 logger.Trace("[TVEpisode Scraper] [Cancelled] BackgroundWorker")
+            ElseIf preview Then
+                Return
             ElseIf TypeOf e.Result Is MetadataScrapeOutcome Then
                 NotifyMetadataScrapeOutcome(DirectCast(e.Result, MetadataScrapeOutcome))
             Else
@@ -16382,15 +16415,19 @@ Public Class frmMain
             prbCanceling.Visible = False
             pnlCancel.Visible = False
             SetControlsEnabled(True)
+            If preview Then CompleteMetadataPreview("Episode", e)
         End Try
     End Sub
 
     Private Sub Scraper_RunWorkerCompleted_TVSeason(ByVal sender As Object, ByVal e As System.ComponentModel.RunWorkerCompletedEventArgs) Handles bwTVSeasonScraper.RunWorkerCompleted
+        Dim preview = ReferenceEquals(_metadataPreviewWorker, sender)
         Try
             If e.Error IsNot Nothing Then
                 logger.Error(e.Error, "Scraper_RunWorkerCompleted_TVSeason")
             ElseIf e.Cancelled Then
                 logger.Trace("[TVSeason Scraper] [Cancelled] BackgroundWorker")
+            ElseIf preview Then
+                Return
             Else
                 Dim Res As Results = DirectCast(e.Result, Results)
 
@@ -16416,15 +16453,19 @@ Public Class frmMain
             prbCanceling.Visible = False
             pnlCancel.Visible = False
             SetControlsEnabled(True)
+            If preview Then CompleteMetadataPreview("Season", e)
         End Try
     End Sub
 
     Private Sub Scraper_RunWorkerCompleted_TVShow(ByVal sender As Object, ByVal e As System.ComponentModel.RunWorkerCompletedEventArgs) Handles bwTVScraper.RunWorkerCompleted
+        Dim preview = ReferenceEquals(_metadataPreviewWorker, sender)
         Try
             If e.Error IsNot Nothing Then
                 logger.Error(e.Error, "Scraper_RunWorkerCompleted_TVShow")
             ElseIf e.Cancelled Then
                 logger.Trace("[TVShow Scraper] [Cancelled] BackgroundWorker")
+            ElseIf preview AndAlso TypeOf e.Result Is MetadataScrapeOutcome Then
+                Return
             ElseIf TypeOf e.Result Is MetadataScrapeOutcome Then
                 NotifyMetadataScrapeOutcome(DirectCast(e.Result, MetadataScrapeOutcome))
             Else
@@ -16452,8 +16493,43 @@ Public Class frmMain
             prbCanceling.Visible = False
             pnlCancel.Visible = False
             SetControlsEnabled(True)
+            If preview Then CompleteMetadataPreview("Show", e)
         End Try
     End Sub
+
+    Private Sub CompleteMetadataPreview(item As String, e As ComponentModel.RunWorkerCompletedEventArgs)
+        _metadataPreviewWorker = Nothing
+        Dim outcome As MetadataScrapeOutcome
+        If e.Cancelled Then
+            outcome = MetadataScrapeOutcome.Cancelled
+        ElseIf e.Error IsNot Nothing Then
+            outcome = MetadataScrapeOutcome.RetrievalFailed
+        Else
+            outcome = If(TypeOf e.Result Is MetadataScrapeOutcome, DirectCast(e.Result, MetadataScrapeOutcome), MetadataScrapeOutcome.Success)
+        End If
+
+        Dim feedback = MetadataPreviewFeedback(item, outcome)
+        SetStatus(feedback.Title)
+        Notifications.NewNotification(feedback.Kind, feedback.Title, feedback.Detail)
+    End Sub
+
+    Private Shared Function MetadataPreviewFeedback(item As String, outcome As MetadataScrapeOutcome) As (Title As String, Detail As String, Kind As Notifications.Type)
+        Dim prefix = item & " metadata preview "
+        Select Case outcome
+            Case MetadataScrapeOutcome.Success
+                Return (prefix & "complete", "See the log for details.", Notifications.Type.Information)
+            Case MetadataScrapeOutcome.Cancelled
+                Return (prefix & "cancelled", "The retrieval was stopped.", Notifications.Type.Information)
+            Case MetadataScrapeOutcome.UnconfirmedIdentity
+                Return (prefix & "unavailable: identity could not be confirmed", "See the log for identity evidence.", Notifications.Type.Warning)
+            Case MetadataScrapeOutcome.NoResult
+                Return (prefix & "failed: no metadata found", "No enabled provider returned metadata for the preview.", Notifications.Type.Warning)
+            Case MetadataScrapeOutcome.Offline
+                Return (prefix & "failed: media is offline", "Check that the media source is online.", Notifications.Type.Warning)
+            Case Else
+                Return (prefix & "failed", "See the log for the retrieval error.", Notifications.Type.Warning)
+        End Select
+    End Function
 
     Private Shared Function IsSingleMetadataScrape(scrapeType As Enums.ScrapeType) As Boolean
         Return scrapeType = Enums.ScrapeType.SingleScrape OrElse scrapeType = Enums.ScrapeType.SingleAuto OrElse

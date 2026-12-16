@@ -1697,6 +1697,7 @@ Public Class Structures
     Public Structure ScrapeModifiers
         Public TVShowMetadataPreview As Boolean
         Public TVSeasonMetadataPreview As Boolean
+        Public TVEpisodeMetadataPreview As Boolean
 
 #Region "Fields"
 

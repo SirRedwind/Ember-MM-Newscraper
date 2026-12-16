@@ -6,7 +6,7 @@ Imports NLog
 Friend NotInheritable Class TVSeasonMergePreview
     Private Shared ReadOnly logger As Logger = LogManager.GetCurrentClassLogger()
 
-    Private Structure Candidate
+    Friend Structure Candidate
         Public Source As String
         Public Value As String
         Public Language As String
@@ -22,22 +22,24 @@ Friend NotInheritable Class TVSeasonMergePreview
             season IsNot Nothing AndAlso season.Season >= 0 AndAlso (season.UniqueIDs.TMDbId > 0 OrElse season.UniqueIDs.TVDbId > 0)
     End Function
 
-    Friend Shared Sub LogComparison(stored As Database.DBElement, actual As SeasonDetails, options As Structures.ScrapeOptions,
-                                    sources As List(Of (Name As String, Priority As Integer, Season As SeasonDetails)))
-        If Not logger.IsTraceEnabled Then Return
+    Friend Shared Function LogComparison(stored As Database.DBElement, actual As SeasonDetails, options As Structures.ScrapeOptions,
+                                         sources As List(Of (Name As String, Priority As Integer, Season As SeasonDetails))) As Boolean
         Try
             Dim lines = Describe(stored, actual, options, Master.eSettings, sources)
             For Each line In lines
                 logger.Trace("[TV Season Merge Preview] {0}", line)
             Next
-            If lines.Any(Function(line) line.StartsWith("field=", StringComparison.Ordinal)) Then
+            Dim compared = lines.Any(Function(line) line.StartsWith("field=", StringComparison.Ordinal))
+            If compared Then
                 logger.Trace("[TV Season Merge Preview] season={0} decisions={1} differing={2}", stored.TVSeason.Season,
                     lines.Length, lines.Count(Function(line) line.Contains("comparison=different")))
             End If
+            Return compared
         Catch ex As Exception
             logger.Warn("[TV Season Merge Preview] Comparison failed: {0}", ex.GetType().Name)
+            Return False
         End Try
-    End Sub
+    End Function
 
     Friend Shared Function Describe(stored As Database.DBElement, actual As SeasonDetails, options As Structures.ScrapeOptions,
                                     settings As Settings,
@@ -90,7 +92,7 @@ Friend NotInheritable Class TVSeasonMergePreview
         Return "unverified"
     End Function
 
-    Private Shared Function CompareField(field As String, stored As String, legacy As String, requested As Boolean, enabled As Boolean,
+    Friend Shared Function CompareField(field As String, stored As String, legacy As String, requested As Boolean, enabled As Boolean,
                                          locked As Boolean, language As String, conflict As Boolean, candidates As Candidate()) As String
         Dim before = If(stored, "")
         Dim current = If(legacy, "")
@@ -147,13 +149,13 @@ Friend NotInheritable Class TVSeasonMergePreview
         Return If(labels.Length = 1, labels.FirstOrDefault(), "")
     End Function
 
-    Private Shared Function IsComplete(field As String, value As String) As Boolean
+    Friend Shared Function IsComplete(field As String, value As String, Optional seasonTitle As Boolean = True) As Boolean
         If String.IsNullOrWhiteSpace(value) Then Return False
         Select Case field
             Case "Aired"
                 Return Date.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, Nothing)
             Case "Title"
-                If String.IsNullOrEmpty(StringUtils.FilterSeasonTitle(value)) Then Return False
+                If seasonTitle AndAlso String.IsNullOrEmpty(StringUtils.FilterSeasonTitle(value)) Then Return False
         End Select
         Dim text = value.Trim()
         Return Not (text.EndsWith("...", StringComparison.Ordinal) OrElse text.EndsWith("…", StringComparison.Ordinal))
@@ -163,7 +165,7 @@ Friend NotInheritable Class TVSeasonMergePreview
         Return String.Equals(TVShowMergePreview.Normalized(left), TVShowMergePreview.Normalized(right), StringComparison.Ordinal)
     End Function
 
-    Private Shared Function Token(value As String) As String
+    Friend Shared Function Token(value As String) As String
         Return If(String.IsNullOrWhiteSpace(value), "unknown", Regex.Replace(value, "[^a-zA-Z0-9_.:-]", "_"))
     End Function
 End Class

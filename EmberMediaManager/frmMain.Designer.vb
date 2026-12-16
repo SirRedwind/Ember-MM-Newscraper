@@ -427,6 +427,7 @@ Partial Class frmMain
         Me.cmnuEpisodeEditDataFields = New System.Windows.Forms.ToolStripMenuItem()
         Me.cmnuEpisodeScrapeSeparator = New System.Windows.Forms.ToolStripSeparator()
         Me.cmnuEpisodeScrape = New System.Windows.Forms.ToolStripMenuItem()
+        Me.cmnuEpisodePreviewMetadata = New System.Windows.Forms.ToolStripMenuItem()
         Me.cmnuEpisodeScrapeSelected = New System.Windows.Forms.ToolStripMenuItem()
         Me.cmnuEpisodeChange = New System.Windows.Forms.ToolStripMenuItem()
         Me.cmnuEpisodeSep3 = New System.Windows.Forms.ToolStripSeparator()
@@ -4735,7 +4736,7 @@ Partial Class frmMain
         '
         'cmnuEpisode
         '
-        Me.cmnuEpisode.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.cmnuEpisodeTitle, Me.cmnuEpisodeDatabaseSeparator, Me.cmnuEpisodeReload, Me.cmnuEpisodeMark, Me.cmnuEpisodeUnmark, Me.cmnuEpisodeWatched, Me.cmnuEpisodeUnwatched, Me.cmnuEpisodeLock, Me.cmnuEpisodeUnlock, Me.cmnuEpisodeEditSeparator, Me.cmnuEpisodeEdit, Me.cmnuEpisodeEditDataFields, Me.cmnuEpisodeScrapeSeparator, Me.cmnuEpisodeScrape, Me.cmnuEpisodeScrapeSelected, Me.cmnuEpisodeScrapeSingleDataField, Me.cmnuEpisodeChange, Me.cmnuEpisodeSep3, Me.cmnuEpisodeBrowseIMDB, Me.cmnuEpisodeBrowseTMDB, Me.cmnuEpisodeBrowseTVDB, Me.cmnuEpisodeOpenFolder, Me.cmnuEpisodeRemoveSeparator, Me.cmnuEpisodeRemove})
+        Me.cmnuEpisode.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.cmnuEpisodeTitle, Me.cmnuEpisodeDatabaseSeparator, Me.cmnuEpisodeReload, Me.cmnuEpisodeMark, Me.cmnuEpisodeUnmark, Me.cmnuEpisodeWatched, Me.cmnuEpisodeUnwatched, Me.cmnuEpisodeLock, Me.cmnuEpisodeUnlock, Me.cmnuEpisodeEditSeparator, Me.cmnuEpisodeEdit, Me.cmnuEpisodeEditDataFields, Me.cmnuEpisodeScrapeSeparator, Me.cmnuEpisodeScrape, Me.cmnuEpisodePreviewMetadata, Me.cmnuEpisodeScrapeSelected, Me.cmnuEpisodeScrapeSingleDataField, Me.cmnuEpisodeChange, Me.cmnuEpisodeSep3, Me.cmnuEpisodeBrowseIMDB, Me.cmnuEpisodeBrowseTMDB, Me.cmnuEpisodeBrowseTVDB, Me.cmnuEpisodeOpenFolder, Me.cmnuEpisodeRemoveSeparator, Me.cmnuEpisodeRemove})
         Me.cmnuEpisode.Name = "mnuEpisodes"
         Me.cmnuEpisode.Size = New System.Drawing.Size(249, 452)
         '
@@ -4841,6 +4842,11 @@ Partial Class frmMain
         Me.cmnuEpisodeScrape.ShortcutKeys = CType((System.Windows.Forms.Keys.Control Or System.Windows.Forms.Keys.I), System.Windows.Forms.Keys)
         Me.cmnuEpisodeScrape.Size = New System.Drawing.Size(248, 22)
         Me.cmnuEpisodeScrape.Text = "(Re)Scrape Episode"
+        '
+        'cmnuEpisodePreviewMetadata
+        '
+        Me.cmnuEpisodePreviewMetadata.Name = "cmnuEpisodePreviewMetadata"
+        Me.cmnuEpisodePreviewMetadata.Text = "Preview Episode Metadata"
         '
         'cmnuEpisodeScrapeSelected
         '
@@ -10700,6 +10706,7 @@ Partial Class frmMain
     Friend WithEvents cmnuEpisodeEditSeparator As System.Windows.Forms.ToolStripSeparator
     Friend WithEvents cmnuEpisodeScrapeSeparator As System.Windows.Forms.ToolStripSeparator
     Friend WithEvents cmnuEpisodeScrape As System.Windows.Forms.ToolStripMenuItem
+    Friend WithEvents cmnuEpisodePreviewMetadata As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents cmnuMovieScrapeSelected As System.Windows.Forms.ToolStripMenuItem
     Friend WithEvents cmnuShowRemoveSeparator As System.Windows.Forms.ToolStripSeparator
     Friend WithEvents cmnuShowRemove As System.Windows.Forms.ToolStripMenuItem

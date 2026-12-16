@@ -397,7 +397,7 @@ Namespace TVDBs
                     If episodes.Count > 1 Then _Logger.Trace("[TV Child Identity] episode provider=TVDB ordering={0} result=ambiguous-coordinate", tEpisodeOrdering)
                     Return Nothing
                 End If
-                Return MapEpisode(episodes(0), TVShowInfo, tvdbID, FilteredOptions)
+                Return MapEpisode(episodes(0), TVShowInfo, tvdbID, FilteredOptions, captureEvidence:=True)
             Catch ex As Exception
                 _Logger.Error(String.Concat("TVDB Scraper: Can't get informations for TV Show with ID: ", tvdbID))
                 Return Nothing
@@ -419,7 +419,7 @@ Namespace TVDBs
                 If episodes.Count > 1 Then _Logger.Trace("[TV Child Identity] episode provider=TVDB result=ambiguous-date")
                 Return Nothing
             End If
-            Dim result = MapEpisode(episodes(0), TVShowInfo, tvdbId, filteredOptions)
+            Dim result = MapEpisode(episodes(0), TVShowInfo, tvdbId, filteredOptions, captureEvidence:=True)
             result.ConfirmedAirDateLookup = True
             If Not result.AiredSpecified Then result.Aired = dAired.ToString("yyyy-MM-dd", Globalization.CultureInfo.InvariantCulture)
             Return result
@@ -427,8 +427,18 @@ Namespace TVDBs
         End Function
 
         Private Function MapEpisode(ByVal EpisodeInfo As TVDB.Model.Episode, ByVal TVShowInfo As TVDBSeriesArchive,
-                                    ByVal seriesId As Integer, ByVal FilteredOptions As Structures.ScrapeOptions) As MediaContainers.EpisodeDetails
+                                    ByVal seriesId As Integer, ByVal FilteredOptions As Structures.ScrapeOptions,
+                                    Optional captureEvidence As Boolean = False) As MediaContainers.EpisodeDetails
             Dim nEpisode As New MediaContainers.EpisodeDetails With {.Scrapersource = "TVDB"}
+            If captureEvidence Then
+                nEpisode.ScrapedFieldLanguages = New Dictionary(Of String, String)
+                If TVShowInfo.Series IsNot Nothing Then
+                    nEpisode.ScrapedParentIds = New MediaContainers.UniqueidContainer(Enums.ContentType.TVShow) With {.TVDbId = TVShowInfo.Series.Id}
+                End If
+                If EpisodeInfo.FirstAired <> Date.MinValue Then
+                    nEpisode.ScrapedAirDate = EpisodeInfo.FirstAired.ToString("yyyy-MM-dd", Globalization.CultureInfo.InvariantCulture)
+                End If
+            End If
 
             'IDs
             nEpisode.UniqueIDs.TVDbId = EpisodeInfo.Id
@@ -544,6 +554,7 @@ Namespace TVDBs
             If FilteredOptions.bEpisodePlot Then
                 If EpisodeInfo.Overview IsNot Nothing Then
                     nEpisode.Plot = EpisodeInfo.Overview
+                    If captureEvidence Then nEpisode.ScrapedFieldLanguages("Plot") = "requested:" & TVShowInfo.Language
                 ElseIf _SpecialSettings.FallBackEng Then
                     Dim APIResult = Task.Run(Function() GetFullSeriesById(seriesId, "en"))
                     If APIResult IsNot Nothing AndAlso APIResult.Result IsNot Nothing Then
@@ -552,6 +563,7 @@ Namespace TVDBs
                         Dim nEpisodeInfoEN = APIResult.Result.Episodes.FirstOrDefault(Function(f) f.Id = intEpisodeId)
                         If nEpisodeInfoEN IsNot Nothing AndAlso Not String.IsNullOrEmpty(nEpisodeInfoEN.Overview) Then
                             nEpisode.Plot = nEpisodeInfoEN.Overview
+                            If captureEvidence Then nEpisode.ScrapedFieldLanguages("Plot") = "english-fallback-request"
                         End If
                     End If
                 End If
@@ -578,6 +590,7 @@ Namespace TVDBs
             If FilteredOptions.bEpisodeTitle Then
                 If EpisodeInfo.Name IsNot Nothing Then
                     nEpisode.Title = EpisodeInfo.Name
+                    If captureEvidence Then nEpisode.ScrapedFieldLanguages("Title") = "requested:" & TVShowInfo.Language
                 End If
             End If
 

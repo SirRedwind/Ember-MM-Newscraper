@@ -822,6 +822,7 @@ static class TMDbMetadata
         using (var server = new Server())
         {
             var scraper = Configured(server);
+            scraper.DefaultLanguage = "en-US";
             var fields = new Structures.ScrapeOptions { bEpisodeTitle = true };
             const string seasonTwo = "{\"id\":51,\"season_number\":2,\"episodes\":[{\"season_number\":2,\"episode_number\":1,\"air_date\":\"2020-02-03\"}]}";
             server.ArtworkBody = path =>
@@ -841,6 +842,8 @@ static class TMDbMetadata
             var result = scraper.GetInfo_TVEpisode(42, "2020-02-03", ref fields);
             Check("unique date still returns the correct episode ID", result.UniqueIDs.TMDbId, 43);
             Check("date evidence is captured when the metadata date field is disabled", result.ConfirmedAirDateLookup && result.Aired == "2020-02-03", true);
+            Check("standalone result identifies the scoped show", result.ScrapedParentIds.TMDbId, 42);
+            Check("request locale is kept separate from verified returned language", result.ScrapedFieldLanguages["Title"], "requested:en-US");
             Check("details are retrieved after all seasons have been checked", server.Targets.Last().Contains("/episode/2?"), true);
         }
     }
