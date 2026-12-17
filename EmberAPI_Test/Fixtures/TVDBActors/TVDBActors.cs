@@ -783,6 +783,51 @@ static class TVDBActors
         }
     }
 
+    static void TestPreparedEpisode()
+    {
+        Master.SettingsPath = Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "child-settings")).FullName;
+        var settings = new AdvancedSettings();
+        settings.SetSetting("APIKey", "fixture-key", "scraper.Data.TVDB");
+        settings.SetBooleanSetting("FallBackEn", true, "scraper.Data.TVDB", false, Enums.ContentType.TV);
+        var archive = MakeArchive(Cast, SeriesXml, Banners);
+        using (var server = new ArtworkServer(archive, archive))
+        {
+            var provider = new ScraperModule.TVDB_Data();
+            SetField(provider, "_showArchiveMirrorAddress", server.Host);
+            var episode = new Database.DBElement(Enums.ContentType.TVEpisode) {
+                Language = "en-US", Ordering = Enums.EpisodeOrdering.Standard,
+                TVShow = new EmberAPI.MediaContainers.TVShow(),
+                TVEpisode = new EmberAPI.MediaContainers.EpisodeDetails { Season = 1, Episode = 2 } };
+            episode.TVShow.UniqueIDs.TVDbId = 123;
+            episode.TVEpisode.UniqueIDs.TVDbId = 456;
+            var capability = (Interfaces.TVEpisodeMetadataByConfirmedId)provider;
+            var options = new Structures.ScrapeOptions { bEpisodeTitle = true, bEpisodePlot = true };
+            var fetch = capability.PrepareConfirmedEpisodeFetch(episode, options, () => false);
+            Check("preparation sends no requests", 0, server.Targets.Count);
+            var result = fetch().Result;
+            Check("numbered episode identity", 456, result.UniqueIDs.TVDbId);
+            Check("direct episode title and plot", "Fixture episode|Episode plot", result.Title + "|" + result.Plot);
+            Check("one archive request", 1, server.Targets.Count);
+            episode.Ordering = Enums.EpisodeOrdering.Absolute;
+            Check("absolute ordering stays serial", null, capability.PrepareConfirmedEpisodeFetch(episode, options, () => false));
+        }
+        using (var server = new ArtworkServer(archive, archive) { StallEnglish = true })
+        {
+            var provider = new ScraperModule.TVDB_Data();
+            SetField(provider, "_showArchiveMirrorAddress", server.Host);
+            var episode = new Database.DBElement(Enums.ContentType.TVEpisode) {
+                Language = "en-US", Ordering = Enums.EpisodeOrdering.Standard,
+                TVShow = new EmberAPI.MediaContainers.TVShow(),
+                TVEpisode = new EmberAPI.MediaContainers.EpisodeDetails { Season = 1, Episode = 2 } };
+            episode.TVShow.UniqueIDs.TVDbId = 123;
+            episode.TVEpisode.UniqueIDs.TVDbId = 456;
+            var capability = (Interfaces.TVEpisodeMetadataByConfirmedId)provider;
+            var fetch = capability.PrepareConfirmedEpisodeFetch(episode, new Structures.ScrapeOptions { bEpisodePlot = true }, () => server.StallStarted.IsSet);
+            Check("active episode request cancels", true, fetch().Cancelled);
+            Check("cancel closes active archive", true, server.StallClosed.Wait(1500));
+        }
+    }
+
     [STAThread]
     static void Main(string[] args)
     {
@@ -793,6 +838,12 @@ static class TVDBActors
             return;
         }
         WebRequest.DefaultWebProxy = null;
+        if (args.Length > 0 && args[0] == "--child-parallel")
+        {
+            TestPreparedEpisode();
+            Console.WriteLine("Passed " + checks + " TVDB prepared episode assertions.");
+            return;
+        }
         if (args.Length > 0 && args[0] == "--episode-identity")
         {
             TestEpisodeIdentity();

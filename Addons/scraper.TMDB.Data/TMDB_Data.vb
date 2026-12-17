@@ -23,6 +23,8 @@ Imports NLog
 
 Public Class TMDB_Data
     Implements Interfaces.TVShowMetadataByConfirmedId
+    Implements Interfaces.TVEpisodeMetadataByConfirmedId
+    Implements Interfaces.TVSeasonMetadataByConfirmedId
     Implements Interfaces.ScraperModule_Data_Movie
     Implements Interfaces.CancellableMovieMetadataProvider
     Implements Interfaces.MovieMetadataByTMDbId
@@ -937,6 +939,54 @@ Public Class TMDB_Data
 
     Public Function Scraper_TVEpisode(ByRef oDBElement As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_TVEpisode Implements Interfaces.ScraperModule_Data_TV.Scraper_TVEpisode
         Return ScrapeTVEpisode(oDBElement, ScrapeOptions, Nothing)
+    End Function
+
+    Private Function PrepareConfirmedEpisodeFetch(item As Database.DBElement, options As Structures.ScrapeOptions,
+                                                    cancellationPending As Func(Of Boolean)) As Func(Of Interfaces.ModuleResult_Data_TVEpisode) Implements Interfaces.TVEpisodeMetadataByConfirmedId.PrepareConfirmedEpisodeFetch
+        Dim showId = item.TVShow.UniqueIDs.TMDbId
+        Dim season = item.TVEpisode.Season
+        Dim number = item.TVEpisode.Episode
+        If showId <= 0 OrElse item.TVEpisode.UniqueIDs.TMDbId <= 0 OrElse item.Ordering <> Enums.EpisodeOrdering.Standard OrElse
+            season < 0 OrElse number < 0 Then Return Nothing
+        Dim language = If(item.Language, String.Empty)
+        Dim filtered = Functions.ScrapeOptionsAndAlso(options, ConfigScrapeOptions_TV)
+        Dim settings = _SpecialSettings_TV
+        Dim scraper = _TMDBAPI_TV
+        Return Function()
+                   Using scraper.BeginRequests(cancellationPending, language)
+                       Try
+                           If Not scraper.EnsureTVAPI(settings) Then Return New Interfaces.ModuleResult_Data_TVEpisode With {.RetrievalFailed = True}
+                           Dim result = scraper.GetInfo_TVEpisode(showId, season, number, filtered)
+                           scraper.ThrowIfCancelled()
+                           Return New Interfaces.ModuleResult_Data_TVEpisode With {.Result = result, .RetrievalFailed = result Is Nothing AndAlso scraper.RequestFailed}
+                       Catch ex As OperationCanceledException
+                           Return New Interfaces.ModuleResult_Data_TVEpisode With {.Cancelled = True}
+                       End Try
+                   End Using
+               End Function
+    End Function
+
+    Private Function PrepareConfirmedSeasonFetch(item As Database.DBElement, options As Structures.ScrapeOptions,
+                                                   cancellationPending As Func(Of Boolean)) As Func(Of Interfaces.ModuleResult_Data_TVSeason) Implements Interfaces.TVSeasonMetadataByConfirmedId.PrepareConfirmedSeasonFetch
+        Dim showId = item.TVShow.UniqueIDs.TMDbId
+        Dim season = item.TVSeason.Season
+        If showId <= 0 OrElse item.TVSeason.UniqueIDs.TMDbId <= 0 OrElse season < 0 Then Return Nothing
+        Dim language = If(item.Language, String.Empty)
+        Dim filtered = Functions.ScrapeOptionsAndAlso(options, ConfigScrapeOptions_TV)
+        Dim settings = _SpecialSettings_TV
+        Dim scraper = _TMDBAPI_TV
+        Return Function()
+                   Using scraper.BeginRequests(cancellationPending, language)
+                       Try
+                           If Not scraper.EnsureTVAPI(settings) Then Return New Interfaces.ModuleResult_Data_TVSeason()
+                           Dim result = scraper.GetInfo_TVSeason(showId, season, filtered)
+                           scraper.ThrowIfCancelled()
+                           Return New Interfaces.ModuleResult_Data_TVSeason With {.Result = result}
+                       Catch ex As OperationCanceledException
+                           Return New Interfaces.ModuleResult_Data_TVSeason With {.Cancelled = True}
+                       End Try
+                   End Using
+               End Function
     End Function
 
     Private Function ScrapeTVEpisode(ByRef oDBElement As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions,

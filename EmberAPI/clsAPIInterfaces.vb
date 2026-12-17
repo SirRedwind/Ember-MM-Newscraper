@@ -239,6 +239,18 @@ Public Class Interfaces
                                              cancellationPending As Func(Of Boolean)) As Func(Of ModuleResult_Data_TVShow)
     End Interface
 
+    ' Prepared child requests must be independent of preceding provider results, use confirmed
+    ' identity and coordinates, and perform no identification, UI interaction or chain termination.
+    Public Interface TVEpisodeMetadataByConfirmedId
+        Function PrepareConfirmedEpisodeFetch(item As Database.DBElement, options As Structures.ScrapeOptions,
+                                               cancellationPending As Func(Of Boolean)) As Func(Of ModuleResult_Data_TVEpisode)
+    End Interface
+
+    Public Interface TVSeasonMetadataByConfirmedId
+        Function PrepareConfirmedSeasonFetch(item As Database.DBElement, options As Structures.ScrapeOptions,
+                                              cancellationPending As Func(Of Boolean)) As Func(Of ModuleResult_Data_TVSeason)
+    End Interface
+
     Public Interface CancellableArtworkProvider
         Function ScrapeArtwork(ByRef item As Database.DBElement, ByRef images As MediaContainers.SearchResultsContainer,
                                modifiers As Structures.ScrapeModifiers, cancellationPending As Func(Of Boolean)) As ModuleResult

@@ -48,8 +48,11 @@ The current local release line is **1.11.2 x86 / .NET Framework 4.8**. The [deve
 2. **Verify metadata protection and provider priority.** Compare each provider's isolated results and merged results for confirmed IDs, missing fields, localized text, and existing or locked values. Use the existing save path for production acceptance.
 3. **Validate the automatic TV scheduling UI in production.** Checkpoint 35 preserves the verified Stage 1 deployment and isolated live acceptance of OMDb and Trakt overlap, saved rating equivalence, locks and cancellation. Production UI validation remains pending.
 4. **Validate the shared season and standalone episode text opt-in.** Checkpoint 41 records verified preview deployment and matching aired episode and season decisions. Checkpoint 42 records verified deployment and isolated live acceptance of legacy fallback, locks and persistence. Positive text replacement remains fixture-tested. Checkpoint 43 records production acceptance of the standalone evaluation summaries. Checkpoint 44 records the whole-show diagnostic in production and the standalone fix through deployment verification and targeted fixtures. Checkpoint 45 records verified deployment and production acceptance of standalone and whole-show no-op evaluation. Positive episode text replacements and serial SQLite/NFO persistence remain fixture-tested.
+5. **Validate standalone child parallel scheduling.** Checkpoint 46 records production acceptance of confirmed aired-number TMDb/TVDB episode retrieval with adjacent provider priority and a shared two-operation limit. Season scheduling is prepared for additional eligible providers. Alternate ordering and identity recovery remain serial. Equivalence, cancellation and comparative timing remain fixture-tested.
 
 ## Deferred
+
+- Parallel scheduling during whole-show season and episode processing.
 
 - Move TV show saving to a serialized background writer with progress and cancellation boundaries. Address the user's feedback that bottom-right progress messages are difficult to notice.
 - Further IMDb modernization, including additional JSON fields, search and episode mapping, and alternate retrieval. Revisit licensed access if IMDb plot or outline becomes a requirement. [IMDb transport investigation](IMDB-SCRAPER-EVOLUTION.md#december-8-transport-follow-up)

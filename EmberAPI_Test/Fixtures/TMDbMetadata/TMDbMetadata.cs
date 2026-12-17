@@ -41,6 +41,12 @@ static class TMDbMetadata
         return;
 #else
 #if !BASELINE
+        if (args.Contains("--child-parallel"))
+        {
+            VerifyPreparedChildren();
+            Console.WriteLine("Passed {0} TMDb prepared child assertions.", assertions);
+            return;
+        }
         if (args.Contains("--season-parent"))
         {
             VerifySeasonParent();
@@ -145,6 +151,49 @@ static class TMDbMetadata
 #endif
 
 #if !BASELINE && !SEASON_PARENT_BASELINE
+    static void VerifyPreparedChildren()
+    {
+        using (var server = new Server())
+        {
+            server.ArtworkBody = path => path.Contains("/tv/42/season/1?") ?
+                "{\"id\":50,\"season_number\":1,\"name\":\"Season one\"}" : null;
+            var module = new TMDB_Data();
+            SetSettings(module, "_SpecialSettings_TV");
+            typeof(TMDB_Data).GetField("_TMDBAPI_TV", Private).SetValue(module, Configured(server));
+            var options = new Structures.ScrapeOptions { bEpisodeTitle = true, bSeasonTitle = true };
+            TMDB_Data.ConfigScrapeOptions_TV = options;
+            var episode = new Database.DBElement(Enums.ContentType.TVEpisode) {
+                Language = "en-US", Ordering = Enums.EpisodeOrdering.Standard,
+                TVShow = new EmberAPI.MediaContainers.TVShow(),
+                TVEpisode = new EmberAPI.MediaContainers.EpisodeDetails { Season = 1, Episode = 2 } };
+            episode.TVShow.UniqueIDs.TMDbId = 42;
+            episode.TVEpisode.UniqueIDs.TMDbId = 43;
+            var ep = (Interfaces.TVEpisodeMetadataByConfirmedId)module;
+            var se = (Interfaces.TVSeasonMetadataByConfirmedId)module;
+            var season = MissingSeasonParent();
+            season.TVShow.UniqueIDs.TMDbId = 42;
+            season.TVSeason.Season = 1;
+            season.TVSeason.UniqueIDs.TMDbId = 50;
+            server.Clear();
+            var fetchEpisode = ep.PrepareConfirmedEpisodeFetch(episode, options, () => false);
+            var fetchSeason = se.PrepareConfirmedSeasonFetch(season, options, () => false);
+            Check("preparation sends no requests", server.Targets.Count, 0);
+            Check("direct episode identity", fetchEpisode().Result.UniqueIDs.TMDbId, 43);
+            Check("direct season identity", fetchSeason().Result.UniqueIDs.TMDbId, 50);
+            Check("one request per child", server.Targets.Count, 2);
+            server.Clear();
+            server.Delay = 3000;
+            var watch = Stopwatch.StartNew();
+            var cancelled = ep.PrepareConfirmedEpisodeFetch(episode, options, () => server.Started.IsSet)();
+            Check("active episode request cancels", cancelled.Cancelled, true);
+            Check("cancellation returns before delayed response", watch.ElapsedMilliseconds < 2500, true);
+            episode.Ordering = Enums.EpisodeOrdering.DVD;
+            Check("DVD stays serial", ep.PrepareConfirmedEpisodeFetch(episode, options, () => false), null);
+            season.TVSeason.UniqueIDs.TMDbId = -1;
+            Check("unconfirmed season stays serial", se.PrepareConfirmedSeasonFetch(season, options, () => false), null);
+        }
+    }
+
     sealed class SeasonProvider : TMDB_Data, Interfaces.InteractiveTVSeasonMetadataProvider
     {
         public Func<Database.DBElement, int> SelectParent;

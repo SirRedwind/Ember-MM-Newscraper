@@ -46,6 +46,12 @@ static class TVEpisodeMergePreview
             Check(Path.GetFullPath(item.Filename) == Path.Combine(root, "media", "fixture.mkv"), "disposable episode path");
             item.IsOnline = true;
             item.Language = "pt-BR";
+            if (args.Contains("--child-parallel"))
+            {
+                VerifyChildParallel(item);
+                Console.WriteLine("{0} targeted child parallel assertions passed.", checks);
+                return;
+            }
             if (args.Contains("--apply-whole-show"))
             {
                 VerifyWholeShowApplication(item);
@@ -81,6 +87,105 @@ static class TVEpisodeMergePreview
             ModulesManager.Instance.externalScrapersModules_Data_TV.Clear();
             Master.DB.Close_MyVideos();
         }
+    }
+
+    static void VerifyChildParallel(Item episode)
+    {
+        var season = Master.DB.Load_TVSeason(1454, true, false);
+        season.IsOnline = true;
+        season.Language = "pt-BR";
+        var seasonFields = new Structures.ScrapeOptions { bSeasonTitle = true, bSeasonPlot = true };
+        var completed = new System.Collections.Concurrent.ConcurrentQueue<int>();
+        int active=0, peak=0;
+        var first = new Probe { ParallelChild = true, Value = new Result {
+            Result = Candidate(episode, "Earlier episode title", ShortPlot, "returned:en", "returned:pt-BR") },
+            Season = SeasonCandidate(season, "Earlier season title", ShortPlot, "returned:en") };
+        var second = new Probe { ParallelChild = true, Value = new Result {
+            Result = Candidate(episode, "Titulo brasileiro", FullPlot, "returned:pt-BR", "returned:pt-BR") },
+            Season = SeasonCandidate(season, "Temporada brasileira", FullPlot, "returned:pt-BR") };
+        Func<int, Func<bool>, bool> delay = (order, stop) =>
+        {
+            var running = Interlocked.Increment(ref active);
+            lock (completed) peak = Math.Max(peak, running);
+            try
+            {
+                int duration = order == 1 ? 180 : 100;
+                var timer = Stopwatch.StartNew();
+                while (timer.ElapsedMilliseconds < duration)
+                {
+                    if (stop != null && stop()) return false;
+                    Thread.Sleep(5);
+                }
+                completed.Enqueue(order);
+                return true;
+            }
+            finally { Interlocked.Decrement(ref active); }
+        };
+        first.ChildDelay = stop => delay(1, stop);
+        second.ChildDelay = stop => delay(2, stop);
+        var manager = new ModulesManager();
+        manager.externalScrapersModules_Data_TV.AddRange(new[]
+        {
+            new ModulesManager._externalScraperModuleClass_Data_TV { ProcessorModule = second, ModuleOrder = 2 },
+            new ModulesManager._externalScraperModuleClass_Data_TV { ProcessorModule = first, ModuleOrder = 1 }
+        });
+        Master.eSettings.TVChildScraperApplyVerifiedMerge = true;
+
+        (Item Item,long Time,int Peak,int[] Order, Outcome Outcome) Run(Item original, bool isSeason, bool parallel, Func<bool> stop = null)
+        {
+            Master.eSettings.TVScraperParallel = parallel;
+            int count;
+            while (completed.TryDequeue(out count)) {}
+            peak=0;
+            var copy = Clone(original);
+            stop = stop ?? (() => false);
+            var timer = Stopwatch.StartNew();
+            var result = isSeason
+                ? manager.ScrapeData_TVSeasonWithOutcome(ref copy, seasonFields, false, stop, false, false)
+                : manager.ScrapeData_TVEpisodeWithOutcome(ref copy, Fields, false, stop);
+            return (copy,timer.ElapsedMilliseconds,peak,completed.ToArray(),result);
+        }
+
+        foreach (bool isSeason in new[] { false, true })
+        {
+            var original = isSeason ? season : episode;
+            var serial = Run(original,isSeason,false);
+            var parallel = Run(original,isSeason,true);
+            Check(serial.Outcome == Outcome.Success && parallel.Outcome == Outcome.Success, "child retrieval succeeds in both modes");
+            Check(serial.Peak == 1 && parallel.Peak == 2 && parallel.Order.SequenceEqual(new[] {2,1}), "two operations overlap and complete in reverse priority");
+            string Snapshot(Item value) => isSeason
+                ? string.Join("|",value.TVSeason.Title,value.TVSeason.Plot,value.TVSeason.Season,value.TVSeason.UniqueIDs.TMDbId)
+                : string.Join("|",value.TVEpisode.Title,value.TVEpisode.Plot,value.TVEpisode.Season,value.TVEpisode.Episode,
+                    value.TVEpisode.UniqueIDs.TMDbId,value.TVEpisode.UniqueIDs.TVDbId);
+            Check(Snapshot(serial.Item) == Snapshot(parallel.Item), "serial and parallel identity and intelligent text equivalence");
+            Check((isSeason ? parallel.Item.TVSeason.Plot : parallel.Item.TVEpisode.Plot) == FullPlot, "verified merge still follows priority and completeness");
+            Check(parallel.Time < serial.Time, "parallel retrieval reduces controlled latency");
+            Console.WriteLine("{0}: serial {1} ms, parallel {2} ms.",isSeason?"Season":"Episode",serial.Time,parallel.Time);
+
+            Master.eSettings.TVLockEpisodePlot = Master.eSettings.TVLockSeasonPlot = true;
+            var locked = Run(original,isSeason,true);
+            Check((isSeason ? locked.Item.TVSeason.Plot : locked.Item.TVEpisode.Plot) ==
+                (isSeason ? original.TVSeason.Plot : original.TVEpisode.Plot), "plot lock survives parallel merge");
+            Master.eSettings.TVLockEpisodePlot = Master.eSettings.TVLockSeasonPlot = false;
+
+            int cancellationRequested = 0;
+            var cancelled = Run(original,isSeason,true,() =>
+            {
+                if (Volatile.Read(ref active)==2) Interlocked.Exchange(ref cancellationRequested,1);
+                return Volatile.Read(ref cancellationRequested)!=0;
+            });
+            Check(cancelled.Outcome==Outcome.Cancelled && active==0 && Snapshot(cancelled.Item)==Snapshot(original),
+                "cancellation drains both and leaves original metadata");
+        }
+        var alternate=Clone(episode);
+        alternate.Ordering=Enums.EpisodeOrdering.DVD;
+        Run(alternate,false,true);
+        Check(peak==1,"alternate ordering falls back to serial");
+        var unidentified=Clone(season);
+        unidentified.TVSeason.UniqueIDs.Items.Clear();
+        Run(unidentified,true,true);
+        Check(peak==1,"unconfirmed season stays serial");
+        Check(first.ParallelCalls==second.ParallelCalls,"each prepared pair executed exactly once per provider");
     }
 
     static void VerifyWholeShowApplication(Item original)
@@ -607,19 +712,36 @@ static class TVEpisodeMergePreview
         checks++;
     }
 
-    sealed class Probe : Interfaces.ScraperModule_Data_TV
+    sealed class Probe : Interfaces.ScraperModule_Data_TV, Interfaces.TVEpisodeMetadataByConfirmedId, Interfaces.TVSeasonMetadataByConfirmedId
     {
         public Result Value;
         public SeasonDetails Season;
         public TVShow ShowValue;
         public int ShowCalls;
         public int EpisodeCalls;
+        public bool ParallelChild;
+        public int ParallelCalls;
+        public Func<Func<bool>, bool> ChildDelay;
         public string ModuleName => "Probe";
         public string ModuleVersion => "1";
         public bool ScraperEnabled { get; set; } = true;
-        public Result Scraper_TVEpisode(ref Item item, Structures.ScrapeOptions fields) { EpisodeCalls++; return Value; }
-        public Interfaces.ModuleResult_Data_TVSeason Scraper_TVSeason(ref Item item, Structures.ScrapeOptions fields) =>
-            new Interfaces.ModuleResult_Data_TVSeason { Result = Season };
+        public Result Scraper_TVEpisode(ref Item item, Structures.ScrapeOptions fields) { EpisodeCalls++; ChildDelay?.Invoke(null); return Value; }
+        public Interfaces.ModuleResult_Data_TVSeason Scraper_TVSeason(ref Item item, Structures.ScrapeOptions fields)
+        {
+            ChildDelay?.Invoke(null);
+            return new Interfaces.ModuleResult_Data_TVSeason { Result = Season };
+        }
+        public Func<Result> PrepareConfirmedEpisodeFetch(Item item, Structures.ScrapeOptions options, Func<bool> cancellationPending)
+        {
+            if (!ParallelChild || item.Ordering != Enums.EpisodeOrdering.Standard || item.TVEpisode.UniqueIDs.TMDbId<=0) return null;
+            return () => { Interlocked.Increment(ref ParallelCalls); return ChildDelay(cancellationPending) ? Value : new Result { Cancelled=true }; };
+        }
+        public Func<Interfaces.ModuleResult_Data_TVSeason> PrepareConfirmedSeasonFetch(Item item, Structures.ScrapeOptions options, Func<bool> cancellationPending)
+        {
+            if (!ParallelChild || item.TVSeason.UniqueIDs.TMDbId<=0) return null;
+            return () => { Interlocked.Increment(ref ParallelCalls); return ChildDelay(cancellationPending)
+                ? new Interfaces.ModuleResult_Data_TVSeason { Result=Season } : new Interfaces.ModuleResult_Data_TVSeason { Cancelled=true }; };
+        }
         public Interfaces.ModuleResult_Data_TVShow Scraper_TVShow(ref Item item, ref Structures.ScrapeModifiers modifiers,
             ref Enums.ScrapeType type, ref Structures.ScrapeOptions fields)
         {
