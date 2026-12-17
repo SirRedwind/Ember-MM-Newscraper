@@ -38,6 +38,11 @@ Public Class HTTP
 
     Shared logger As Logger = LogManager.GetCurrentClassLogger()
 
+    ' Keep recent not-found responses for exact Amazon artwork URLs in memory only.
+    Private Shared ReadOnly MissingAmazonArtwork As New Dictionary(Of String, DateTime)(StringComparer.Ordinal)
+    Private Shared ReadOnly MissingAmazonArtworkLifetime As TimeSpan = TimeSpan.FromHours(1)
+    Private Const MissingAmazonArtworkLimit As Integer = 256
+
     Private dThread As New Threading.Thread(AddressOf DownloadImage)
     Private wrRequest As HttpWebRequest
     Private _cancelRequested As Boolean
@@ -314,6 +319,7 @@ Public Class HTTP
             _isJPG = False
             _isPNG = False
             If StringUtils.isValidURL(_URL) Then
+                If IsRecentlyMissingAmazonArtwork(_URL) Then Return
                 wrRequest = DirectCast(WebRequest.Create(_URL), HttpWebRequest)
                 wrRequest.Timeout = _defaultRequestTimeout
 
@@ -341,9 +347,54 @@ Public Class HTTP
                     End If
                 End Using
             End If
+        Catch ex As WebException
+            If Not _cancelRequested Then RememberMissingAmazonArtwork(_URL, ex)
+            logger.Error(ex, New StackFrame().GetMethod().Name & Convert.ToChar(Windows.Forms.Keys.Tab) & "<" & _URL & ">")
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name & Convert.ToChar(Windows.Forms.Keys.Tab) & "<" & _URL & ">")
         End Try
+    End Sub
+
+    Private Shared Function AmazonArtworkKey(url As String) As String
+        Dim address As Uri = Nothing
+        If Not Uri.TryCreate(url, UriKind.Absolute, address) OrElse
+            (address.Scheme <> Uri.UriSchemeHttps AndAlso address.Scheme <> Uri.UriSchemeHttp) OrElse
+            Not String.Equals(address.Host, "m.media-amazon.com", StringComparison.OrdinalIgnoreCase) OrElse
+            Not address.AbsolutePath.StartsWith("/images/M/", StringComparison.Ordinal) Then Return Nothing
+        Return address.AbsoluteUri
+    End Function
+
+    Private Shared Function IsRecentlyMissingAmazonArtwork(url As String) As Boolean
+        Dim key = AmazonArtworkKey(url)
+        If key Is Nothing Then Return False
+        SyncLock MissingAmazonArtwork
+            Dim expires As DateTime
+            If Not MissingAmazonArtwork.TryGetValue(key, expires) Then Return False
+            If expires <= DateTime.UtcNow Then
+                MissingAmazonArtwork.Remove(key)
+                Return False
+            End If
+        End SyncLock
+        logger.Trace("[HTTP] Skipping Amazon artwork request after recent HTTP 404")
+        Return True
+    End Function
+
+    Private Shared Sub RememberMissingAmazonArtwork(url As String, failure As WebException)
+        Dim key = AmazonArtworkKey(url)
+        If key Is Nothing Then Return
+        Dim response = TryCast(failure.Response, HttpWebResponse)
+        If response Is Nothing OrElse response.StatusCode <> HttpStatusCode.NotFound OrElse response.ResponseUri Is Nothing OrElse
+            Not String.Equals(key, AmazonArtworkKey(response.ResponseUri.AbsoluteUri), StringComparison.Ordinal) Then Return
+        response.Dispose()
+
+        SyncLock MissingAmazonArtwork
+            Dim now = DateTime.UtcNow
+            If MissingAmazonArtwork.Count >= MissingAmazonArtworkLimit AndAlso Not MissingAmazonArtwork.ContainsKey(key) Then
+                Dim oldest = MissingAmazonArtwork.OrderBy(Function(entry) entry.Value).First()
+                MissingAmazonArtwork.Remove(oldest.Key)
+            End If
+            MissingAmazonArtwork(key) = now.Add(MissingAmazonArtworkLifetime)
+        End SyncLock
     End Sub
 
     ' The picker already runs on a worker. Fetch bytes without creating another thread or bitmap.
@@ -351,31 +402,37 @@ Public Class HTTP
                                         ByRef keepFormat As Boolean) As MemoryStream
         cancellationToken.ThrowIfCancellationRequested()
         If Not StringUtils.isValidURL(url) Then Return Nothing
+        If IsRecentlyMissingAmazonArtwork(url) Then Return Nothing
         Dim request = DirectCast(WebRequest.Create(url), HttpWebRequest)
         wrRequest = request
         request.Timeout = _defaultRequestTimeout
         request.ReadWriteTimeout = _defaultRequestTimeout
         PrepareProxy()
-        Using registration = cancellationToken.Register(Sub() request.Abort())
-            Using response = request.GetResponse()
-                Dim contentType = response.ContentType
-                If contentType.IndexOf("image", StringComparison.OrdinalIgnoreCase) < 0 Then Return Nothing
-                keepFormat = contentType.IndexOf("jpeg", StringComparison.OrdinalIgnoreCase) >= 0 OrElse
-                             contentType.IndexOf("png", StringComparison.OrdinalIgnoreCase) >= 0
-                Dim buffer As New MemoryStream
-                Try
-                    Using source = response.GetResponseStream()
-                        source.CopyTo(buffer)
-                    End Using
-                    cancellationToken.ThrowIfCancellationRequested()
-                    buffer.Position = 0
-                    Return buffer
-                Catch
-                    buffer.Dispose()
-                    Throw
-                End Try
+        Try
+            Using registration = cancellationToken.Register(Sub() request.Abort())
+                Using response = request.GetResponse()
+                    Dim contentType = response.ContentType
+                    If contentType.IndexOf("image", StringComparison.OrdinalIgnoreCase) < 0 Then Return Nothing
+                    keepFormat = contentType.IndexOf("jpeg", StringComparison.OrdinalIgnoreCase) >= 0 OrElse
+                                 contentType.IndexOf("png", StringComparison.OrdinalIgnoreCase) >= 0
+                    Dim buffer As New MemoryStream
+                    Try
+                        Using source = response.GetResponseStream()
+                            source.CopyTo(buffer)
+                        End Using
+                        cancellationToken.ThrowIfCancellationRequested()
+                        buffer.Position = 0
+                        Return buffer
+                    Catch
+                        buffer.Dispose()
+                        Throw
+                    End Try
+                End Using
             End Using
-        End Using
+        Catch ex As WebException
+            If Not cancellationToken.IsCancellationRequested Then RememberMissingAmazonArtwork(url, ex)
+            Throw
+        End Try
     End Function
 
     Friend Function DownloadYouTubePage(url As String, token As Threading.CancellationToken) As String

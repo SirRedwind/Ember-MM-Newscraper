@@ -48,6 +48,13 @@ static class TVArtwork
         NLog.LogManager.Configuration = configuration;
         Master.eSettings.TVImagesCacheEnabled = true;
 
+        if (args.Contains("--amazon-404"))
+        {
+            CheckAmazonArtworkNotFound();
+            Console.WriteLine("Passed {0} Amazon artwork HTTP 404 assertions.", checks);
+            return;
+        }
+
         if (args.Contains("--movie-progressive"))
         {
             CheckMovieProgressive();
@@ -110,6 +117,86 @@ static class TVArtwork
                 CacheThumbPath = Path.Combine(cache, prefix + i + ".jpg")
             });
         return candidates;
+    }
+
+    static void CheckAmazonArtworkNotFound()
+    {
+        using (var server = new Server())
+        {
+            // Proxy only the isolated test client. The HTTP request uses the real
+            // Amazon hostname and exact path, while responses come from loopback.
+            WebRequest.DefaultWebProxy = new WebProxy(server.Url, false);
+            const string url = "http://m.media-amazon.com/images/M/missing.jpg";
+            Artwork Candidate(string address) => new Artwork { URLOriginal = address };
+            bool Load(Artwork artwork) => artwork.LoadAndCache(Enums.ContentType.TVShow, true, true);
+            var missing = Candidate(url);
+            Check("first not-found response is unavailable", Load(missing), false);
+            Check("first request made", server.Requests, 1);
+            Check("same saved artwork reference retries without a request", Load(Candidate(url)), false);
+            Check("repeat network request suppressed", server.Requests, 1);
+            Check("original URL retained", missing.URLOriginal, url);
+            Check("same URL also skipped by picker", Candidate(url).LoadForPicker(Enums.ContentType.TVShow, true, true,
+                CancellationToken.None, new Artwork.PickerLoadTiming()), false);
+            Check("picker does not request known-missing URL", server.Requests, 1);
+
+            var cachedPath = Path.Combine(cache, "existing-cached.jpg");
+            var localPath = Path.Combine(cache, "existing-local.jpg");
+            File.WriteAllBytes(cachedPath, Jpeg);
+            File.WriteAllBytes(localPath, Jpeg);
+            var cached = Candidate(url);
+            cached.CacheOriginalPath = cachedPath;
+            var local = Candidate(url);
+            local.LocalFilePath = localPath;
+            Check("existing disk cache still loads", Load(cached), true);
+            Check("existing local artwork still loads", Load(local), true);
+            Check("local and cached artwork bytes retained", File.ReadAllBytes(cachedPath).SequenceEqual(Jpeg) &&
+                File.ReadAllBytes(localPath).SequenceEqual(Jpeg), true);
+            Check("disk and local references retained", cached.URLOriginal == url && local.URLOriginal == url &&
+                cached.CacheOriginalPath == cachedPath && local.LocalFilePath == localPath, true);
+            Check("local and cached artwork make no requests", server.Requests, 1);
+
+            Check("other Amazon image remains available", Load(Candidate("http://m.media-amazon.com/images/M/available.jpg")), true);
+            Check("different Amazon URL requested", server.Requests, 2);
+            server.TemporaryUnavailable = true;
+            const string temporary = "http://m.media-amazon.com/images/M/temporary.jpg";
+            Check("503 returns no artwork", Load(Candidate(temporary)), false);
+            server.TemporaryUnavailable = false;
+            Check("503 can recover immediately", Load(Candidate(temporary)), true);
+            Check("transient requests are not cached", server.Requests, 4);
+            const string other = "http://other.example/images/M/missing.jpg";
+            Check("404 on another host remains unchanged", Load(Candidate(other)), false);
+            Check("other host may be retried", Load(Candidate(other)), false);
+            Check("other host requests are not suppressed", server.Requests, 6);
+            const string otherPath = "http://m.media-amazon.com/another/missing.jpg";
+            Check("another Amazon path is not artwork-scoped", Load(Candidate(otherPath)), false);
+            Check("another Amazon path can be retried", Load(Candidate(otherPath)), false);
+            Check("unrelated path requests are not suppressed", server.Requests, 8);
+
+            var entries = (Dictionary<string, DateTime>)typeof(HTTP).GetField("MissingAmazonArtwork",
+                BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+            entries[url] = DateTime.UtcNow.AddSeconds(-1);
+            server.RecoverMissing = true;
+            Check("expired 404 permits recovered artwork", Load(Candidate(url)), true);
+            Check("expired URL requested again", server.Requests, 9);
+            Check("no negative entry remains after expiry", entries.ContainsKey(url), false);
+
+            server.RecoverMissing = false;
+            for (int i = 0; i < 256; i++)
+                entries["http://m.media-amazon.com/images/M/old-" + i + ".jpg"] = DateTime.UtcNow.AddMinutes(i);
+            Check("new unavailable URL can be recorded when cache is full", Load(Candidate(url)), false);
+            Check("negative cache remains bounded", entries.Count, 256);
+            Check("oldest entry evicted and new URL retained", !entries.ContainsKey("http://m.media-amazon.com/images/M/old-0.jpg") &&
+                entries.ContainsKey(url), true);
+
+            var pickerUrl = url + "?picker=1";
+            int beforePicker = server.Requests;
+            Check("first picker 404 on a distinct URL is unavailable", Candidate(pickerUrl).LoadForPicker(Enums.ContentType.TVShow,
+                true, true, CancellationToken.None, new Artwork.PickerLoadTiming()), false);
+            Check("distinct URL makes its own request", server.Requests, beforePicker + 1);
+            Check("picker 404 is reused by legacy artwork loading", Load(Candidate(pickerUrl)), false);
+            Check("legacy retry remains suppressed after picker failure", server.Requests, beforePicker + 1);
+        }
+        WebRequest.DefaultWebProxy = null;
     }
 
     static void CheckMovieProgressive()
@@ -644,6 +731,7 @@ static class TVArtwork
         long ticks;
         public int Delay;
         public int TopPreviewDelay;
+        public volatile bool RecoverMissing, TemporaryUnavailable;
         public readonly ManualResetEventSlim ReleaseFanartPreview = new ManualResetEventSlim();
         public volatile int Requests, Peak;
         public readonly ConcurrentQueue<string> Paths = new ConcurrentQueue<string>();
@@ -684,7 +772,13 @@ static class TVArtwork
                             ReleaseFanartPreview.Wait(5000);
                         else
                             Thread.Sleep(TopPreviewDelay > 0 && request.Contains("/top-") ? TopPreviewDelay : Delay);
-                        if (request.Contains("/missing.jpg"))
+                        if (request.Contains("/temporary.jpg") && TemporaryUnavailable)
+                        {
+                            var failure = Encoding.ASCII.GetBytes("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                            stream.Write(failure, 0, failure.Length);
+                            return;
+                        }
+                        if (request.Contains("/missing.jpg") && !RecoverMissing)
                         {
                             var missing = Encoding.ASCII.GetBytes("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                             stream.Write(missing, 0, missing.Length);

@@ -51,6 +51,7 @@ The current local release line is **1.11.2 x86 / .NET Framework 4.8**. The [deve
 5. **Validate standalone child parallel scheduling.** Checkpoint 46 records production acceptance of confirmed aired-number TMDb/TVDB episode retrieval with adjacent provider priority and a shared two-operation limit. Season scheduling is prepared for additional eligible providers. Alternate ordering and identity recovery remain serial. Equivalence, cancellation and comparative timing remain fixture-tested.
 
 6. **Validate whole-show episode catalog scheduling in production.** Checkpoint 47 records production acceptance of concurrent TVDB/TMDb catalogs and successful evaluation for all 73 file-backed episodes of *Game of Thrones*. Controlled equivalence, cancellation, comparative timing and persistence remain fixture-tested.
+7. **Amazon artwork 404 suppression.** Checkpoint 48 records production acceptance of one HTTP 404 followed by three suppressed retries. Artwork and reference preservation, expiry and temporary-failure handling remain fixture-tested.
 
 ## Deferred
 
@@ -61,5 +62,4 @@ The current local release line is **1.11.2 x86 / .NET Framework 4.8**. The [deve
 - Production accepted automatic movie metadata scheduling with all six data providers enabled. Recovery checkpoint 31 preserves the verified deployment. Serial metadata equivalence and failure handling were verified in fixtures.
 - Checkpoint 33 preserves the production-accepted diagnostic preview, including normalization and rating designation. Extend verified movie text merging to other fields only after establishing field-specific evidence and save behavior.
 - Parallel child retrieval remains deferred. Keep numbering and writes serialized.
-- Investigate repeated Amazon-hosted artwork HTTP 404 responses. Establish which source supplied the failing URL and why it was retried before changing artwork behavior.
 - Evaluate the remaining trailer providers separately. Embedded YouTube playback remains a possible follow-up using the official IFrame Player.

@@ -4,6 +4,13 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## December 17 unavailable Amazon actor artwork
+
+- The ten December 15 HTTP 404 errors were traced to Henry Cavill's saved Amazon actor thumbnail in an isolated production database copy. The actor is linked to *The Witcher* show and 24 episodes, plus 16 movies. On December 17 two GETs to the exact stored URL returned HTTP 404 without redirects, while another Amazon artwork URL returned HTTP 200 with a JPEG response.
+- Image downloads now remember exact Amazon `/images/M/` HTTP 404 responses for one hour in a bounded, process-local cache of 256 URLs. Both legacy and picker downloads reuse that result. The first failure is logged, later skips are traced. Local artwork, positive image caches, saved URL references and other hosts or temporary failures continue through the existing paths. Expiry permits a subsequent retry.
+- The focused x86 loopback fixture passed 34 assertions covering repeated 404 suppression in both image loading paths, preservation of saved references and existing artwork, successful images, transient errors, exact URL scope, expiry and cache capacity. All 1,842 standard Release x86 files passed SHA-256 verification. Production UI acceptance of the correction is pending.
+- Production acceptance on December 17 at 13:38 confirms one initial HTTP 404 for the saved actor URL followed by three traced skips within 14 seconds. All 1,842 production, standard and preserved Release x86 files matched. Preservation, expiry, capacity and temporary-failure handling remain fixture-tested. Recovery checkpoint 48 is `fernando-1.11.2-x86-amazon-artwork-404`.
+
 ## December 17 whole-show episode catalog parallel scheduling
 
 - The existing TV parallel opt-in now overlaps adjacent confirmed-ID TVDB and TMDb whole-show episode catalogs in their safe configured order. TVDB retrieves its archive while TMDb uses a single request slot. TMDb can reuse the released slot for its existing two-request episode batches only after TVDB completes. Recovery uses the current identities after the provider batch drains. Alternate ordering, unconfirmed IDs, reverse dependency order and identification retain serial scheduling. Season metadata already returned in the catalogs, missing episodes, locks, intelligent text merging and serial persistence continue through the existing merge path.
