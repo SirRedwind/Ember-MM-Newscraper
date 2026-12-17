@@ -1089,6 +1089,12 @@ Public Class Scraper
     End Function
 
     Public Sub GetInfo_TVSeason(ByRef tvShow As MediaContainers.TVShow, ByVal showId As Integer, ByVal seasonNumber As Integer, ByRef scrapeModifiers As Structures.ScrapeModifiers, ByRef filteredOptions As Structures.ScrapeOptions)
+        GetInfo_TVSeason(tvShow, showId, seasonNumber, scrapeModifiers, filteredOptions, Nothing)
+    End Sub
+
+    Private Sub GetInfo_TVSeason(tvShow As MediaContainers.TVShow, showId As Integer, seasonNumber As Integer,
+                                 scrapeModifiers As Structures.ScrapeModifiers, filteredOptions As Structures.ScrapeOptions,
+                                 tryReserveSecondRequest As Func(Of IDisposable))
         Dim fallback = EnglishFallback(Function(token) TVEnglishClient.GetTvSeasonAsync(showId, seasonNumber, cancellationToken:=token), "GetTVSeason (English fallback)")
         Dim methods = If(scrapeModifiers.withSeasons, TMDbLib.Objects.TvShows.TvSeasonMethods.ExternalIds, TMDbLib.Objects.TvShows.TvSeasonMethods.Undefined)
         Dim Result As TMDbLib.Objects.TvShows.TvSeason = ResolveRequest(Function(token) TVClient.GetTvSeasonAsync(showId, seasonNumber, methods, language:=TVLanguage, cancellationToken:=token), String.Format("GetInfo_TVSeason/TVShow: tmdbID={0}, Season={1}, Language={2}", showId, seasonNumber, TVLanguage))
@@ -1144,26 +1150,39 @@ Public Class Scraper
         End If
 
         If scrapeModifiers.withEpisodes AndAlso Result.Episodes IsNot Nothing Then
-            AddSeasonEpisodes(tvShow, showId, Result.Episodes, fallback, filteredOptions)
+            AddSeasonEpisodes(tvShow, showId, Result.Episodes, fallback, filteredOptions, tryReserveSecondRequest)
         End If
 
     End Sub
 
     Private Sub AddSeasonEpisodes(tvShow As MediaContainers.TVShow, showId As Integer, seasonEpisodes As IEnumerable(Of TvSeasonEpisode),
-                                  englishSeason As Lazy(Of TvSeason), filteredOptions As Structures.ScrapeOptions)
-        Const requestsAtATime As Integer = 2
+                                  englishSeason As Lazy(Of TvSeason), filteredOptions As Structures.ScrapeOptions,
+                                  tryReserveSecondRequest As Func(Of IDisposable))
         Dim episodes = seasonEpisodes.Where(Function(episode) episode IsNot Nothing).ToArray()
         Dim details As New List(Of TvEpisode)(episodes.Length)
         Dim methods = EpisodeMethods(filteredOptions)
 
         ' Season details lack episode external IDs and full cast. Keep the episode requests
         ' and overlap a small number of them while retaining season order.
-        For index As Integer = 0 To episodes.Length - 1 Step requestsAtATime
+        Dim index As Integer
+        While index < episodes.Length
             ThrowIfCancelled()
-            Dim requests = episodes.Skip(index).Take(requestsAtATime).
-                Select(Function(episode) Task.Run(Function() RequestTVEpisode(showId, episode.SeasonNumber, episode.EpisodeNumber, methods))).ToArray()
-            details.AddRange(Task.WhenAll(requests).GetAwaiter().GetResult().Where(Function(episode) episode IsNot Nothing))
-        Next
+            ' During a provider batch, the current catalog owns one slot. The second
+            ' request may run only after the other provider has completed and released a slot.
+            Using lease = If(tryReserveSecondRequest Is Nothing OrElse index + 1 >= episodes.Length, Nothing, tryReserveSecondRequest())
+                Dim count = If(index + 1 < episodes.Length AndAlso (tryReserveSecondRequest Is Nothing OrElse lease IsNot Nothing), 2, 1)
+                If count = 1 Then
+                    Dim episode = episodes(index)
+                    Dim detail = RequestTVEpisode(showId, episode.SeasonNumber, episode.EpisodeNumber, methods)
+                    If detail IsNot Nothing Then details.Add(detail)
+                Else
+                    Dim requests = episodes.Skip(index).Take(count).
+                        Select(Function(episode) Task.Run(Function() RequestTVEpisode(showId, episode.SeasonNumber, episode.EpisodeNumber, methods))).ToArray()
+                    details.AddRange(Task.WhenAll(requests).GetAwaiter().GetResult().Where(Function(episode) episode IsNot Nothing))
+                End If
+                index += count
+            End Using
+        End While
 
         Dim needsEnglish As Func(Of TvEpisode, Boolean) =
             Function(episode) (filteredOptions.bEpisodePlot AndAlso String.IsNullOrEmpty(episode.Overview)) OrElse
@@ -1289,8 +1308,15 @@ Public Class Scraper
 
     Friend Function GetConfirmedTVShow(identity As MediaContainers.UniqueidContainer, options As Structures.ScrapeOptions,
                                        recoverSerial As Boolean) As (Show As MediaContainers.TVShow, Missing As Boolean)
+        Return GetConfirmedTVShow(identity, options, recoverSerial, New Structures.ScrapeModifiers With {.MainNFO = True}, Nothing)
+    End Function
+
+    Friend Function GetConfirmedTVShow(identity As MediaContainers.UniqueidContainer, options As Structures.ScrapeOptions,
+                                       recoverSerial As Boolean, modifiers As Structures.ScrapeModifiers,
+                                       tryReserveSecondRequest As Func(Of IDisposable)) As (Show As MediaContainers.TVShow, Missing As Boolean)
         Dim showId = identity.TMDbId
-        Dim evidence = Master.eSettings.TVShowScraperMergePreview OrElse Master.eSettings.TVShowScraperApplyVerifiedMerge
+        Dim evidence = (Master.eSettings.TVShowScraperMergePreview OrElse Master.eSettings.TVShowScraperApplyVerifiedMerge) AndAlso
+            modifiers.MainNFO AndAlso Not modifiers.withSeasons AndAlso Not modifiers.withEpisodes
         Dim methods = ShowMethods(options, evidence)
         Dim language = TVLanguage
         Dim client = TVClient
@@ -1304,12 +1330,12 @@ Public Class Scraper
             If result.Id <> showId Then Return (Nothing, False)
         End If
         If result Is Nothing OrElse result.Id <= 0 Then Return (Nothing, False)
-        Dim modifiers As New Structures.ScrapeModifiers With {.MainNFO = True}
-        Return (MapTVShow(result, modifiers, options, False, evidence), False)
+        Return (MapTVShow(result, modifiers, options, False, evidence, tryReserveSecondRequest), False)
     End Function
 
     Private Function MapTVShow(Result As TMDbLib.Objects.TvShows.TvShow, scrapeModifiers As Structures.ScrapeModifiers,
-                               filteredOptions As Structures.ScrapeOptions, getPoster As Boolean, evidence As Boolean) As MediaContainers.TVShow
+                               filteredOptions As Structures.ScrapeOptions, getPoster As Boolean, evidence As Boolean,
+                               Optional tryReserveSecondRequest As Func(Of IDisposable) = Nothing) As MediaContainers.TVShow
         Dim fallbackMethods = If(evidence, TvShowMethods.Translations, TvShowMethods.Undefined)
         Dim fallback = EnglishFallback(Function(token) TVEnglishClient.GetTvShowAsync(Result.Id, fallbackMethods, cancellationToken:=token), "GetTVShow (English fallback)")
         Dim nTVShow As New MediaContainers.TVShow With {.Scrapersource = "TMDB"}
@@ -1507,7 +1533,8 @@ Public Class Scraper
         'Seasons and Episodes
         If (scrapeModifiers.withEpisodes OrElse scrapeModifiers.withSeasons) AndAlso Result.Seasons IsNot Nothing Then
             For Each aSeason As TMDbLib.Objects.Search.SearchTvSeason In Result.Seasons
-                If aSeason IsNot Nothing Then GetInfo_TVSeason(nTVShow, Result.Id, aSeason.SeasonNumber, scrapeModifiers, filteredOptions)
+                ThrowIfCancelled()
+                If aSeason IsNot Nothing Then GetInfo_TVSeason(nTVShow, Result.Id, aSeason.SeasonNumber, scrapeModifiers, filteredOptions, tryReserveSecondRequest)
             Next
         End If
         Return nTVShow

@@ -828,6 +828,50 @@ static class TVDBActors
         }
     }
 
+    static void TestPreparedCatalog()
+    {
+        Master.SettingsPath = Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "catalog-settings")).FullName;
+        var settings = new AdvancedSettings();
+        settings.SetSetting("APIKey", "fixture-key", "scraper.Data.TVDB");
+        settings.SetBooleanSetting("FallBackEn", true, "scraper.Data.TVDB", false, Enums.ContentType.TV);
+        var englishXml = SeriesXml.Replace("</Episode>", "<DVD_season>3</DVD_season><DVD_episodenumber>4.2</DVD_episodenumber><absolute_number>18</absolute_number></Episode>");
+        var english = MakeArchive(Cast, englishXml, Banners);
+        var german = MakeArchive(Cast, englishXml.Replace("Fixture episode", "Lokaler Titel").Replace("Episode plot", ""), Banners, "de");
+        var ids = new EmberAPI.MediaContainers.UniqueidContainer(Enums.ContentType.TVShow) { TVDbId = 123, TMDbId = 42 };
+        var fields = new Structures.ScrapeOptions { bEpisodeTitle = true, bEpisodePlot = true };
+        var mods = new Structures.ScrapeModifiers { MainNFO = true, EpisodeNFO = true, withEpisodes = true, withSeasons = true };
+        string Signature(EmberAPI.MediaContainers.TVShow show)
+        {
+            var episode = show.KnownEpisodes.Single();
+            return string.Join("|", show.UniqueIDs.TVDbId, show.KnownSeasons.Single().UniqueIDs.TVDbId,
+                episode.UniqueIDs.TVDbId, episode.Season, episode.Episode, episode.SeasonDVD, episode.EpisodeDVD, episode.EpisodeAbsolute, episode.Title, episode.Plot);
+        }
+        using (var serial = new ArtworkServer(english, german))
+        using (var parallel = new ArtworkServer(english, german))
+        {
+            var scraper = new ScraperModule.TVDBs.Scraper(new ScraperModule.TVDB_Data.SpecialSettings { APIKey = "fixture-key", Language = "de", FallBackEng = true });
+            SetField(scraper, "_TVDBMirror", new Mirror { Address = serial.Host });
+            var expected = scraper.GetTVShowInfo("123", mods, fields, false);
+            var provider = new ScraperModule.TVDB_Data();
+            SetField(provider, "_showArchiveMirrorAddress", parallel.Host);
+            var catalog = (Interfaces.TVShowEpisodeCatalogByConfirmedId)provider;
+            var fetch = catalog.PrepareConfirmedEpisodeCatalogFetch(ids, "de-DE", mods, fields, () => false, () => { throw new Exception("Unexpected extra archive slot"); });
+            Check("archive preparation sends no requests", 0, parallel.Targets.Count);
+            Check("archive catalog preserves serial mapping and language fallback", Signature(expected), Signature(fetch().Result));
+            Check("archive requested once per locale", 2, parallel.Targets.Count);
+            Check("serial archive request count equivalent", serial.Targets.Count, parallel.Targets.Count);
+        }
+        using (var server = new ArtworkServer(english, german) { StallGerman = true })
+        {
+            var provider = new ScraperModule.TVDB_Data();
+            SetField(provider, "_showArchiveMirrorAddress", server.Host);
+            var catalog = (Interfaces.TVShowEpisodeCatalogByConfirmedId)provider;
+            var result = catalog.PrepareConfirmedEpisodeCatalogFetch(ids, "de-DE", mods, fields, () => server.StallStarted.IsSet, () => null)();
+            Check("active whole catalog cancellation", true, result.Cancelled);
+            Check("cancel closes the archive response", true, server.StallClosed.Wait(1500));
+        }
+    }
+
     [STAThread]
     static void Main(string[] args)
     {
@@ -838,6 +882,12 @@ static class TVDBActors
             return;
         }
         WebRequest.DefaultWebProxy = null;
+        if (args.Length > 0 && args[0] == "--whole-catalog-parallel")
+        {
+            TestPreparedCatalog();
+            Console.WriteLine("Passed " + checks + " TVDB whole catalog assertions.");
+            return;
+        }
         if (args.Length > 0 && args[0] == "--child-parallel")
         {
             TestPreparedEpisode();

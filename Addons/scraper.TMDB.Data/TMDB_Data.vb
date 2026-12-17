@@ -23,6 +23,7 @@ Imports NLog
 
 Public Class TMDB_Data
     Implements Interfaces.TVShowMetadataByConfirmedId
+    Implements Interfaces.TVShowEpisodeCatalogByConfirmedId
     Implements Interfaces.TVEpisodeMetadataByConfirmedId
     Implements Interfaces.TVSeasonMetadataByConfirmedId
     Implements Interfaces.ScraperModule_Data_Movie
@@ -830,6 +831,52 @@ Public Class TMDB_Data
                 If result.Missing AndAlso (identity.TVDbId > 0 OrElse identity.IMDbIdSpecified) Then
                     Return New Interfaces.ModuleResult_Data_TVShow With {
                         .CompleteSerial = Function() FetchConfirmedTVShow(scraper, settings, identity, language, options, cancellationPending, recoverSerial:=True)
+                    }
+                End If
+                Return New Interfaces.ModuleResult_Data_TVShow With {.Result = result.Show, .RetrievalFailed = result.Show Is Nothing AndAlso scraper.RequestFailed}
+            Catch ex As OperationCanceledException
+                Return New Interfaces.ModuleResult_Data_TVShow With {.Cancelled = True}
+            End Try
+        End Using
+    End Function
+
+    Private ReadOnly Property CanLeadEpisodeCatalogBatch As Boolean Implements Interfaces.TVShowEpisodeCatalogByConfirmedId.CanLeadEpisodeCatalogBatch
+        Get
+            ' TMDb may return a different TVDB ID. A following TVDB archive depends on that ID.
+            Return False
+        End Get
+    End Property
+
+    Private Function PrepareConfirmedEpisodeCatalogFetch(ids As MediaContainers.UniqueidContainer, language As String,
+                                                         modifiers As Structures.ScrapeModifiers, options As Structures.ScrapeOptions,
+                                                         cancellationPending As Func(Of Boolean),
+                                                         tryReserveSecondRequest As Func(Of IDisposable)) As Func(Of Interfaces.ModuleResult_Data_TVShow) Implements Interfaces.TVShowEpisodeCatalogByConfirmedId.PrepareConfirmedEpisodeCatalogFetch
+        If ids.TMDbId <= 0 OrElse Not modifiers.withEpisodes OrElse Not modifiers.EpisodeNFO OrElse modifiers.DoSearch Then Return Nothing
+        Dim identity As New MediaContainers.UniqueidContainer(Enums.ContentType.TVShow) With {
+            .TMDbId = ids.TMDbId, .IMDbId = ids.IMDbId, .TVDbId = ids.TVDbId
+        }
+        Dim settings = _SpecialSettings_TV
+        Dim filtered = Functions.ScrapeOptionsAndAlso(options, ConfigScrapeOptions_TV)
+        Dim scraper = _TMDBAPI_TV
+        Return Function() FetchConfirmedEpisodeCatalog(scraper, settings, identity, language, modifiers, filtered,
+            cancellationPending, tryReserveSecondRequest, recoverSerial:=False)
+    End Function
+
+    Private Shared Function FetchConfirmedEpisodeCatalog(scraper As Scraper, settings As SpecialSettings, identity As MediaContainers.UniqueidContainer,
+                                                          language As String, modifiers As Structures.ScrapeModifiers, options As Structures.ScrapeOptions,
+                                                          cancellationPending As Func(Of Boolean), tryReserveSecondRequest As Func(Of IDisposable),
+                                                          recoverSerial As Boolean) As Interfaces.ModuleResult_Data_TVShow
+        Using scraper.BeginRequests(cancellationPending, If(language, String.Empty))
+            Try
+                If Not scraper.EnsureTVAPI(settings) Then Return New Interfaces.ModuleResult_Data_TVShow With {.RetrievalFailed = True}
+                Dim result = scraper.GetConfirmedTVShow(identity, options, recoverSerial, modifiers, tryReserveSecondRequest)
+                scraper.ThrowIfCancelled()
+                If result.Missing AndAlso (identity.TVDbId > 0 OrElse identity.IMDbIdSpecified) Then
+                    ' The preceding archive may have supplied an updated IMDb identity. Recover
+                    ' only after that result has been merged in the configured provider order.
+                    Return New Interfaces.ModuleResult_Data_TVShow With {
+                        .CompleteCatalogSerial = Function(currentIds) FetchConfirmedEpisodeCatalog(scraper, settings, currentIds,
+                            language, modifiers, options, cancellationPending, tryReserveSecondRequest, recoverSerial:=True)
                     }
                 End If
                 Return New Interfaces.ModuleResult_Data_TVShow With {.Result = result.Show, .RetrievalFailed = result.Show Is Nothing AndAlso scraper.RequestFailed}

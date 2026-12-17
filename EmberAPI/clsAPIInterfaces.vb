@@ -239,6 +239,17 @@ Public Class Interfaces
                                              cancellationPending As Func(Of Boolean)) As Func(Of ModuleResult_Data_TVShow)
     End Interface
 
+    ' A catalog fetch uses its confirmed parent ID without identification or UI interaction.
+    ' A leading provider must preserve the following provider's own catalog ID. Additional
+    ' requests can overlap only after the leading provider finishes and a shared slot is free.
+    Public Interface TVShowEpisodeCatalogByConfirmedId
+        ReadOnly Property CanLeadEpisodeCatalogBatch As Boolean
+        Function PrepareConfirmedEpisodeCatalogFetch(ids As MediaContainers.UniqueidContainer, language As String,
+                                                      modifiers As Structures.ScrapeModifiers, options As Structures.ScrapeOptions,
+                                                      cancellationPending As Func(Of Boolean),
+                                                      tryReserveSecondRequest As Func(Of IDisposable)) As Func(Of ModuleResult_Data_TVShow)
+    End Interface
+
     ' Prepared child requests must be independent of preceding provider results, use confirmed
     ' identity and coordinates, and perform no identification, UI interaction or chain termination.
     Public Interface TVEpisodeMetadataByConfirmedId
@@ -619,6 +630,7 @@ Public Class Interfaces
         Public RetrievalFailed As Boolean
         Public Result As MediaContainers.TVShow
         Public CompleteSerial As Func(Of ModuleResult_Data_TVShow)
+        Public CompleteCatalogSerial As Func(Of MediaContainers.UniqueidContainer, ModuleResult_Data_TVShow)
 
 #End Region 'Fields
 

@@ -41,6 +41,12 @@ static class TMDbMetadata
         return;
 #else
 #if !BASELINE
+        if (args.Contains("--whole-catalog-parallel"))
+        {
+            VerifyPreparedEpisodeCatalog();
+            Console.WriteLine("Passed {0} TMDb whole catalog assertions.", assertions);
+            return;
+        }
         if (args.Contains("--child-parallel"))
         {
             VerifyPreparedChildren();
@@ -151,6 +157,89 @@ static class TMDbMetadata
 #endif
 
 #if !BASELINE && !SEASON_PARENT_BASELINE
+    sealed class TestCatalogLease : IDisposable
+    {
+        readonly Action release;
+        public TestCatalogLease(Action release) { this.release = release; }
+        public void Dispose() { release(); }
+    }
+
+    static void VerifyPreparedEpisodeCatalog()
+    {
+        using (var server = new Server())
+        {
+            server.TvEpisodeBody = target => LargeShowBody(target, 1, 10);
+            var module = new TMDB_Data();
+            SetSettings(module, "_SpecialSettings_TV");
+            typeof(TMDB_Data).GetField("_TMDBAPI_TV", Private).SetValue(module, Configured(server));
+            var fields = EpisodeOptions();
+            TMDB_Data.ConfigScrapeOptions_TV = fields;
+            var modifiers = new Structures.ScrapeModifiers { MainNFO = true, EpisodeNFO = true, withEpisodes = true, withSeasons = true };
+            var item = new Database.DBElement(Enums.ContentType.TVShow) {
+                IsOnline = true, Language = "de-DE", TVShow = new EmberAPI.MediaContainers.TVShow() };
+            item.TVShow.UniqueIDs.TMDbId = 4614;
+            item.TVShow.UniqueIDs.TVDbId = 912;
+            var catalog = (Interfaces.TVShowEpisodeCatalogByConfirmedId)module;
+            Check("TMDb cannot safely lead TVDB", catalog.CanLeadEpisodeCatalogBatch, false);
+            server.Delay = 65;
+            server.Clear();
+            var timer = Stopwatch.StartNew();
+            var type = Enums.ScrapeType.SingleScrape;
+            var serial = ((Interfaces.CancellableTVMetadataProvider)module).ScrapeTVShow(ref item, ref modifiers, ref type, ref fields, () => false).Result;
+            long serialTime = timer.ElapsedMilliseconds;
+            var serialTargets = server.Targets.OrderBy(t => t).ToArray();
+            Check("legacy inner batching runs", server.EpisodesOverlapped, true);
+
+            string Signature(EmberAPI.MediaContainers.TVShow show) => string.Join("\n", show.KnownEpisodes.Select(e => string.Join("|",
+                e.Season, e.Episode, e.UniqueIDs.TMDbId, e.UniqueIDs.TVDbId, e.UniqueIDs.IMDbId, e.Title, e.Plot, e.Aired,
+                e.Ratings.Items.Single().Value, e.Ratings.Items.Single().Votes, e.Actors.Single().Role,
+                e.Credits.Single(), e.Directors.Single(), e.ThumbPoster.URLThumb)));
+
+            server.Clear();
+            server.EpisodesOverlapped = false;
+            int outstandingLeases = 0, reserveCount = 0;
+            var fetch = catalog.PrepareConfirmedEpisodeCatalogFetch(item.TVShow.UniqueIDs, item.Language, modifiers, fields,
+                () => false, () =>
+                {
+                    if (server.Targets.Count(t => t.Contains("/episode/")) < 2) return null;
+                    if (Interlocked.Increment(ref outstandingLeases) != 1) throw new Exception("multiple leases");
+                    Interlocked.Increment(ref reserveCount);
+                    return new TestCatalogLease(() => Interlocked.Decrement(ref outstandingLeases));
+                });
+            Check("preparation sends no requests", server.Targets.Count, 0);
+            timer.Restart();
+            var parallel = fetch().Result;
+            Check("catalog metadata equivalent", Signature(parallel), Signature(serial));
+            Check("all ten episodes and season retained", parallel.KnownEpisodes.Count == 10 && parallel.KnownSeasons.Count == 1, true);
+            Check("same request set", server.Targets.OrderBy(t => t).SequenceEqual(serialTargets), true);
+            Check("spare slot reused after partner finishes", server.EpisodesOverlapped && reserveCount > 0 && outstandingLeases == 0, true);
+            Console.WriteLine("TMDb catalog only: legacy {0} ms, staged slot reuse {1} ms; {2} requests each.", serialTime, timer.ElapsedMilliseconds, serialTargets.Length);
+
+            server.Clear();
+            server.EpisodesOverlapped = false;
+            var bounded = catalog.PrepareConfirmedEpisodeCatalogFetch(item.TVShow.UniqueIDs, item.Language, modifiers, fields, () => false, () => null)().Result;
+            Check("no nested episode concurrency while archive owns other slot", server.EpisodesOverlapped, false);
+            Check("bounded catalog equivalent", Signature(bounded), Signature(serial));
+
+            server.Delay = 0;
+            server.Clear();
+            server.FindBody = "{\"tv_results\":[{\"id\":42}]}";
+            var oldIds = new EmberAPI.MediaContainers.UniqueidContainer(Enums.ContentType.TVShow) { TMDbId = 333, TVDbId = 912, IMDbId = "tt1234567" };
+            var missing = catalog.PrepareConfirmedEpisodeCatalogFetch(oldIds, "en-US", modifiers, fields, () => false, () => null)();
+            Check("obsolete ID waits for serial recovery", missing.CompleteCatalogSerial != null && server.Targets.Count == 1, true);
+            oldIds.IMDbId = "tt7654321";
+            var recovered = missing.CompleteCatalogSerial(oldIds).Result;
+            Check("recovery uses updated upstream identity", recovered.UniqueIDs.TMDbId == 42 && server.Targets.Any(t => t.Contains("/find/tt7654321")), true);
+            Check("recovery retains episodes", recovered.KnownEpisodes.Single().UniqueIDs.TMDbId, 43);
+
+            server.Clear();
+            server.ResponseDelay = t => t.Contains("/episode/") ? 3000 : 0;
+            var cancelled = catalog.PrepareConfirmedEpisodeCatalogFetch(item.TVShow.UniqueIDs, item.Language, modifiers, fields,
+                () => server.Targets.Any(t => t.Contains("/episode/")), () => null)();
+            Check("active catalog request cancels", cancelled.Cancelled, true);
+        }
+    }
+
     static void VerifyPreparedChildren()
     {
         using (var server = new Server())

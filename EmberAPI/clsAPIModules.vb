@@ -1622,6 +1622,10 @@ Public Class ModulesManager
                 Not ScrapeModifiers.DoSearch AndAlso Not ScrapeModifiers.withEpisodes AndAlso Not ScrapeModifiers.withSeasons
             Dim parallelShow = confirmedShowOnly AndAlso Master.eSettings.TVScraperParallel AndAlso
                 ScrapeOptions.bMainRating AndAlso Not ScrapeOptions.bMainUserRating
+            Dim parallelCatalog = cancellationPending IsNot Nothing AndAlso Master.eSettings.TVScraperParallel AndAlso
+                Not ScrapeModifiers.DoSearch AndAlso ScrapeModifiers.withEpisodes AndAlso ScrapeModifiers.EpisodeNFO AndAlso
+                DBElement.Ordering = Enums.EpisodeOrdering.Standard AndAlso
+                DBElement.TVShow.UniqueIDs.TVDbId > 0 AndAlso DBElement.TVShow.UniqueIDs.TMDbId > 0
             Dim previewSources As List(Of (Name As String, Priority As Integer, Show As MediaContainers.TVShow)) = Nothing
             Dim useMergePreview = Master.eSettings.TVShowScraperMergePreview
             Dim applyVerifiedMerge = Master.eSettings.TVShowScraperApplyVerifiedMerge AndAlso Not ScrapeModifiers.DoSearch
@@ -1670,6 +1674,11 @@ Public Class ModulesManager
                     logger.Trace("[ModulesManager] [ScrapeData_TVShow] [Using] {0}", provider.ModuleName)
                     If pending.Count = 0 AndAlso parallelShow AndAlso index + 1 < modules.Length Then
                         pending = FetchTVShowBatch(provider, modules(index + 1), oShow, ScrapeOptions, cancellationPending)
+                    ElseIf pending.Count = 0 AndAlso parallelCatalog AndAlso index + 1 < modules.Length AndAlso
+                        DBElement.TVShow.UniqueIDs.TVDbId = oShow.TVShow.UniqueIDs.TVDbId AndAlso
+                        DBElement.TVShow.UniqueIDs.TMDbId = oShow.TVShow.UniqueIDs.TMDbId Then
+                        pending = FetchTVShowEpisodeCatalogBatch(provider, modules(index + 1), oShow,
+                            ScrapeModifiers, ScrapeOptions, cancellationPending)
                     End If
 
                     If pending.Count > 0 Then
@@ -1698,6 +1707,11 @@ Public Class ModulesManager
                     End If
                     If ret.CompleteSerial IsNot Nothing Then
                         ret = FetchTVShowMetadata(provider.ModuleName, ret.CompleteSerial, cancellationPending)
+                        If ret.Cancelled OrElse cancellationPending() Then Return MetadataScrapeOutcome.Cancelled
+                    End If
+                    If ret.CompleteCatalogSerial IsNot Nothing Then
+                        Dim complete = ret.CompleteCatalogSerial
+                        ret = FetchTVShowMetadata(provider.ModuleName, Function() complete(oShow.TVShow.UniqueIDs), cancellationPending)
                         If ret.Cancelled OrElse cancellationPending() Then Return MetadataScrapeOutcome.Cancelled
                     End If
                     retrievalFailed = retrievalFailed OrElse ret.RetrievalFailed
@@ -1860,6 +1874,57 @@ Public Class ModulesManager
             TVMetadataFetchSlots.Release()
         End Try
     End Function
+
+    Private Shared Function FetchTVShowEpisodeCatalogBatch(first As Interfaces.ScraperModule_Data_TV, second As Interfaces.ScraperModule_Data_TV,
+                                                           show As Database.DBElement, modifiers As Structures.ScrapeModifiers,
+                                                           options As Structures.ScrapeOptions,
+                                                           cancellationPending As Func(Of Boolean)) As Queue(Of Interfaces.ModuleResult_Data_TVShow)
+        Dim results As New Queue(Of Interfaces.ModuleResult_Data_TVShow)
+        Dim leader = TryCast(first, Interfaces.TVShowEpisodeCatalogByConfirmedId)
+        Dim follower = TryCast(second, Interfaces.TVShowEpisodeCatalogByConfirmedId)
+        If leader Is Nothing OrElse follower Is Nothing OrElse first Is second OrElse Not leader.CanLeadEpisodeCatalogBatch Then Return results
+
+        Dim leaderFinished As Integer
+        Dim reserveSecond As Func(Of IDisposable) =
+            Function()
+                If Volatile.Read(leaderFinished) = 0 OrElse Not TVMetadataFetchSlots.Wait(0) Then Return Nothing
+                Return New TVMetadataSlotLease()
+            End Function
+        Dim firstFetch As Func(Of Interfaces.ModuleResult_Data_TVShow)
+        Dim secondFetch As Func(Of Interfaces.ModuleResult_Data_TVShow)
+        Try
+            firstFetch = leader.PrepareConfirmedEpisodeCatalogFetch(show.TVShow.UniqueIDs, show.Language, modifiers, options,
+                cancellationPending, Function() Nothing)
+            If firstFetch Is Nothing Then Return results
+            secondFetch = follower.PrepareConfirmedEpisodeCatalogFetch(show.TVShow.UniqueIDs, show.Language, modifiers, options,
+                cancellationPending, reserveSecond)
+            If secondFetch Is Nothing Then Return results
+        Catch ex As Exception
+            logger.Warn("[ModulesManager] [ScrapeData_TVShow] Parallel episode catalog preparation failed: {0}", ex.GetType().Name)
+            Return results
+        End Try
+        If cancellationPending() Then Return results
+
+        logger.Trace("[ModulesManager] [ScrapeData_TVShow] Fetching episode catalogs concurrently: {0}, {1}", first.ModuleName, second.ModuleName)
+        Dim firstTask = Task.Run(
+            Function()
+                Try
+                    Return FetchTVShowMetadata(first.ModuleName, firstFetch, cancellationPending)
+                Finally
+                    Volatile.Write(leaderFinished, 1)
+                End Try
+            End Function)
+        Dim secondTask = Task.Run(Function() FetchTVShowMetadata(second.ModuleName, secondFetch, cancellationPending))
+        Return New Queue(Of Interfaces.ModuleResult_Data_TVShow)(Task.WhenAll(firstTask, secondTask).GetAwaiter().GetResult())
+    End Function
+
+    Private NotInheritable Class TVMetadataSlotLease
+        Implements IDisposable
+
+        Public Sub Dispose() Implements IDisposable.Dispose
+            TVMetadataFetchSlots.Release()
+        End Sub
+    End Class
     ''' <summary>
     ''' Request that enabled movie image scrapers perform their functions on the supplied movie
     ''' </summary>

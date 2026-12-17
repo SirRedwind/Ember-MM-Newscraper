@@ -52,9 +52,9 @@ static class TVEpisodeMergePreview
                 Console.WriteLine("{0} targeted child parallel assertions passed.", checks);
                 return;
             }
-            if (args.Contains("--apply-whole-show"))
+            if (args.Contains("--apply-whole-show") || args.Contains("--whole-catalog-parallel"))
             {
-                VerifyWholeShowApplication(item);
+                VerifyWholeShowApplication(item, args.Contains("--whole-catalog-parallel"));
                 Console.WriteLine("{0} targeted whole-show application assertions passed.", checks);
                 return;
             }
@@ -188,7 +188,7 @@ static class TVEpisodeMergePreview
         Check(first.ParallelCalls==second.ParallelCalls,"each prepared pair executed exactly once per provider");
     }
 
-    static void VerifyWholeShowApplication(Item original)
+    static void VerifyWholeShowApplication(Item original, bool parallelCatalog = false)
     {
         const string earlier = "English title";
         const string preferred = "Titulo brasileiro";
@@ -203,6 +203,38 @@ static class TVEpisodeMergePreview
 
         var first = new Probe();
         var second = new Probe();
+        int active = 0, peak = 0;
+        var completed = new System.Collections.Concurrent.ConcurrentQueue<int>();
+        var reserveDenied = false;
+        Func<int, Func<bool>, Func<IDisposable>, bool> delay = (order, stop, reserve) =>
+        {
+            var running = Interlocked.Increment(ref active);
+            lock (completed) peak = Math.Max(peak, running);
+            try
+            {
+                var watch = Stopwatch.StartNew();
+                while (watch.ElapsedMilliseconds < (order == 1 ? 230 : 140))
+                {
+                    if (stop != null && stop()) return false;
+                    if (order == 2 && Volatile.Read(ref active) == 2 && reserve != null)
+                    {
+                        using (var lease = reserve())
+                            reserveDenied |= lease == null;
+                    }
+                    Thread.Sleep(5);
+                }
+                completed.Enqueue(order);
+                return true;
+            }
+            finally { Interlocked.Decrement(ref active); }
+        };
+        if (parallelCatalog)
+        {
+            first.CatalogEnabled = second.CatalogEnabled = true;
+            first.CatalogLead = true;
+            first.CatalogDelay = (stop, reserve) => delay(1, stop, reserve);
+            second.CatalogDelay = (stop, reserve) => delay(2, stop, reserve);
+        }
         var manager = new ModulesManager();
         manager.externalScrapersModules_Data_TV.AddRange(new[]
         {
@@ -225,21 +257,37 @@ static class TVEpisodeMergePreview
             return source;
         }
 
-        Item Merge(bool apply, bool locked = false, bool uncertain = false, bool wrongParent = false, bool cancel = false)
+        Item Merge(bool apply, bool locked = false, bool uncertain = false, bool wrongParent = false, bool cancel = false,
+            bool useParallel = false, Enums.EpisodeOrdering ordering = Enums.EpisodeOrdering.Standard,
+            bool unidentified = false, bool reversePriority = false)
         {
             Master.eSettings.TVChildScraperApplyVerifiedMerge = apply;
+            Master.eSettings.TVScraperParallel = useParallel;
             Master.eSettings.TVLockEpisodePlot = locked;
             Master.eSettings.TVLockEpisodeTitle = locked;
             first.ShowValue = Source(earlier, ShortPlot, "en", false, false);
             second.ShowValue = Source(preferred, FullPlot, "pt-BR", uncertain, wrongParent);
             var show = Clone(library);
+            show.Ordering = ordering;
+            if (unidentified) show.TVShow.UniqueIDs.TVDbId = -1;
+            manager.externalScrapersModules_Data_TV.Single(m => m.ProcessorModule == first).ModuleOrder = reversePriority ? 2 : 1;
+            manager.externalScrapersModules_Data_TV.Single(m => m.ProcessorModule == second).ModuleOrder = reversePriority ? 1 : 2;
             var modifiers = new Structures.ScrapeModifiers { MainNFO = true, EpisodeNFO = true, withEpisodes = true };
             var firstBefore = first.ShowCalls;
             var secondBefore = second.ShowCalls;
             var fields = Fields;
             Trace.Logs.Clear();
+            int ignored;
+            while (completed.TryDequeue(out ignored)) {}
+            peak = 0;
+            int cancellationRequested = 0;
             var outcome = manager.ScrapeData_TVShowWithOutcome(ref show, ref modifiers, Enums.ScrapeType.SingleScrape, fields, false,
-                () => cancel && second.ShowCalls > secondBefore);
+                () =>
+                {
+                    if (cancel && (useParallel ? Volatile.Read(ref active) == 2 : second.ShowCalls > secondBefore))
+                        Interlocked.Exchange(ref cancellationRequested, 1);
+                    return Volatile.Read(ref cancellationRequested) != 0;
+                });
             Check(outcome == (cancel ? Outcome.Cancelled : Outcome.Success), "whole-show outcome");
             Check(first.ShowCalls == firstBefore + 1 && second.ShowCalls == secondBefore + 1 &&
                 first.EpisodeCalls == 0 && second.EpisodeCalls == 0, "only the configured whole-show requests run");
@@ -249,19 +297,48 @@ static class TVEpisodeMergePreview
         EpisodeDetails FileEpisode(Item show) => show.Episodes.Single(e => e.ID == original.ID).TVEpisode;
         var baseline = Merge(false);
         Check(FileEpisode(baseline).Title == earlier && FileEpisode(baseline).Plot == ShortPlot, "opt-out follows legacy");
-        var accepted = Merge(true);
+        var serialClock = Stopwatch.StartNew();
+        var serial = Merge(true);
+        serialClock.Stop();
+        var parallelClock = Stopwatch.StartNew();
+        var accepted = parallelCatalog ? Merge(true, useParallel: true) : serial;
+        parallelClock.Stop();
+        if (parallelCatalog)
+        {
+            string Snapshot(Item item) => string.Join("\n", item.Episodes.Select(e => string.Join("|",
+                e.ID, e.FilenameSpecified, e.TVEpisode.Season, e.TVEpisode.Episode, e.TVEpisode.UniqueIDs.TMDbId,
+                e.TVEpisode.UniqueIDs.TVDbId, e.TVEpisode.Title, e.TVEpisode.Plot, e.TVEpisode.Aired,
+                string.Join(",", e.TVEpisode.Ratings.Items.Select(r => $"{r.Type}:{r.Value}:{r.Max}:{r.Votes}:{r.IsDefault}")))));
+            Check(Snapshot(serial) == Snapshot(accepted), "whole-show serial and parallel episode metadata equivalent");
+            Check(peak == 2 && completed.SequenceEqual(new[] { 2, 1 }) && reserveDenied, "providers overlap without an additional slot and complete in reverse priority");
+            Check(parallelClock.ElapsedMilliseconds < serialClock.ElapsedMilliseconds, "parallel catalog retrieval reduces controlled latency");
+            Console.WriteLine("Whole-show catalog serial {0} ms, parallel {1} ms.", serialClock.ElapsedMilliseconds, parallelClock.ElapsedMilliseconds);
+        }
         Check(FileEpisode(accepted).Title == preferred && FileEpisode(accepted).Plot == FullPlot, "verified language and completeness apply in whole-show mode");
         Check(Trace.Logs.Any(line => line.StartsWith("[TV Whole-Show Episode Merge Evaluation]") && line.Contains("proposals=2; replacements=2")), "one aggregate reports applied text");
         var legacyMissing = baseline.Episodes.Single(e => e.ID == missing.ID);
         var savedMissing = accepted.Episodes.Single(e => e.ID == missing.ID);
         Check(!savedMissing.FilenameSpecified && savedMissing.TVEpisode.Title == legacyMissing.TVEpisode.Title &&
             savedMissing.TVEpisode.Plot == legacyMissing.TVEpisode.Plot, "missing row follows legacy");
-        var lockedEpisode = FileEpisode(Merge(true, locked: true));
+        var lockedEpisode = FileEpisode(Merge(true, locked: true, useParallel: parallelCatalog));
         Check(lockedEpisode.Title == original.TVEpisode.Title && lockedEpisode.Plot == original.TVEpisode.Plot, "both text locks preserve stored values");
-        foreach (var episode in new[] { FileEpisode(Merge(true, uncertain: true)), FileEpisode(Merge(true, wrongParent: true)) })
+        foreach (var episode in new[] { FileEpisode(Merge(true, uncertain: true, useParallel: parallelCatalog)), FileEpisode(Merge(true, wrongParent: true, useParallel: parallelCatalog)) })
             Check(episode.Title == earlier && episode.Plot == ShortPlot, "uncertain language or conflicting parent retains legacy text");
-        var cancelled = FileEpisode(Merge(true, cancel: true));
+        var cancelled = FileEpisode(Merge(true, cancel: true, useParallel: parallelCatalog));
         Check(cancelled.Title == original.TVEpisode.Title && cancelled.Plot == original.TVEpisode.Plot, "cancelled whole-show operation keeps stored text");
+        if (parallelCatalog)
+        {
+            Check(active == 0 && peak == 2, "cancellation drains both catalog operations");
+            foreach (var ordering in new[] { Enums.EpisodeOrdering.DVD, Enums.EpisodeOrdering.Absolute, Enums.EpisodeOrdering.DayOfYear })
+            {
+                Merge(true, useParallel: true, ordering: ordering);
+                Check(peak == 1 && !Trace.Logs.Any(line => line.Contains("Fetching episode catalogs concurrently")), "alternate ordering stays serial");
+            }
+            Merge(true, useParallel: true, unidentified: true);
+            Check(peak == 1, "unconfirmed parent stays serial");
+            Merge(true, useParallel: true, reversePriority: true);
+            Check(peak == 1 && completed.SequenceEqual(new[] { 2, 1 }), "dependent reverse provider order stays serial");
+        }
 
         Master.eSettings.TVUseFrodo = true;
         Master.eSettings.TVShowNFOFrodo = true;
@@ -712,7 +789,8 @@ static class TVEpisodeMergePreview
         checks++;
     }
 
-    sealed class Probe : Interfaces.ScraperModule_Data_TV, Interfaces.TVEpisodeMetadataByConfirmedId, Interfaces.TVSeasonMetadataByConfirmedId
+    sealed class Probe : Interfaces.ScraperModule_Data_TV, Interfaces.TVEpisodeMetadataByConfirmedId, Interfaces.TVSeasonMetadataByConfirmedId,
+        Interfaces.TVShowEpisodeCatalogByConfirmedId
     {
         public Result Value;
         public SeasonDetails Season;
@@ -722,6 +800,9 @@ static class TVEpisodeMergePreview
         public bool ParallelChild;
         public int ParallelCalls;
         public Func<Func<bool>, bool> ChildDelay;
+        public bool CatalogEnabled, CatalogLead;
+        public Func<Func<bool>, Func<IDisposable>, bool> CatalogDelay;
+        public bool CanLeadEpisodeCatalogBatch => CatalogLead;
         public string ModuleName => "Probe";
         public string ModuleVersion => "1";
         public bool ScraperEnabled { get; set; } = true;
@@ -745,8 +826,21 @@ static class TVEpisodeMergePreview
         public Interfaces.ModuleResult_Data_TVShow Scraper_TVShow(ref Item item, ref Structures.ScrapeModifiers modifiers,
             ref Enums.ScrapeType type, ref Structures.ScrapeOptions fields)
         {
-            ShowCalls++;
+            Interlocked.Increment(ref ShowCalls);
+            CatalogDelay?.Invoke(null, null);
             return new Interfaces.ModuleResult_Data_TVShow { Result = ShowValue };
+        }
+        public Func<Interfaces.ModuleResult_Data_TVShow> PrepareConfirmedEpisodeCatalogFetch(UniqueidContainer ids, string language,
+            Structures.ScrapeModifiers modifiers, Structures.ScrapeOptions options, Func<bool> cancellationPending, Func<IDisposable> tryReserveSecondRequest)
+        {
+            if (!CatalogEnabled) return null;
+            return () =>
+            {
+                Interlocked.Increment(ref ShowCalls);
+                return CatalogDelay(cancellationPending, tryReserveSecondRequest)
+                    ? new Interfaces.ModuleResult_Data_TVShow { Result = ShowValue }
+                    : new Interfaces.ModuleResult_Data_TVShow { Cancelled = true };
+            };
         }
         public event Interfaces.ScraperModule_Data_TV.ModuleSettingsChangedEventHandler ModuleSettingsChanged { add { } remove { } }
         public event Interfaces.ScraperModule_Data_TV.ScraperEventEventHandler ScraperEvent { add { } remove { } }

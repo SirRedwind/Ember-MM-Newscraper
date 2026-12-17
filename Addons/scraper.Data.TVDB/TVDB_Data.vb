@@ -26,6 +26,7 @@ Imports System.Threading.Tasks
 Public Class TVDB_Data
     Implements Interfaces.ScraperModule_Data_TV
     Implements Interfaces.TVShowMetadataByConfirmedId
+    Implements Interfaces.TVShowEpisodeCatalogByConfirmedId
     Implements Interfaces.TVEpisodeMetadataByConfirmedId
 
 
@@ -254,6 +255,29 @@ Public Class TVDB_Data
 
     Private Function PrepareConfirmedTVShowFetch(ids As MediaContainers.UniqueidContainer, language As String, options As Structures.ScrapeOptions,
                                                  cancellationPending As Func(Of Boolean)) As Func(Of Interfaces.ModuleResult_Data_TVShow) Implements Interfaces.TVShowMetadataByConfirmedId.PrepareConfirmedTVShowFetch
+        Return PrepareConfirmedShowFetch(ids, language, New Structures.ScrapeModifiers With {.MainNFO = True},
+            Functions.ScrapeOptionsAndAlso(options, ReadShowOptions()), cancellationPending)
+    End Function
+
+    Private ReadOnly Property CanLeadEpisodeCatalogBatch As Boolean Implements Interfaces.TVShowEpisodeCatalogByConfirmedId.CanLeadEpisodeCatalogBatch
+        Get
+            ' The archive returns TVDB and IMDb identities, leaving the following TMDb ID intact.
+            Return True
+        End Get
+    End Property
+
+    Private Function PrepareConfirmedEpisodeCatalogFetch(ids As MediaContainers.UniqueidContainer, language As String,
+                                                         modifiers As Structures.ScrapeModifiers, options As Structures.ScrapeOptions,
+                                                         cancellationPending As Func(Of Boolean),
+                                                         tryReserveSecondRequest As Func(Of IDisposable)) As Func(Of Interfaces.ModuleResult_Data_TVShow) Implements Interfaces.TVShowEpisodeCatalogByConfirmedId.PrepareConfirmedEpisodeCatalogFetch
+        If Not modifiers.withEpisodes OrElse Not modifiers.EpisodeNFO OrElse modifiers.DoSearch Then Return Nothing
+        Return PrepareConfirmedShowFetch(ids, language, modifiers,
+            Functions.ScrapeOptionsAndAlso(options, ReadEpisodeOptions(ReadShowOptions())), cancellationPending)
+    End Function
+
+    Private Function PrepareConfirmedShowFetch(ids As MediaContainers.UniqueidContainer, language As String,
+                                                modifiers As Structures.ScrapeModifiers, filtered As Structures.ScrapeOptions,
+                                                cancellationPending As Func(Of Boolean)) As Func(Of Interfaces.ModuleResult_Data_TVShow)
         Dim tvdbId = ids.TVDbId
         If tvdbId <= 0 Then Return Nothing
         Dim apiKey = AdvancedSettings.GetSetting("APIKey", "")
@@ -262,14 +286,13 @@ Public Class TVDB_Data
             .FallBackEng = AdvancedSettings.GetBooleanSetting("FallBackEn", False, , Enums.ContentType.TV),
             .Language = If(language, String.Empty).Split("-"c)(0).Trim()
         }
-        Dim filtered = Functions.ScrapeOptionsAndAlso(options, ReadShowOptions())
         Dim mirrorAddress = _showArchiveMirrorAddress
         Return Function()
                    Using cancellation As New CancellationTokenSource()
                        If cancellationPending() Then Return New Interfaces.ModuleResult_Data_TVShow With {.Cancelled = True}
                        Try
                            Dim scraper As New TVDBs.Scraper(settings, mirrorAddress)
-                           Dim pending = Task.Run(Function() scraper.GetConfirmedShowInfo(tvdbId, filtered, cancellation.Token))
+                           Dim pending = Task.Run(Function() scraper.GetConfirmedShowInfo(tvdbId, modifiers, filtered, cancellation.Token))
                            While Task.WaitAny({pending}, 50) = -1
                                If cancellationPending() Then cancellation.Cancel()
                            End While

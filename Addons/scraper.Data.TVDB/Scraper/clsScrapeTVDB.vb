@@ -193,8 +193,9 @@ Namespace TVDBs
             Return GetTVShowInfoById(intTvdbId, ScrapeModifiers, FilteredOptions, GetPoster, CancellationToken.None, verifyId:=False).GetAwaiter().GetResult()
         End Function
 
-        Friend Function GetConfirmedShowInfo(tvdbId As Integer, options As Structures.ScrapeOptions, token As CancellationToken) As Task(Of MediaContainers.TVShow)
-            Return GetTVShowInfoById(tvdbId, New Structures.ScrapeModifiers With {.MainNFO = True}, options, False, token, verifyId:=True)
+        Friend Function GetConfirmedShowInfo(tvdbId As Integer, modifiers As Structures.ScrapeModifiers,
+                                             options As Structures.ScrapeOptions, token As CancellationToken) As Task(Of MediaContainers.TVShow)
+            Return GetTVShowInfoById(tvdbId, modifiers, options, False, token, verifyId:=True)
         End Function
 
         Private Async Function GetTVShowInfoById(intTvdbId As Integer, ScrapeModifiers As Structures.ScrapeModifiers,
@@ -350,6 +351,7 @@ Namespace TVDBs
             End If
             'Seasons and Episodes
             For Each aEpisode As TVDB.Model.Episode In TVShowInfo.Episodes
+                token.ThrowIfCancellationRequested()
                 If ScrapeModifiers.withSeasons Then
                     'check if we have already saved season information for this scraped season
                     Dim lSeasonList = nTVShow.KnownSeasons.Where(Function(f) f.Season = aEpisode.SeasonNumber)
@@ -363,7 +365,7 @@ Namespace TVDBs
                 End If
 
                 If ScrapeModifiers.withEpisodes Then
-                    Dim nEpisode As MediaContainers.EpisodeDetails = MapEpisode(aEpisode, TVShowInfo, intTvdbId, FilteredOptions)
+                    Dim nEpisode As MediaContainers.EpisodeDetails = MapEpisode(aEpisode, TVShowInfo, intTvdbId, FilteredOptions, token:=token)
                     nTVShow.KnownEpisodes.Add(nEpisode)
                 End If
             Next
