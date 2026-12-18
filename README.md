@@ -1,6 +1,6 @@
-# Ember Media Manager — 1.x Community Maintenance
+# Ember Media Manager — SirRedwind Development Fork
 
-An independent continuation of **Ember Media Manager (EMM)**, the Windows media library manager for Kodi and other compatible media centers.
+**SirRedwind's independent development fork of Ember Media Manager (EMM)**, the Windows media library manager for Kodi and other compatible media centers, is based on [DanCooper's Ember 1.x codebase](https://github.com/DanCooper/Ember-MM-Newscraper).
 
 ## About this project
 
@@ -24,7 +24,7 @@ This is an independent maintenance effort, not an official release from the orig
 
 ## Current development status
 
-The current local development line is **1.11.2**, built for Windows x86 using .NET Framework 4.8. Work is maintained on the `fernando-development` branch locally.
+The current development line is **1.11.2**, built for Windows x86 using .NET Framework 4.8. Work is maintained on the `fernando-development` branch of this fork.
 
 Recent local improvements include:
 
@@ -37,11 +37,11 @@ Recent local improvements include:
 - Improved progress indicators and cancellation behavior throughout interactive scraping.
 - Removal of legacy donation controls and links, with original developer credits retained.
 
-The local `fernando-1.11.2-x86-tv-stable` checkpoint passed production stress testing of TV season saves, refreshes, and interactive cancellation. IMDb plot-summary parsing and TVDB actor deserialization remain open issues.
+The development history includes recovery checkpoints for scraper reliability, automatic parallel metadata retrieval, intelligent text merging, artwork handling, library scanning and database cleanup. Checkpoint 52 (`fernando-1.11.2-x86-tv-episode-selection`) records production acceptance of the TV episode selection correction.
 
-**Development status is not a public release announcement.** Local builds, commits and checkpoints may be ahead of the source currently published on GitHub. The goal is a dependable 1.x release, not a claim that the software is already free of all defects.
+The development branch and recovery checkpoints document ongoing maintenance. Public binary releases are a separate activity.
 
-Detailed maintenance notes are maintained in `docs/FERNANDO-DEVELOPMENT-CHANGELOG.md` on the local development branch.
+See the [development changelog](docs/FERNANDO-DEVELOPMENT-CHANGELOG.md) for changes and validation evidence, and the [development roadmap](docs/DEVELOPMENT-ROADMAP.md) for planned work and known limitations.
 
 ## Related repositories and development references
 
