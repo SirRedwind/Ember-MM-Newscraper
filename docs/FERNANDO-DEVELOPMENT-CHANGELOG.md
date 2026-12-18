@@ -4,6 +4,14 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Clean-profile settings initialization
+
+- The checkpoint 53 portable pre-release smoke test reproduced a first-launch `FileNotFoundException` in `Settings.Load` when the new profile lacked `Settings.xml`. The isolated seeded-default startup succeeded, identifying the settings initialization defect before database creation.
+- Settings loading now initializes defaults only when reading the file reports `FileNotFoundException`. Other access failures propagate without replacing current settings. Existing XML still uses normal deserialization, legacy repair and the corruption backup path. Repair reads the complete original XML, and version migration saves after filename defaults have been initialized.
+- The focused x86 fixture passed 28 assertions covering missing settings, persisted defaults, unchanged valid current-version XML, custom settings, legacy language and enum migration, signed list column labels, malformed and empty-file backups, sharing violations and inaccessible paths. Two isolated application launches with the same initially empty profile reached responsive main windows and exited normally. The first launch generated settings and an empty database, and a changed parallel setting persisted through restart. The combined startup log contained 72 entries, zero warnings or errors and two normal exits. SQLite integrity passed.
+- Standard Release x86 built with zero errors and seven warnings. All 1,842 application files passed SHA-256 verification against `.tmp/settings-clean-profile/release-x86.sha256`.
+- Production acceptance is based on the user's confirmation of successful startup and existing-profile compatibility. Missing-file initialization, legacy repair, corrupt-file backup, sharing violations and settings persistence on restart remain verified by isolated application and fixture tests. All 1,842 production, standard and preserved Release x86 files matched. Recovery checkpoint 54 is `fernando-1.11.2-x86-settings-clean-profile`. Public candidate repackaging and dependency licensing review remain pending.
+
 ## Standalone movie artwork write protection
 
 - Reproduced a persistence defect in **Change Movie Artwork**. The legacy image writer swallowed a sharing violation, and the movie save returned the attempted filename. When an older file already occupied that destination, the artwork-only database save treated its existence as a successful write and redirected the artwork reference to stale content.

@@ -1136,48 +1136,54 @@ Public Class Settings
 
     Public Sub Load()
         Dim configpath As String = Path.Combine(Master.SettingsPath, "Settings.xml")
-        Dim xmlReader As New StreamReader(configpath)
+        Dim settingsXml As String = Nothing
 
         Try
-            If File.Exists(configpath) Then
-                Dim xXMLSettings As New XmlSerializer(GetType(Settings))
-                Master.eSettings = CType(xXMLSettings.Deserialize(xmlReader), Settings)
-            End If
-        Catch ex As Exception
-            _Logger.Error(ex, New StackFrame().GetMethod().Name)
-            _Logger.Info("An attempt is made to repair the Settings.xml")
-            Try
-                Dim sSettings As String = xmlReader.ReadToEnd
-                'old Fanart/Poster sizes
-                sSettings = Regex.Replace(sSettings, "PrefSize>Xlrg<", "PrefSize>Any<")
-                sSettings = Regex.Replace(sSettings, "PrefSize>Lrg<", "PrefSize>Any<")
-                sSettings = Regex.Replace(sSettings, "PrefSize>Mid<", "PrefSize>Any<")
-                sSettings = Regex.Replace(sSettings, "PrefSize>Small<", "PrefSize>Any<")
-                'old Trailer Audio/Video quality
-                sSettings = Regex.Replace(sSettings, "Qual>All<", "Qual>Any<")
-                'old allseasons/season/tvshow banner type
-                sSettings = Regex.Replace(sSettings, "PrefType>None<", "PrefType>Any<")
-                'old seasonposter size HD1000
-                sSettings = Regex.Replace(sSettings, "<TVSeasonPosterPrefSize>HD1000</TVSeasonPosterPrefSize>", "<TVSeasonPosterPrefSize>Any</TVSeasonPosterPrefSize>")
+            settingsXml = File.ReadAllText(configpath)
+        Catch ex As FileNotFoundException
+            'A new profile has no settings file yet. Other file access errors must propagate.
+            Master.eSettings = New Settings
+        End Try
 
+        If settingsXml IsNot Nothing Then
+            Try
                 Dim xXMLSettings As New XmlSerializer(GetType(Settings))
-                Using reader As TextReader = New StringReader(sSettings)
+                Using reader As New StringReader(settingsXml)
                     Master.eSettings = CType(xXMLSettings.Deserialize(reader), Settings)
                 End Using
-                _Logger.Info("Settings.xml successfully repaired")
-            Catch ex2 As Exception
-                _Logger.Error(ex2, New StackFrame().GetMethod().Name)
-                File.Copy(configpath, String.Concat(configpath, "_backup"), True)
-                Master.eSettings = New Settings
-                _Logger.Warn("Attempt to repair the Settings.xml has failed. The file has been backed up and the default settings has been loaded.")
+            Catch ex As Exception
+                _Logger.Error(ex, New StackFrame().GetMethod().Name)
+                _Logger.Info("An attempt is made to repair the Settings.xml")
+                Try
+                    'Repair the original complete XML, since deserialization may have partially consumed its reader.
+                    Dim repairedSettings As String = settingsXml
+                    'old Fanart/Poster sizes
+                    repairedSettings = Regex.Replace(repairedSettings, "PrefSize>Xlrg<", "PrefSize>Any<")
+                    repairedSettings = Regex.Replace(repairedSettings, "PrefSize>Lrg<", "PrefSize>Any<")
+                    repairedSettings = Regex.Replace(repairedSettings, "PrefSize>Mid<", "PrefSize>Any<")
+                    repairedSettings = Regex.Replace(repairedSettings, "PrefSize>Small<", "PrefSize>Any<")
+                    'old Trailer Audio/Video quality
+                    repairedSettings = Regex.Replace(repairedSettings, "Qual>All<", "Qual>Any<")
+                    'old allseasons/season/tvshow banner type
+                    repairedSettings = Regex.Replace(repairedSettings, "PrefType>None<", "PrefType>Any<")
+                    'old seasonposter size HD1000
+                    repairedSettings = Regex.Replace(repairedSettings, "<TVSeasonPosterPrefSize>HD1000</TVSeasonPosterPrefSize>", "<TVSeasonPosterPrefSize>Any</TVSeasonPosterPrefSize>")
+
+                    Dim xXMLSettings As New XmlSerializer(GetType(Settings))
+                    Using reader As New StringReader(repairedSettings)
+                        Master.eSettings = CType(xXMLSettings.Deserialize(reader), Settings)
+                    End Using
+                    _Logger.Info("Settings.xml successfully repaired")
+                Catch ex2 As Exception
+                    _Logger.Error(ex2, New StackFrame().GetMethod().Name)
+                    File.Copy(configpath, String.Concat(configpath, "_backup"), True)
+                    Master.eSettings = New Settings
+                    _Logger.Warn("Attempt to repair the Settings.xml has failed. The file has been backed up and the default settings has been loaded.")
+                End Try
             End Try
-        End Try
-        xmlReader.Close()
+        End If
 
         SetDefaultsForLists(Enums.DefaultType.All, False)
-
-        'Patch older settings files if needed
-        PatchSettings()
 
         'Fix added to avoid to have no movie NFO saved
         If Not (Master.eSettings.MovieUseBoxee Or Master.eSettings.MovieUseEden Or Master.eSettings.MovieUseExpert Or Master.eSettings.MovieUseFrodo Or Master.eSettings.MovieUseNMJ Or Master.eSettings.MovieUseYAMJ) Then
@@ -1208,6 +1214,9 @@ Public Class Settings
             Master.eSettings.TVShowNFOFrodo = True
             Master.eSettings.TVShowPosterFrodo = True
         End If
+
+        'Patch and save settings after initialization so a new profile persists the complete defaults.
+        PatchSettings()
     End Sub
 
     Private Sub PatchSettings()
