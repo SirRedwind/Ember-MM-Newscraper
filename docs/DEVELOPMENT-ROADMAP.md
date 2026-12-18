@@ -53,6 +53,7 @@ The current local release line is **1.11.2 x86 / .NET Framework 4.8**. The [deve
 6. **Validate whole-show episode catalog scheduling in production.** Checkpoint 47 records production acceptance of concurrent TVDB/TMDb catalogs and successful evaluation for all 73 file-backed episodes of *Game of Thrones*. Controlled equivalence, cancellation, comparative timing and persistence remain fixture-tested.
 7. **Amazon artwork 404 suppression.** Checkpoint 48 records production acceptance of one HTTP 404 followed by three suppressed retries. Artwork and reference preservation, expiry and temporary-failure handling remain fixture-tested.
 8. **Interactive artwork selection defaults.** Checkpoint 49 records the user's production visual acceptance and verified deployment. Selection, cancellation and isolated persistence remain fixture-tested. Automatic scraper preferences remain unchanged.
+9. **Validate library scan path indexing in production.** Checkpoint 50 preserves the verified production deployment and isolated before/after scan and database equivalence. Production scan acceptance and NAS timing await the recent update log.
 
 ## Deferred
 

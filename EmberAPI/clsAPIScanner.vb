@@ -1285,6 +1285,10 @@ Public Class Scanner
     ''' <param name="strPath">Full path of the directory.</param>
     ''' <param name="sSource">Structures.Source</param>
     Public Sub ScanForFiles_Movie(ByVal strPath As String, ByVal sSource As Database.DBSource)
+        ScanForFiles_Movie(strPath, sSource, New HashSet(Of String)(MoviePaths, StringComparer.Ordinal))
+    End Sub
+
+    Private Sub ScanForFiles_Movie(ByVal strPath As String, ByVal sSource As Database.DBSource, knownPaths As HashSet(Of String))
         Dim currMovieContainer As Database.DBElement
         Dim di As DirectoryInfo
         Dim lFi As New List(Of FileInfo)
@@ -1345,12 +1349,15 @@ Public Class Scanner
                 End If
 
                 If (vtsSingle OrElse bdmvSingle) AndAlso Not String.IsNullOrEmpty(tFile) Then
-                    If Not MoviePaths.Contains(FileUtils.Common.RemoveStackingMarkers(tFile.ToLower)) Then
+                    If Not knownPaths.Contains(FileUtils.Common.RemoveStackingMarkers(tFile.ToLower)) Then
+                        Dim pathKey As String
                         If Master.eSettings.FileSystemNoStackExts.Contains(Path.GetExtension(tFile).ToLower) Then
-                            MoviePaths.Add(tFile.ToLower)
+                            pathKey = tFile.ToLower
                         Else
-                            MoviePaths.Add(FileUtils.Common.RemoveStackingMarkers(tFile).ToLower)
+                            pathKey = FileUtils.Common.RemoveStackingMarkers(tFile).ToLower
                         End If
+                        MoviePaths.Add(pathKey)
+                        knownPaths.Add(pathKey)
                         currMovieContainer = New Database.DBElement(Enums.ContentType.Movie)
                         currMovieContainer.ActorThumbs = New List(Of String)
                         currMovieContainer.Filename = tFile
@@ -1364,27 +1371,27 @@ Public Class Scanner
 
                 Else
                     Dim HasFile As Boolean = False
-                    Dim tList As IOrderedEnumerable(Of FileInfo) = lFi.Where(Function(f) Master.eSettings.FileSystemValidExts.Contains(f.Extension.ToLower) AndAlso
+                    Dim tList = lFi.Where(Function(f) Master.eSettings.FileSystemValidExts.Contains(f.Extension.ToLower) AndAlso
                              Not Regex.IsMatch(f.Name, AdvancedSettings.GetSetting("NotValidFileContains", "[^\w\s]\s?trailer|[^\w\s]\s?sample"), RegexOptions.IgnoreCase) AndAlso ((Master.eSettings.MovieSkipStackedSizeCheck AndAlso
-                            FileUtils.Common.isStacked(f.FullName)) OrElse (Not Convert.ToInt32(Master.eSettings.MovieSkipLessThan) > 0 OrElse f.Length >= Master.eSettings.MovieSkipLessThan * 1048576))).OrderBy(Function(f) f.FullName)
+                            FileUtils.Common.isStacked(f.FullName)) OrElse (Not Convert.ToInt32(Master.eSettings.MovieSkipLessThan) > 0 OrElse f.Length >= Master.eSettings.MovieSkipLessThan * 1048576))).OrderBy(Function(f) f.FullName).ToArray()
 
-                    If tList.Count > 1 AndAlso sSource.IsSingle Then
+                    If tList.Length > 1 AndAlso sSource.IsSingle Then
                         'check if we already have a movie from this folder
-                        If MoviePaths.Where(Function(f) tList.Where(Function(l) FileUtils.Common.RemoveStackingMarkers(l.FullName).ToLower = f).Count > 0).Count > 0 Then
-                            HasFile = True
-                        End If
+                        HasFile = tList.Any(Function(l) knownPaths.Contains(FileUtils.Common.RemoveStackingMarkers(l.FullName).ToLower))
                     End If
 
                     If Not HasFile Then
                         For Each lFile As FileInfo In tList
 
-                            If Not MoviePaths.Contains(FileUtils.Common.RemoveStackingMarkers(lFile.FullName).ToLower) Then
+                            Dim normalizedPath = FileUtils.Common.RemoveStackingMarkers(lFile.FullName).ToLower
+                            If Not knownPaths.Contains(normalizedPath) Then
+                                Dim pathKey = normalizedPath
                                 If Master.eSettings.FileSystemNoStackExts.Contains(lFile.Extension.ToLower) Then
-                                    MoviePaths.Add(lFile.FullName.ToLower)
+                                    pathKey = lFile.FullName.ToLower
                                     SkipStack = True
-                                Else
-                                    MoviePaths.Add(FileUtils.Common.RemoveStackingMarkers(lFile.FullName).ToLower)
                                 End If
+                                MoviePaths.Add(pathKey)
+                                knownPaths.Add(pathKey)
                                 fList.Add(lFile.FullName)
                             End If
                             If sSource.IsSingle AndAlso Not SkipStack Then Exit For
@@ -1417,11 +1424,15 @@ Public Class Scanner
     ''' <param name="tShow">TVShowContainer object</param>
     ''' <param name="sPath">Path of folder contianing the episodes</param>
     Public Sub ScanForFiles_TV(ByRef tShow As Database.DBElement, ByVal sPath As String)
+        ScanForFiles_TV(tShow, sPath, New HashSet(Of String)(TVEpisodePaths, StringComparer.Ordinal))
+    End Sub
+
+    Private Sub ScanForFiles_TV(ByRef tShow As Database.DBElement, ByVal sPath As String, knownPaths As HashSet(Of String))
         Dim di As New DirectoryInfo(sPath)
 
         For Each lFile As FileInfo In di.GetFiles.OrderBy(Function(s) s.Name)
             Try
-                If Not TVEpisodePaths.Contains(lFile.FullName.ToLower) AndAlso Master.eSettings.FileSystemValidExts.Contains(lFile.Extension.ToLower) AndAlso
+                If Not knownPaths.Contains(lFile.FullName.ToLower) AndAlso Master.eSettings.FileSystemValidExts.Contains(lFile.Extension.ToLower) AndAlso
                     Not Regex.IsMatch(lFile.Name, AdvancedSettings.GetSetting("NotValidFileContains", "[^\w\s]\s?trailer|[^\w\s]\s?sample"), RegexOptions.IgnoreCase) AndAlso
                     (Not Convert.ToInt32(Master.eSettings.TVSkipLessThan) > 0 OrElse lFile.Length >= Master.eSettings.TVSkipLessThan * 1048576) Then
                     tShow.Episodes.Add(New Database.DBElement(Enums.ContentType.TVEpisode) With {.Filename = lFile.FullName, .TVEpisode = New MediaContainers.EpisodeDetails})
@@ -1440,6 +1451,11 @@ Public Class Scanner
     ''' <param name="sSource"></param>
     ''' <param name="strPath">Specific Path to scan</param>
     Public Sub ScanSourceDirectory_Movie(ByVal sSource As Database.DBSource, ByVal doScan As Boolean, Optional ByVal strPath As String = "")
+        ScanSourceDirectory_Movie(sSource, doScan, strPath, New HashSet(Of String)(MoviePaths, StringComparer.Ordinal))
+    End Sub
+
+    Private Sub ScanSourceDirectory_Movie(ByVal sSource As Database.DBSource, ByVal doScan As Boolean, ByVal strPath As String,
+                                          knownPaths As HashSet(Of String))
         Dim strScanPath As String = String.Empty
 
         If Not String.IsNullOrEmpty(strPath) Then
@@ -1457,7 +1473,7 @@ Public Class Scanner
             Try
 
                 'check if there are any movies in this directory
-                If doScan Then ScanForFiles_Movie(strScanPath, sSource)
+                If doScan Then ScanForFiles_Movie(strScanPath, sSource, knownPaths)
 
                 If Master.eSettings.MovieScanOrderModify Then
                     Try
@@ -1475,9 +1491,9 @@ Public Class Scanner
 
                 For Each inDir As DirectoryInfo In dList
                     If bwPrelim.CancellationPending Then Return
-                    ScanForFiles_Movie(inDir.FullName, sSource)
+                    ScanForFiles_Movie(inDir.FullName, sSource, knownPaths)
                     If sSource.Recursive Then
-                        ScanSourceDirectory_Movie(sSource, False, inDir.FullName)
+                        ScanSourceDirectory_Movie(sSource, False, inDir.FullName, knownPaths)
                     End If
                 Next
 
@@ -1493,6 +1509,7 @@ Public Class Scanner
     ''' <param name="sSource"></param>
     ''' <param name="sPath">Specific Path to scan</param>
     Public Sub ScanSourceDirectory_TV(ByVal sSource As Database.DBSource, Optional ByVal sPath As String = "", Optional forcepathastvshowfolder As Boolean = False)
+        Dim knownPaths As New HashSet(Of String)(TVEpisodePaths, StringComparer.Ordinal)
         Dim ScanPath As String = String.Empty
 
         If Not String.IsNullOrEmpty(sPath) Then
@@ -1516,7 +1533,7 @@ Public Class Scanner
                 currShowContainer.Ordering = sSource.Ordering
                 currShowContainer.ShowPath = dInfo.FullName
                 currShowContainer.Source = sSource
-                ScanForFiles_TV(currShowContainer, dInfo.FullName)
+                ScanForFiles_TV(currShowContainer, dInfo.FullName, knownPaths)
 
                 If Master.eSettings.TVScanOrderModify Then
                     Try
@@ -1533,8 +1550,8 @@ Public Class Scanner
                 End If
 
                 For Each sDirs As DirectoryInfo In inList
-                    ScanForFiles_TV(currShowContainer, sDirs.FullName)
-                    ScanSubDirectory_TV(currShowContainer, sDirs.FullName)
+                    ScanForFiles_TV(currShowContainer, sDirs.FullName, knownPaths)
+                    ScanSubDirectory_TV(currShowContainer, sDirs.FullName, knownPaths)
                 Next
 
                 Dim Result = Load_TVShow(currShowContainer, True, True, True)
@@ -1549,7 +1566,7 @@ Public Class Scanner
                     currShowContainer.Ordering = sSource.Ordering
                     currShowContainer.ShowPath = inDir.FullName
                     currShowContainer.Source = sSource
-                    ScanForFiles_TV(currShowContainer, inDir.FullName)
+                    ScanForFiles_TV(currShowContainer, inDir.FullName, knownPaths)
 
                     inInfo = New DirectoryInfo(inDir.FullName)
 
@@ -1566,8 +1583,8 @@ Public Class Scanner
                     End If
 
                     For Each sDirs As DirectoryInfo In inList
-                        ScanForFiles_TV(currShowContainer, sDirs.FullName)
-                        ScanSubDirectory_TV(currShowContainer, sDirs.FullName)
+                        ScanForFiles_TV(currShowContainer, sDirs.FullName, knownPaths)
+                        ScanSubDirectory_TV(currShowContainer, sDirs.FullName, knownPaths)
                     Next
 
                     Dim Result = Load_TVShow(currShowContainer, True, True, True)
@@ -1598,7 +1615,7 @@ Public Class Scanner
         Return False
     End Function
 
-    Private Sub ScanSubDirectory_TV(ByRef tShow As Database.DBElement, ByVal strPath As String)
+    Private Sub ScanSubDirectory_TV(ByRef tShow As Database.DBElement, ByVal strPath As String, knownPaths As HashSet(Of String))
         Dim inInfo As DirectoryInfo
         Dim inList As IEnumerable(Of DirectoryInfo) = Nothing
 
@@ -1606,8 +1623,8 @@ Public Class Scanner
         inList = inInfo.GetDirectories.Where(Function(d) IsValidDir(d, True)).OrderBy(Function(d) d.Name)
 
         For Each sDirs As DirectoryInfo In inList
-            ScanForFiles_TV(tShow, sDirs.FullName)
-            ScanSubDirectory_TV(tShow, sDirs.FullName)
+            ScanForFiles_TV(tShow, sDirs.FullName, knownPaths)
+            ScanSubDirectory_TV(tShow, sDirs.FullName, knownPaths)
         Next
     End Sub
 
@@ -1726,10 +1743,11 @@ Public Class Scanner
                             Catch
                             End Try
 
-                            ScanForFiles_TV(currShowContainer, inInfo.FullName)
+                            Dim knownPaths As New HashSet(Of String)(TVEpisodePaths, StringComparer.Ordinal)
+                            ScanForFiles_TV(currShowContainer, inInfo.FullName, knownPaths)
 
                             For Each sDirs As DirectoryInfo In inList
-                                ScanForFiles_TV(currShowContainer, sDirs.FullName)
+                                ScanForFiles_TV(currShowContainer, sDirs.FullName, knownPaths)
                             Next
 
                             Dim Result = Load_TVShow(currShowContainer, True, True, True)

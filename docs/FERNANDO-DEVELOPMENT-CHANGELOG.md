@@ -4,6 +4,12 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## December 17 library scan path lookup
+
+- The single-movie-folder scan repeatedly re-filtered directory files and normalized stacking markers for every existing movie path. The scanner now materializes each ordered candidate list once and uses source-scoped hash sets for existing movie and episode path membership. New movie keys update both the index and the existing public list. Path normalization, directory traversal, filtering, stacking and missing-file behavior retain their existing rules.
+- Using an isolated database copy with 4,129 movies and 11,450 episode file paths, six already-known two-file movie folders took 31,219 ms before and 12 ms after. TV discovery across 603 local fixture files took 83 ms before and 6 ms after. Both builds passed the focused discovery and persistence assertions, produced identical movie, show and episode identities and metadata, retained missing entries and passed SQLite integrity checks. These are controlled local measurements. End-to-end NAS production timing remains pending. All 1,842 standard Release x86 files passed SHA-256 verification.
+- Deployment verification confirmed that all 1,842 production, standard and preserved Release x86 files match. Recovery checkpoint 50 is `fernando-1.11.2-x86-library-scan-index`. The supplied December 8 log predates this build and contains no NAS library update evidence, so production scan acceptance remains pending.
+
 ## December 17 artwork picker selection defaults
 
 - The normal interactive artwork picker initialized its result from automatic preferred-artwork settings. When a keep-existing setting was disabled, opening the picker could therefore select a replacement before the user acted. Opening the picker now retains the current artwork and existing extra-image lists. Empty full-size artwork slots still receive the ranked defaults. The distinct preferred suggestions remain available through **Restore Preferred**, and explicit selection, removal and extra-image reordering continue to work. Automatic scraper preferences are unchanged.
