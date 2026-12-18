@@ -476,6 +476,14 @@ Public Class Images
     ''' <returns><c>String</c> path to the saved image</returns>
     ''' <remarks></remarks>
     Public Function Save_Movie(ByVal tDBElement As Database.DBElement, ByVal tImageType As Enums.ModifierType) As String
+        Return SaveMovieImage(tDBElement, tImageType, False)
+    End Function
+
+    Friend Function Save_MovieArtwork(ByVal tDBElement As Database.DBElement, ByVal tImageType As Enums.ModifierType) As String
+        Return SaveMovieImage(tDBElement, tImageType, True)
+    End Function
+
+    Private Function SaveMovieImage(ByVal tDBElement As Database.DBElement, ByVal tImageType As Enums.ModifierType, ByVal preserveExisting As Boolean) As String
         Dim strReturn As String = String.Empty
 
         Dim doResize As Boolean = False
@@ -532,7 +540,11 @@ Public Class Images
             End If
 
             For Each a In FileUtils.GetFilenameList.Movie(tDBElement, tImageType)
-                SaveToFile(a)
+                If preserveExisting Then
+                    If Not TrySaveMovieArtworkFile(a) Then Continue For
+                Else
+                    SaveToFile(a)
+                End If
                 strReturn = a
             Next
 
@@ -546,6 +558,45 @@ Public Class Images
 
         Clear() 'Dispose to save memory
         Return strReturn
+    End Function
+
+    Private Function TrySaveMovieArtworkFile(ByVal destination As String) As Boolean
+        Dim temporaryPath As String = Nothing
+        Dim ownsTemporaryFile As Boolean = False
+        Try
+            If _ms.Length = 0 OrElse destination.Length > 260 Then
+                logger.Warn("[MovieArtwork] Artwork write skipped (empty image or excessive path length).")
+                Return False
+            End If
+
+            Dim directoryPath = Path.GetDirectoryName(destination)
+            Directory.CreateDirectory(directoryPath)
+            temporaryPath = Path.Combine(directoryPath, Path.GetRandomFileName() & ".tmp")
+            Using output As New FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None)
+                ownsTemporaryFile = True
+                _ms.WriteTo(output)
+                output.Flush()
+            End Using
+
+            If File.Exists(destination) Then
+                File.Replace(temporaryPath, destination, Nothing)
+            Else
+                File.Move(temporaryPath, destination)
+            End If
+            ownsTemporaryFile = False
+            Return True
+        Catch ex As Exception
+            logger.Warn("[MovieArtwork] Artwork write failed ({0}).", ex.GetBaseException().GetType().Name)
+            Return False
+        Finally
+            If ownsTemporaryFile Then
+                Try
+                    File.Delete(temporaryPath)
+                Catch ex As Exception
+                    logger.Warn("[MovieArtwork] Temporary artwork cleanup failed ({0}).", ex.GetBaseException().GetType().Name)
+                End Try
+            End If
+        End Try
     End Function
     ''' <summary>
     ''' Save the image as a MovieSet image

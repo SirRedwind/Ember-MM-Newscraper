@@ -4,6 +4,14 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Standalone movie artwork write protection
+
+- Reproduced a persistence defect in **Change Movie Artwork**. The legacy image writer swallowed a sharing violation, and the movie save returned the attempted filename. When an older file already occupied that destination, the artwork-only database save treated its existence as a successful write and redirected the artwork reference to stale content.
+- The standalone movie artwork command now stages each primary artwork file in the destination directory and replaces an existing file only after completing the write. Failed destinations do not become the saved reference. If no destination succeeds, the existing reference remains intact. With multiple configured filenames, the last successfully written file is referenced. Existing resize, filename and backdrop settings remain supported.
+- The isolated x86 fixture reproduced the baseline failure with six assertions and passed 15 corrected assertions covering new files, replacement, locked and read-only files, an unwritable destination, multiple filenames, retry, preservation of existing bytes, temporary-file cleanup and persisted references. SQLite integrity passed. Full movie scrapes, extra artwork, TV artwork and other persistence paths remain separate assignments.
+- Standard Release x86 built with zero errors and seven warnings. All 1,842 release files passed SHA-256 verification against `.tmp/movie-artwork-persistence/release-x86.sha256`.
+- Production acceptance on December 18 is based on the user's confirmation of successful artwork replacement through **Change Movie Artwork**. The production log contains 159 entries, including four image picker diagnostics, zero warnings or errors and normal application exit. Failed writes, retry and preserved database references remain fixture-tested. All 1,842 production, standard and preserved Release x86 files matched. Recovery checkpoint 53 is `fernando-1.11.2-x86-movie-artwork-write-protection`.
+
 ## TV episode scraper completion selection
 
 - Corrected `Scraper_RunWorkerCompleted_TVEpisode` to refresh the current episode selection using the episode grid's own row index. The previous show-grid lookup could display another episode, clear the details or throw when no show was selected. The movie, movie set, TV show and season completion handlers already use their respective grids.

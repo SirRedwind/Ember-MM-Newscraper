@@ -3361,7 +3361,7 @@ Public Class Database
     Private Sub SaveChangedMovieImage(ByVal movie As DBElement, ByVal current As MediaContainers.Image,
                                       ByVal selected As MediaContainers.Image, ByVal kind As Enums.ModifierType, ByVal artType As String)
         If selected Is Nothing OrElse selected Is current OrElse Not selected.LoadAndCache(Enums.ContentType.Movie, True) Then Return
-        Dim path = selected.ImageOriginal.Save_Movie(movie, kind)
+        Dim path = selected.ImageOriginal.Save_MovieArtwork(movie, kind)
         If Not String.IsNullOrEmpty(path) AndAlso File.Exists(path) Then
             Set_ArtForItem(movie.ID, "movie", artType, path)
         End If
