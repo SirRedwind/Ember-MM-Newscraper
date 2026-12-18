@@ -16401,7 +16401,7 @@ Public Class frmMain
                     ReloadContent_TVEpisode(Res.DBElement.ID, False, True)
                 Else
                     If dgvTVEpisodes.SelectedRows.Count > 0 Then
-                        DataGridView_Row_Select_TVEpisode(dgvTVShows.SelectedRows(0).Index)
+                        DataGridView_Row_Select_TVEpisode(dgvTVEpisodes.SelectedRows(0).Index)
                     Else
                         InfoScreen_Clear()
                     End If

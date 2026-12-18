@@ -56,6 +56,7 @@ The current local release line is **1.11.2 x86 / .NET Framework 4.8**. The [deve
 9. **Library scan path indexing.** Checkpoint 50 preserves the verified deployment. The December 17 superseding log and user confirmation establish functional production NAS acceptance. Comparative performance and database equivalence remain fixture-tested.
 10. **Corrected Clean Database accepted.** Checkpoint 51 records successful production recovery and repeat cleanup, exact retention of all 389 restored people, no newly missing person references and valid SQLite integrity. Comparative performance and rollback remain fixture-tested.
 11. **Assess historical person-reference integrity.** Separately assess the 9,554 missing person IDs that already predated the pre-clean backup. Investigation and recovery are deferred.
+12. **TV episode scraper completion selection accepted.** Checkpoint 52 preserves the verified release. The user confirmed successful completion and correct selection after saving *Game of Thrones* S03E09 in production. Additional selection scenarios remain fixture-tested.
 
 ## Deferred
 

@@ -4,6 +4,13 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## TV episode scraper completion selection
+
+- Corrected `Scraper_RunWorkerCompleted_TVEpisode` to refresh the current episode selection using the episode grid's own row index. The previous show-grid lookup could display another episode, clear the details or throw when no show was selected. The movie, movie set, TV show and season completion handlers already use their respective grids.
+- The focused x86 WinForms fixture invoked the real completion handler with disposable media and isolated database copies. Checkpoint 51 reproduced the defect in 12 assertions. The corrected executable passed 13 assertions covering empty, changed, single and multiple episode selections, an empty show selection and a show index beyond the episode grid. The selected rows were preserved.
+- Standard Release x86 built successfully. All 1,842 files match the new SHA-256 manifest at `.tmp/tv-episode-selection/release-x86.sha256`. Only `Ember Media Manager.exe` differs from checkpoint 51.
+- Production acceptance is based on the user's confirmation that *Game of Thrones* S03E09 completed successfully and remained correctly selected after saving. The empty, changed and multiple selection cases remain fixture-tested. All 1,842 production, standard and preserved Release x86 files matched. Recovery checkpoint 52 is `fernando-1.11.2-x86-tv-episode-selection`.
+
 ## Clean Database person-reference protection and recovery
 
 - Verified all ten person-link relationships in the current database schema. The pruning predicate now includes episode guest stars and show creators, and removes their dangling owner links alongside the other orphan-link cleanup statements. The existing indexed and set-based TV orphan cleanup remains intact.
@@ -1070,9 +1077,9 @@ Background workers and local flags do not provide one authoritative busy state. 
 
 Update Library is oriented toward discovering media and does not perform the same missing-file removal as Clean Database. Clean Database performs broader validation and UI refresh work, is slower, and can freeze the UI more severely. Neither has meaningful end-to-end progress instrumentation yet.
 
-### TV episode wrong-grid selection
+### TV episode wrong-grid selection (corrected)
 
-`Scraper_RunWorkerCompleted_TVEpisode` checks `dgvTVEpisodes.SelectedRows` but selects using `dgvTVShows.SelectedRows(0).Index`. This verified source defect was explicitly excluded from the completion-hardening commit.
+This defect was explicitly excluded from the earlier completion-hardening commit. The subsequent correction and focused regression evidence are recorded under TV episode scraper completion selection above.
 
 ### Build-warning and dependency debt
 
