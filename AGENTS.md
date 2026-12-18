@@ -1,5 +1,7 @@
 # Ember development rules
 
+- Read [CONFIGURATION.md](CONFIGURATION.md) for development setup and deployment procedures. Consult the Git-ignored `CONFIGURATION.local.md` for verified workstation paths, NAS shares, production locations and isolated test environments when available.
+- Keep private infrastructure details, credentials, production data and logs out of commits and public documentation. Use generic examples in tracked files. Preserve local exclusions and verify that `CONFIGURATION.local.md` remains ignored and untracked before publishing changes.
 - Keep assignments focused. Read the relevant code, history, and logs before editing. Preserve existing customizations and unrelated working changes. Keep refactors and dependency upgrades in separate assignments.
 - Keep production binaries, libraries, databases, settings, and caches untouched during development. Use isolated profiles, database copies, and disposable media fixtures. Deploy, commit, tag, or push only when explicitly requested.
 - Test in proportion to the change. Reproduce a reported defect where practical, exercise the affected path, and verify the appropriate x86 build when required. Distinguish fixture results, live tests, user-reported observations, and hypotheses.
@@ -7,3 +9,4 @@
 - Use source and Git first. Use REA when compiled evidence adds value, such as establishing binary provenance or verifying a dependency or CIL difference. Skip it for ordinary source tracing.
 - Keep tool output focused. Filter large logs and diffs to relevant evidence, capture counts and exact errors, and omit credentials, private media paths when unnecessary, and raw artifact dumps.
 - Preserve recovery checkpoints. Before tagging an accepted build, review the complete diff, run `git diff --check`, and verify the portable copy against the accepted deployment. Keep profile data outside preserved builds. Record scope, validation, and remaining issues in the changelog.
+- Publish accepted recovery checkpoints and their development commits to `origin` only after the requested acceptance and verification. Keep `upstream` fetch-only with pushing disabled. Verify the remote branch and tag hashes after publishing.
