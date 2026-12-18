@@ -598,7 +598,7 @@ Public Class FanartTV_Image
 
         If DBMovieset.MovieSet.UniqueIDs.TMDbIdSpecified Then
             LoadSettings_MovieSet()
-            Dim _scraper As New Scraper(_SpecialSettings_MovieSet)
+            Dim _scraper As New Scraper(_SpecialSettings_MovieSet, _catalogs, Nothing)
 
             Dim FilteredModifiers As Structures.ScrapeModifiers = Functions.ScrapeModifiersAndAlso(ScrapeModifiers, ConfigModifier_MovieSet)
 

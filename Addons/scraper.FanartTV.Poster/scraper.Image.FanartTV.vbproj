@@ -127,9 +127,6 @@
     <CodeAnalysisRuleSet>MinimumRecommendedRules.ruleset</CodeAnalysisRuleSet>
   </PropertyGroup>
   <ItemGroup>
-    <Reference Include="FanartTv, Version=2.0.4.0, Culture=neutral, processorArchitecture=MSIL">
-      <HintPath>..\..\packages\FanartTv.2.0.5\lib\FanartTv.dll</HintPath>
-    </Reference>
     <Reference Include="Microsoft.CSharp" />
     <Reference Include="NLog, Version=4.0.0.0, Culture=neutral, PublicKeyToken=5120e14c03d0593c, processorArchitecture=MSIL">
       <HintPath>..\..\packages\NLog.4.7.14\lib\net45\NLog.dll</HintPath>
@@ -179,6 +176,7 @@
     </Compile>
     <Compile Include="Scraper\clsScrapeFanartTV.vb" />
     <Compile Include="Scraper\FanartCatalogClient.vb" />
+    <Compile Include="Scraper\FanartCatalogModels.vb" />
     <Compile Include="frmSettingsHolder_Movie.Designer.vb">
       <DependentUpon>frmSettingsHolder_Movie.vb</DependentUpon>
     </Compile>

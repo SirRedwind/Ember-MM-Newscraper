@@ -84,7 +84,7 @@ Namespace FanartTVs
             Try
                 FanartCatalogClient.ThrowIfCancelled(_cancellationPending)
                 If Not Functions.ScrapeModifiersAnyEnabled(FilteredModifiers) OrElse String.IsNullOrWhiteSpace(imdbIdOrTmdbId) Then Return alImagesContainer
-                Dim Results = _catalogs.ReadCatalog(Of FanartTv.Types.MovieData)(
+                Dim Results = _catalogs.ReadCatalog(Of MovieArtworkCatalog)(
                     "movies", imdbIdOrTmdbId.Trim().ToLowerInvariant(), ProjectKey, If(_SpecialSettings.ApiKey, String.Empty).Trim(),
                     _cancellationPending, Function(data) Not String.IsNullOrEmpty(data.TmdbId) OrElse Not String.IsNullOrEmpty(data.ImdbId))
                 If Results Is Nothing Then Return alImagesContainer
@@ -267,7 +267,7 @@ Namespace FanartTVs
             Try
                 FanartCatalogClient.ThrowIfCancelled(_cancellationPending)
                 If Not Functions.ScrapeModifiersAnyEnabled(FilteredModifiers) OrElse tvdbId <= 0 Then Return alImagesContainer
-                Dim Results = _catalogs.ReadCatalog(Of FanartTv.Types.TvData)(
+                Dim Results = _catalogs.ReadCatalog(Of TVArtworkCatalog)(
                     "tv", tvdbId.ToString(CultureInfo.InvariantCulture), ProjectKey, If(_SpecialSettings.ApiKey, String.Empty).Trim(),
                     _cancellationPending, Function(data) Not String.IsNullOrEmpty(data.TheTvdbId))
                 If Results Is Nothing Then Return alImagesContainer
@@ -347,8 +347,8 @@ Namespace FanartTVs
 
                 'MainClearLogo
                 If FilteredModifiers.MainClearLogo Then
-                    If Results.HdTListvlogo IsNot Nothing Then
-                        For Each Image In Results.HdTListvlogo
+                    If Results.HDTVLogo IsNot Nothing Then
+                        For Each Image In Results.HDTVLogo
                             Dim tmpPoster As New MediaContainers.Image With {
                                 .Height = "310",
                                 .Likes = CInt(Image.Likes),

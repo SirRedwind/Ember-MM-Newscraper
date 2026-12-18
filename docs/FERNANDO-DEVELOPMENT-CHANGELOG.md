@@ -4,6 +4,13 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Fanart.tv catalog model dependency removal
+
+- The pre-release audit found no verified redistribution license for FanartTv 2.0.5. Its remaining application usage was limited to movie and TV catalog deserialization types. Replaced them with independent local data contracts containing only fields read by Ember's existing artwork projection, using the documented [Fanart.tv v3 API](https://api.fanart.tv/) JSON names. No package implementation code was copied. The existing HTTP client, credentials, deadlines, cancellation, caching and artwork selection remain in use.
+- Removed the obsolete NuGet package and assembly references and the historical fixture's direct library usage. Movie-set retrieval uses the same request-local catalog client as movies and TV. The checkpoint 54 and corrected x86 fixtures each passed the same 36 complete projection assertions for movie, collection, show and season artwork, including SD/HD preferences, dimensions, language, likes, disc metadata, season order and neutral artwork. The corrected full fixture passed 69 assertions, including module dispatch, cache behavior, deadlines, cancellation and absence of a compiled FanartTv assembly reference. Live catalogs returned 21 movie posters, 40 TV posters and 100 season posters.
+- Removed the stale library from the standard Release x86 folder before building. Build succeeded with zero warnings or errors. All 1,841 remaining release files passed SHA-256 verification against `.tmp/fanart-local-models/release-x86.sha256`. The only changed application file is `scraper.Image.FanartTV.dll`; `FanartTv.dll` is absent.
+- Production acceptance is based on the user's confirmation of successful movie and TV artwork retrieval and movie artwork replacement. Movie-set and season artwork remain regression-tested, including the isolated live season catalog results above. All 1,841 production, standard and preserved Release x86 files matched, and the obsolete `FanartTv.dll` is absent from all three locations. Recovery checkpoint 55 is `fernando-1.11.2-x86-fanart-local-models`. Remaining pre-release dependency licensing review is pending.
+
 ## Clean-profile settings initialization
 
 - The checkpoint 53 portable pre-release smoke test reproduced a first-launch `FileNotFoundException` in `Settings.Load` when the new profile lacked `Settings.xml`. The isolated seeded-default startup succeeded, identifying the settings initialization defect before database creation.

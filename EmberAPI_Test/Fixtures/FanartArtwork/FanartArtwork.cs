@@ -14,7 +14,8 @@ using ScraperModule;
 using ScraperModule.FanartTVs;
 using Results = EmberAPI.MediaContainers.SearchResultsContainer;
 
-// Run beside Release x86 assemblies and Translations. --baseline uses the accepted pre-change DLLs.
+// Run beside Release x86 assemblies and Translations in an isolated working directory.
+// --projections-only compares the catalog projection against checkpoint 54 without running live calls.
 static class FanartArtwork
 {
     const string Poster = "https://assets.example/fanart/poster.jpg";
@@ -33,30 +34,28 @@ static class FanartArtwork
             var live = new Scraper(Settings(""));
             var options = new Structures.ScrapeModifiers { MainPoster = true };
             var movies = live.GetImages_Movie_MovieSet("550", options).MainPosters.Count;
-            var shows = live.GetImages_TV(121361, options).MainPosters.Count;
+            var tv = live.GetImages_TV(121361, new Structures.ScrapeModifiers { MainPoster = true, SeasonPoster = true });
+            var shows = tv.MainPosters.Count;
             Check("movie artwork is available live", movies > 0);
             Check("TV artwork is available live", shows > 0);
-            Console.WriteLine("Live FanartTV: {0} movie posters and {1} TV posters.", movies, shows);
+            Check("season artwork is available live", tv.SeasonPosters.Count > 0);
+            Console.WriteLine("Live FanartTV: {0} movie posters, {1} TV posters and {2} season posters.", movies, shows, tv.SeasonPosters.Count);
             return;
         }
-        bool baseline = args.Contains("--baseline");
+        VerifyCompleteCatalogProjection();
+        if (args.Contains("--projections-only"))
+        {
+            Console.WriteLine("Passed {0} complete catalog projection assertions.", assertions);
+            return;
+        }
+        Check("compiled scraper has no FanartTv assembly reference", !typeof(Scraper).Assembly.GetReferencedAssemblies().Any(name => name.Name.Equals("FanartTv", StringComparison.OrdinalIgnoreCase)));
+        Master.SettingsPath = Directory.CreateDirectory(Path.Combine(Directory.GetCurrentDirectory(), "Profiles", "Default")).FullName;
+        Master.eSettings = new Settings();
+        AdvancedSettings.Start();
         using (var server = new Server())
         using (var http = new HttpClient(new HttpClientHandler { UseProxy = false }))
         {
-            Scraper scraper;
-            if (baseline)
-            {
-                scraper = new Scraper(Settings(""));
-                FanartTv.API.Server = server.Endpoint.AbsoluteUri;
-                FanartTv.API.Key = "fixture";
-                Check("legacy helper fails without a proxy object before sending HTTP",
-                    scraper.GetImages_TV(121361, new Structures.ScrapeModifiers { MainPoster = true }).MainPosters.Count == 0 && server.Count == 0);
-                // Supply a direct proxy object to exercise the rest of the legacy transport.
-                WebRequest.DefaultWebProxy = new WebProxy();
-                scraper.GetImages_TV(121361, new Structures.ScrapeModifiers());
-                Check("legacy TV lookup sends a request when no artwork is requested", server.Count == 1);
-            }
-            else scraper = CreateScraper(Catalog(http, server.Endpoint), Settings(""));
+            var scraper = CreateScraper(Catalog(http, server.Endpoint), Settings(""));
             var warmup = new Structures.ScrapeModifiers { MainPoster = true };
             scraper.GetImages_Movie_MovieSet("551", warmup);
             scraper.GetImages_TV(121360, warmup);
@@ -71,17 +70,121 @@ static class FanartArtwork
             Check("selected and all-season posters retain their season IDs", season.SeasonPosters.Select(image => image.Season).SequenceEqual(new[] { -1, 1 }));
             Check("TV background available", scraper.GetImages_TV(121361, new Structures.ScrapeModifiers { MainFanart = true }).MainFanarts.Count == 1);
             int requests = server.Count - alreadySent;
-            Check("request count across five projections", requests == (baseline ? 5 : 2));
+            Check("request count across five projections", requests == 2);
             Console.WriteLine("Five movie and TV projections: {0} requests in {1} ms.", requests, timer.ElapsedMilliseconds);
         }
 
-        if (!baseline)
-        {
-            VerifyCacheAndFailures();
-            VerifyCancellation(false);
-            VerifyCancellation(true);
-        }
+        VerifyModuleDispatch();
+        VerifyCacheAndFailures();
+        VerifyCancellation(false);
+        VerifyCancellation(true);
         Console.WriteLine("Passed {0} FanartTV artwork assertions.", assertions);
+    }
+
+    static string Entry(string name, string extra = "", string lang = "en") =>
+        "{\"id\":\"1\",\"url\":\"https://assets.example/fanart/" + name + ".jpg\",\"lang\":\"" + lang + "\",\"likes\":\"7\",\"copyright\":\"Unknown\"" + extra + "}";
+
+    static string Category(string name, params string[] entries) => "\"" + name + "\":[" + string.Join(",", entries) + "]";
+
+    static readonly string CompleteMovie = "{\"tmdb_id\":\"550\",\"imdb_id\":\"tt0137523\"," +
+        string.Join(",", new[] { "moviebanner", "hdmovieclearart", "movieart", "hdmovielogo", "movielogo", "moviebackground", "moviethumb", "movieposter" }
+            .Select(name => Category(name, Entry(name)))) + "," + Category("moviedisc", Entry("disc", ",\"disc\":\"2\",\"disc_type\":\"bluray\"")) + "}";
+
+    static readonly string CompleteTV = "{\"thetvdb_id\":\"121361\"," +
+        string.Join(",", new[] { "tvbanner", "characterart", "hdclearart", "clearart", "hdtvlogo", "clearlogo", "showbackground", "tvthumb", "tvposter" }
+            .Select(name => Category(name, Entry(name, lang: name == "showbackground" ? "00" : "en")))) + "," +
+        string.Join(",", new[] { "seasonbanner", "seasonthumb", "seasonposter" }.Select(name => Category(name,
+            Entry(name + "-all", ",\"season\":\"all\""), Entry(name + "-special", ",\"season\":\"0\""), Entry(name + "-two", ",\"season\":\"2\"")))) + "}";
+
+    static void CheckImage(string label, EmberAPI.MediaContainers.Image image, string name, string width, string height, string lang = "en")
+    {
+        Check(label + " metadata", image.URLOriginal == "https://assets.example/fanart/" + name + ".jpg" &&
+            image.URLThumb == image.URLOriginal.Replace("/fanart/", "/preview/") && image.Width == width && image.Height == height &&
+            image.Likes == 7 && image.ShortLang == lang && image.Scraper == "Fanart.tv");
+    }
+
+    static void VerifyCompleteCatalogProjection()
+    {
+        var transport = new Transport { Body = CompleteMovie };
+        using (var http = new HttpClient(transport))
+        {
+            var catalog = Catalog(http);
+            var scraper = CreateScraper(catalog, new FanartTV_Image.SpecialSettings());
+            var movies = new Structures.ScrapeModifiers { MainBanner = true, MainClearArt = true, MainClearLogo = true,
+                MainDiscArt = true, MainFanart = true, MainLandscape = true, MainPoster = true };
+            var result = scraper.GetImages_Movie_MovieSet("550", movies);
+            CheckImage("movie banner", result.MainBanners.Single(), "moviebanner", "1000", "185");
+            Check("movie SD and HD clearart", result.MainClearArts.Count == 2);
+            CheckImage("movie HD clearart", result.MainClearArts[0], "hdmovieclearart", "1000", "562");
+            CheckImage("movie SD clearart", result.MainClearArts[1], "movieart", "500", "281");
+            Check("movie SD and HD logos", result.MainClearLogos.Count == 2);
+            CheckImage("movie HD logo", result.MainClearLogos[0], "hdmovielogo", "800", "310");
+            CheckImage("movie SD logo", result.MainClearLogos[1], "movielogo", "400", "155");
+            var disc = result.MainDiscArts.Single();
+            CheckImage("movie disc", disc, "disc", "1000", "1000");
+            Check("movie disc number and type", disc.Disc == 2 && disc.DiscType == "BluRay");
+            CheckImage("movie background", result.MainFanarts.Single(), "moviebackground", "1920", "1080");
+            CheckImage("movie landscape", result.MainLandscapes.Single(), "moviethumb", "1000", "562");
+            CheckImage("movie poster", result.MainPosters.Single(), "movieposter", "1000", "1426");
+            var hd = CreateScraper(catalog, new FanartTV_Image.SpecialSettings { ClearArtOnlyHD = true, ClearLogoOnlyHD = true });
+            result = hd.GetImages_Movie_MovieSet("550", movies);
+            Check("movie HD policies and cached catalog", result.MainClearArts.Count == 1 && result.MainClearLogos.Count == 1 && transport.Count == 1);
+            result = scraper.GetImages_Movie_MovieSet(" TT0137523 ", new Structures.ScrapeModifiers { MainKeyart = true, MainExtrathumbs = true });
+            Check("IMDb movie keyart and extrathumb projection only", result.MainPosters.Count == 1 && result.MainFanarts.Count == 1 && result.MainBanners.Count == 0 && transport.LastPath.EndsWith("/movies/tt0137523"));
+            // The movie-set endpoint uses the identical catalog and projection by its TMDb collection ID.
+            CheckImage("collection poster", scraper.GetImages_Movie_MovieSet("123", new Structures.ScrapeModifiers { MainPoster = true }).MainPosters.Single(), "movieposter", "1000", "1426");
+
+            transport.Body = CompleteTV;
+            var shows = new Structures.ScrapeModifiers { MainBanner = true, MainCharacterArt = true, MainClearArt = true,
+                MainClearLogo = true, MainFanart = true, MainLandscape = true, MainPoster = true, SeasonBanner = true, SeasonLandscape = true, SeasonPoster = true };
+            result = scraper.GetImages_TV(121361, shows);
+            CheckImage("TV banner", result.MainBanners.Single(), "tvbanner", "1000", "185");
+            CheckImage("TV character art", result.MainCharacterArts.Single(), "characterart", "512", "512");
+            Check("TV SD and HD clearart", result.MainClearArts.Count == 2);
+            CheckImage("TV HD clearart", result.MainClearArts[0], "hdclearart", "1000", "562");
+            CheckImage("TV SD clearart", result.MainClearArts[1], "clearart", "500", "281");
+            Check("TV SD and HD logos", result.MainClearLogos.Count == 2);
+            CheckImage("TV HD logo", result.MainClearLogos[0], "hdtvlogo", "800", "310");
+            CheckImage("TV SD logo", result.MainClearLogos[1], "clearlogo", "400", "155");
+            CheckImage("TV neutral background", result.MainFanarts.Single(), "showbackground", "1920", "1080", "00");
+            CheckImage("TV landscape", result.MainLandscapes.Single(), "tvthumb", "500", "281");
+            CheckImage("TV poster", result.MainPosters.Single(), "tvposter", "1000", "1426");
+            Check("TV banner type", result.MainBanners.Single().TVBannerType == Enums.TVBannerType.Any && result.MainPosters.Single().TVBannerType == Enums.TVBannerType.Any);
+            Check("season banner order and IDs", result.SeasonBanners.Select(i => i.Season).SequenceEqual(new[] { -1, 0, 2 }));
+            Check("season landscape order and IDs", result.SeasonLandscapes.Select(i => i.Season).SequenceEqual(new[] { -1, 0, 2 }));
+            Check("season poster order and IDs", result.SeasonPosters.Select(i => i.Season).SequenceEqual(new[] { -1, 0, 2 }));
+            CheckImage("season banner", result.SeasonBanners[2], "seasonbanner-two", "1000", "185");
+            CheckImage("season landscape", result.SeasonLandscapes[2], "seasonthumb-two", "500", "281");
+            CheckImage("season poster", result.SeasonPosters[2], "seasonposter-two", "1000", "1426");
+            result = hd.GetImages_TV(121361, shows);
+            Check("TV HD policies", result.MainClearArts.Count == 1 && result.MainClearLogos.Count == 1 && transport.Count == 4);
+            transport.Body = "{\"imdb_id\":\"tt0137523\",\"movieposter\":null}";
+            Check("optional null artwork list", scraper.GetImages_Movie_MovieSet("321", movies).MainPosters.Count == 0);
+        }
+    }
+
+    static void VerifyModuleDispatch()
+    {
+        var transport = new Transport { Body = CompleteMovie };
+        using (var http = new HttpClient(transport))
+        {
+            var catalog = Catalog(http);
+            var module = (FanartTV_Image)typeof(FanartTV_Image).GetConstructors(Internal).Single().Invoke(new[] { catalog });
+            module.Init_MovieSet("scraper.Image.FanartTV");
+            module.Init_TV("scraper.Image.FanartTV");
+            var collection = new Database.DBElement(Enums.ContentType.MovieSet) { MovieSet = new EmberAPI.MediaContainers.Movieset() };
+            collection.MovieSet.UniqueIDs.TMDbId = 123;
+            var result = new Results();
+            module.Scraper_MovieSet(ref collection, ref result, new Structures.ScrapeModifiers { MainPoster = true });
+            Check("movie-set module uses injected movie catalog", result.MainPosters.Count == 1 && transport.LastPath.EndsWith("/movies/123"));
+
+            transport.Body = CompleteTV;
+            var season = new Database.DBElement(Enums.ContentType.TVSeason) { TVShow = new EmberAPI.MediaContainers.TVShow(), TVSeason = new EmberAPI.MediaContainers.SeasonDetails() };
+            season.TVShow.UniqueIDs.TVDbId = 121361;
+            result = new Results();
+            module.Scraper_TV(ref season, ref result, new Structures.ScrapeModifiers { SeasonPoster = true });
+            Check("standalone season module uses confirmed show catalog", result.SeasonPosters.Select(i => i.Season).SequenceEqual(new[] { -1, 0, 2 }) && transport.LastPath.EndsWith("/tv/121361"));
+        }
     }
 
     static void VerifyCacheAndFailures()
@@ -207,6 +310,7 @@ static class FanartArtwork
         public string Body = TV;
         public int Count;
         public string LastAudience;
+        public string LastPath;
         public bool CleanHttps;
         public bool Stall;
         public bool Cancelled;
@@ -214,6 +318,7 @@ static class FanartArtwork
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             Count++;
+            LastPath = request.RequestUri.AbsolutePath;
             LastAudience = request.Headers.Contains("client-key") ? request.Headers.GetValues("client-key").Single() : null;
             CleanHttps = request.RequestUri.Scheme == "https" && request.RequestUri.Query.Length == 0 && request.Headers.Contains("api-key");
             Started.Set();
