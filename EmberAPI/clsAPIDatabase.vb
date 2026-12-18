@@ -629,10 +629,13 @@ Public Class Database
                     SQLcommand.CommandText = "DELETE FROM episode WHERE idShow NOT IN (SELECT idShow FROM tvshow);"
                     SQLcommand.ExecuteNonQuery()
                     logger.Info("Removing episodes with orphaned paths")
-                    SQLcommand.CommandText = "DELETE FROM episode WHERE NOT EXISTS (SELECT files.idFile FROM files WHERE files.idFile = episode.idFile OR episode.idFile = -1)"
+                    ' Keep the missing-episode sentinel when any file row exists, including
+                    ' the legacy empty-files-table behavior. Separating the OR allows a PK lookup.
+                    SQLcommand.CommandText = "DELETE FROM episode WHERE NOT EXISTS (SELECT 1 FROM files WHERE files.idFile = episode.idFile) AND (episode.idFile IS NOT -1 OR NOT EXISTS (SELECT 1 FROM files));"
                     SQLcommand.ExecuteNonQuery()
                     logger.Info("Removing orphaned paths")
-                    SQLcommand.CommandText = "DELETE FROM files WHERE NOT EXISTS (SELECT episode.idFile FROM episode WHERE episode.idFile = files.idFile AND NOT episode.idFile = -1)"
+                    ' Build the referenced file set once instead of scanning episodes for every file.
+                    SQLcommand.CommandText = "DELETE FROM files WHERE idFile NOT IN (SELECT idFile FROM episode WHERE idFile <> -1);"
                     SQLcommand.ExecuteNonQuery()
                 End Using
 
@@ -653,6 +656,12 @@ Public Class Database
                 SQLcommand.ExecuteNonQuery()
                 logger.Info("Cleaning actorlinktvshow table")
                 SQLcommand.CommandText = "DELETE FROM actorlinktvshow WHERE NOT EXISTS (SELECT 1 FROM tvshow WHERE tvshow.idShow = actorlinktvshow.idShow)"
+                SQLcommand.ExecuteNonQuery()
+                logger.Info("Cleaning gueststarlinkepisode table")
+                SQLcommand.CommandText = "DELETE FROM gueststarlinkepisode WHERE NOT EXISTS (SELECT 1 FROM episode WHERE episode.idEpisode = gueststarlinkepisode.idEpisode)"
+                SQLcommand.ExecuteNonQuery()
+                logger.Info("Cleaning creatorlinktvshow table")
+                SQLcommand.CommandText = "DELETE FROM creatorlinktvshow WHERE NOT EXISTS (SELECT 1 FROM tvshow WHERE tvshow.idShow = creatorlinktvshow.idShow)"
                 SQLcommand.ExecuteNonQuery()
                 logger.Info("Cleaning countrylinkmovie table")
                 SQLcommand.CommandText = "DELETE FROM countrylinkmovie WHERE idMovie NOT IN (SELECT idMovie FROM movie);"
@@ -693,7 +702,7 @@ Public Class Database
                                                        "WHERE NOT EXISTS (SELECT 1 FROM genrelinkmovie WHERE genrelinkmovie.idGenre = genre.idGenre) ",
                                                          "AND NOT EXISTS (SELECT 1 FROM genrelinktvshow WHERE genrelinktvshow.idGenre = genre.idGenre)")
                 SQLcommand.ExecuteNonQuery()
-                logger.Info("Cleaning actor table of actors, directors and writers")
+                logger.Info("Cleaning actor table of actors, directors, writers, guest stars and creators")
                 SQLcommand.CommandText = String.Concat("DELETE FROM actors ",
                                                        "WHERE NOT EXISTS (SELECT 1 FROM actorlinkmovie WHERE actorlinkmovie.idActor = actors.idActor) ",
                                                          "AND NOT EXISTS (SELECT 1 FROM directorlinkmovie WHERE directorlinkmovie.idDirector = actors.idActor) ",
@@ -702,7 +711,9 @@ Public Class Database
                                                          "AND NOT EXISTS (SELECT 1 FROM actorlinkepisode WHERE actorlinkepisode.idActor = actors.idActor) ",
                                                          "AND NOT EXISTS (SELECT 1 FROM directorlinktvshow WHERE directorlinktvshow.idDirector = actors.idActor) ",
                                                          "AND NOT EXISTS (SELECT 1 FROM directorlinkepisode WHERE directorlinkepisode.idDirector = actors.idActor) ",
-                                                         "AND NOT EXISTS (SELECT 1 FROM writerlinkepisode WHERE writerlinkepisode.idWriter = actors.idActor)")
+                                                         "AND NOT EXISTS (SELECT 1 FROM writerlinkepisode WHERE writerlinkepisode.idWriter = actors.idActor) ",
+                                                         "AND NOT EXISTS (SELECT 1 FROM gueststarlinkepisode WHERE gueststarlinkepisode.idActor = actors.idActor) ",
+                                                         "AND NOT EXISTS (SELECT 1 FROM creatorlinktvshow WHERE creatorlinktvshow.idActor = actors.idActor)")
                 SQLcommand.ExecuteNonQuery()
                 logger.Info("Cleaning country table")
                 SQLcommand.CommandText = "DELETE FROM country WHERE NOT EXISTS (SELECT 1 FROM countrylinkmovie WHERE countrylinkmovie.idCountry = country.idCountry)"
