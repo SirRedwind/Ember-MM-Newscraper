@@ -322,7 +322,6 @@ Public Class dlgImgSelect
                 End If
             Case Enums.ModifierType.MainExtrathumbs
                 If Result.ImagesContainer.Extrathumbs.Where(Function(f) f.URLOriginal = tTag.Image.URLOriginal).Count = 0 Then
-                    tTag.Image.Index = Result.ImagesContainer.Extrathumbs.Count
                     Result.ImagesContainer.Extrathumbs.Add(tTag.Image)
                     AddSubImage(tTag.Image, pnlSubImages.Controls.Count, Enums.ModifierType.MainExtrathumbs, -2)
                     ReorderSubImages()
@@ -637,8 +636,9 @@ Public Class dlgImgSelect
     Private Sub btnSubImageDown_Click(ByVal sender As Object, ByVal e As EventArgs) Handles btnSubImageDown.Click
         If Result.ImagesContainer.Extrathumbs.Count > 0 AndAlso currSubImage.iIndex < (Result.ImagesContainer.Extrathumbs.Count - 1) Then
             Dim iIndex As Integer = currSubImage.iIndex
-            Result.ImagesContainer.Extrathumbs.Item(iIndex).Index = Result.ImagesContainer.Extrathumbs.Item(iIndex).Index + 1
-            Result.ImagesContainer.Extrathumbs.Item(iIndex + 1).Index = Result.ImagesContainer.Extrathumbs.Item(iIndex + 1).Index - 1
+            Dim image = Result.ImagesContainer.Extrathumbs(iIndex)
+            Result.ImagesContainer.Extrathumbs.RemoveAt(iIndex)
+            Result.ImagesContainer.Extrathumbs.Insert(iIndex + 1, image)
             CreateSubImages()
             DoSelectSubImage(iIndex + 1, CType(pnlSubImage_Panel(iIndex + 1).Tag, iTag))
         End If
@@ -647,8 +647,9 @@ Public Class dlgImgSelect
     Private Sub btnSubImageUp_Click(ByVal sender As Object, ByVal e As EventArgs) Handles btnSubImageUp.Click
         If Result.ImagesContainer.Extrathumbs.Count > 0 AndAlso currSubImage.iIndex > 0 Then
             Dim iIndex As Integer = currSubImage.iIndex
-            Result.ImagesContainer.Extrathumbs.Item(iIndex).Index = Result.ImagesContainer.Extrathumbs.Item(iIndex).Index - 1
-            Result.ImagesContainer.Extrathumbs.Item(iIndex - 1).Index = Result.ImagesContainer.Extrathumbs.Item(iIndex - 1).Index + 1
+            Dim image = Result.ImagesContainer.Extrathumbs(iIndex)
+            Result.ImagesContainer.Extrathumbs.RemoveAt(iIndex)
+            Result.ImagesContainer.Extrathumbs.Insert(iIndex - 1, image)
             CreateSubImages()
             DoSelectSubImage(iIndex - 1, CType(pnlSubImage_Panel(iIndex - 1).Tag, iTag))
         End If
@@ -1274,7 +1275,7 @@ Public Class dlgImgSelect
             Case Enums.ModifierType.MainExtrathumbs
                 If MessageBox.Show(Master.eLang.GetString(99999, "Are you sure you want to reset to the default list of Extrathumbs?"), Master.eLang.GetString(99999, "Reload default list"), MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) = DialogResult.OK Then
                     Result.ImagesContainer.Extrathumbs.Clear()
-                    Result.ImagesContainer.Extrathumbs.AddRange(tDBElement.ImagesContainer.Extrathumbs)
+                    Result.ImagesContainer.Extrathumbs.AddRange(tDBElement.ImagesContainer.Extrathumbs.OrderBy(Function(f) f.Index))
                     CreateSubImages()
                 End If
         End Select
@@ -1316,7 +1317,7 @@ Public Class dlgImgSelect
             Case Enums.ModifierType.MainExtrathumbs
                 If MessageBox.Show(Master.eLang.GetString(99999, "Are you sure you want to reset to the default list of Extrathumbs?"), Master.eLang.GetString(99999, "Reload default list"), MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) = DialogResult.OK Then
                     Result.ImagesContainer.Extrathumbs.Clear()
-                    Result.ImagesContainer.Extrathumbs.AddRange(tPreferredImagesContainer.ImagesContainer.Extrathumbs)
+                    Result.ImagesContainer.Extrathumbs.AddRange(tPreferredImagesContainer.ImagesContainer.Extrathumbs.OrderBy(Function(f) f.Index))
                     CreateSubImages()
                 End If
         End Select
@@ -1471,9 +1472,7 @@ Public Class dlgImgSelect
                 iCount += 1
             Next
         ElseIf currSubImageSelectedType = Enums.ModifierType.MainExtrathumbs AndAlso DoMainExtrathumbs Then
-            Result.ImagesContainer.SortExtrathumbs()
-            For Each img In Result.ImagesContainer.Extrathumbs.OrderBy(Function(f) f.Index)
-                img.Index = iCount
+            For Each img In Result.ImagesContainer.Extrathumbs
                 AddSubImage(img, iCount, Enums.ModifierType.MainExtrathumbs, -2)
                 iCount += 1
             Next
@@ -1734,7 +1733,7 @@ Public Class dlgImgSelect
         Next
 
         'Extrathumbs
-        For Each img As MediaContainers.Image In Result.ImagesContainer.Extrathumbs.OrderBy(Function(f) f.Index)
+        For Each img As MediaContainers.Image In Result.ImagesContainer.Extrathumbs
             img.LoadAndCache(tContentType, True)
         Next
 
@@ -1750,6 +1749,10 @@ Public Class dlgImgSelect
         'Poster
         Result.ImagesContainer.Poster.LoadAndCache(tContentType, True)
 
+        If _closeRequested Then Return
+        For index As Integer = 0 To Result.ImagesContainer.Extrathumbs.Count - 1
+            Result.ImagesContainer.Extrathumbs(index).Index = index
+        Next
         DialogResult = DialogResult.OK
     End Sub
 
@@ -2074,7 +2077,7 @@ Public Class dlgImgSelect
 
         'Main Extrathumbs
         If DoMainExtrathumbs Then
-            For Each tImg In Result.ImagesContainer.Extrathumbs.OrderBy(Function(f) f.Index)
+            For Each tImg In Result.ImagesContainer.Extrathumbs
                 tImg.LoadForPicker(tContentType, False, True, token, timing)
                 count += 1
             Next
@@ -2223,8 +2226,8 @@ Public Class dlgImgSelect
     End Function
 
     Public Sub GetPreferredImages()
+        Dim current = tDBElement.ImagesContainer
         If _preserveMovieArtwork Then
-            Dim current = tDBElement.ImagesContainer
             tPreferredImagesContainer = New MediaContainers.PreferredImagesContainer With {
                 .ImagesContainer = current
             }
@@ -2232,43 +2235,75 @@ Public Class dlgImgSelect
                 .Banner = current.Banner, .ClearArt = current.ClearArt, .ClearLogo = current.ClearLogo,
                 .DiscArt = current.DiscArt, .Fanart = current.Fanart, .Keyart = current.Keyart,
                 .Landscape = current.Landscape, .Poster = current.Poster,
-                .Extrafanarts = current.Extrafanarts.ToList(), .Extrathumbs = current.Extrathumbs.ToList()
+                .Extrafanarts = current.Extrafanarts.ToList(), .Extrathumbs = current.Extrathumbs.OrderBy(Function(f) f.Index).ToList()
             }
             Return
         End If
+        ' Keep the ranked suggestions available for the explicit Restore Preferred
+        ' action. The dialog starts with the existing selection for every occupied slot.
         tPreferredImagesContainer = Images.GetPreferredImagesContainer(tDBElement, tSearchResultsContainer, tScrapeModifiers)
-        Result.Episodes.AddRange(tPreferredImagesContainer.Episodes)
-        Result.ImagesContainer.Banner = tPreferredImagesContainer.ImagesContainer.Banner
-        Result.ImagesContainer.CharacterArt = tPreferredImagesContainer.ImagesContainer.CharacterArt
-        Result.ImagesContainer.ClearArt = tPreferredImagesContainer.ImagesContainer.ClearArt
-        Result.ImagesContainer.ClearLogo = tPreferredImagesContainer.ImagesContainer.ClearLogo
-        Result.ImagesContainer.DiscArt = tPreferredImagesContainer.ImagesContainer.DiscArt
+        Dim preferred = tPreferredImagesContainer.ImagesContainer
+        Result.ImagesContainer.Banner = InitialArtwork(current.Banner, preferred.Banner)
+        Result.ImagesContainer.CharacterArt = InitialArtwork(current.CharacterArt, preferred.CharacterArt)
+        Result.ImagesContainer.ClearArt = InitialArtwork(current.ClearArt, preferred.ClearArt)
+        Result.ImagesContainer.ClearLogo = InitialArtwork(current.ClearLogo, preferred.ClearLogo)
+        Result.ImagesContainer.DiscArt = InitialArtwork(current.DiscArt, preferred.DiscArt)
         With Master.eSettings
             Select Case tContentType
                 Case Enums.ContentType.Movie
-                    If .MovieExtrafanartsPreselect OrElse .MovieExtrafanartsKeepExisting Then Result.ImagesContainer.Extrafanarts.AddRange(tPreferredImagesContainer.ImagesContainer.Extrafanarts)
-                    If .MovieExtrathumbsPreselect OrElse .MovieExtrathumbsKeepExisting Then Result.ImagesContainer.Extrathumbs.AddRange(tPreferredImagesContainer.ImagesContainer.Extrathumbs)
+                    If current.Extrafanarts.Count > 0 Then
+                        Result.ImagesContainer.Extrafanarts.AddRange(current.Extrafanarts)
+                    ElseIf .MovieExtrafanartsPreselect OrElse .MovieExtrafanartsKeepExisting Then
+                        Result.ImagesContainer.Extrafanarts.AddRange(preferred.Extrafanarts)
+                    End If
+                    If current.Extrathumbs.Count > 0 Then
+                        Result.ImagesContainer.Extrathumbs.AddRange(current.Extrathumbs.OrderBy(Function(f) f.Index))
+                    ElseIf .MovieExtrathumbsPreselect OrElse .MovieExtrathumbsKeepExisting Then
+                        Result.ImagesContainer.Extrathumbs.AddRange(preferred.Extrathumbs.OrderBy(Function(f) f.Index))
+                    End If
                 Case Enums.ContentType.TV, Enums.ContentType.TVShow
-                    If .TVShowExtrafanartsPreselect OrElse .TVShowExtrafanartsKeepExisting Then Result.ImagesContainer.Extrafanarts.AddRange(tPreferredImagesContainer.ImagesContainer.Extrafanarts)
+                    If current.Extrafanarts.Count > 0 Then
+                        Result.ImagesContainer.Extrafanarts.AddRange(current.Extrafanarts)
+                    ElseIf .TVShowExtrafanartsPreselect OrElse .TVShowExtrafanartsKeepExisting Then
+                        Result.ImagesContainer.Extrafanarts.AddRange(preferred.Extrafanarts)
+                    End If
             End Select
         End With
-        Result.ImagesContainer.Fanart = tPreferredImagesContainer.ImagesContainer.Fanart
-        Result.ImagesContainer.Keyart = tPreferredImagesContainer.ImagesContainer.Keyart
-        Result.ImagesContainer.Landscape = tPreferredImagesContainer.ImagesContainer.Landscape
-        Result.ImagesContainer.Poster = tPreferredImagesContainer.ImagesContainer.Poster
+        Result.ImagesContainer.Fanart = InitialArtwork(current.Fanart, preferred.Fanart)
+        Result.ImagesContainer.Keyart = InitialArtwork(current.Keyart, preferred.Keyart)
+        Result.ImagesContainer.Landscape = InitialArtwork(current.Landscape, preferred.Landscape)
+        Result.ImagesContainer.Poster = InitialArtwork(current.Poster, preferred.Poster)
 
-        'special handling for seasons (needed to prevent image overwriting in original containers):
-        'a new EpisodeSeasonImagesContainer per season has to be added so we change single images independent
-        'otherwise the original "EpisodeOrSeasonImagesContainer" object whould be added and changed while a single images has been exchanged
-        For Each tSeason In tPreferredImagesContainer.Seasons
+        ' The preferred lists are generated in library order. Keep each child's
+        ' selection independent of both the library and the ranked defaults.
+        For index As Integer = 0 To tPreferredImagesContainer.Seasons.Count - 1
+            Dim tSeason = tPreferredImagesContainer.Seasons(index)
+            Dim existing = tDBElement.Seasons(index).ImagesContainer
             Result.Seasons.Add(New MediaContainers.EpisodeOrSeasonImagesContainer With {
-                               .Banner = tSeason.Banner,
-                               .Fanart = tSeason.Fanart,
-                               .Landscape = tSeason.Landscape,
-                               .Poster = tSeason.Poster,
+                               .Banner = InitialArtwork(existing.Banner, tSeason.Banner),
+                               .Fanart = InitialArtwork(existing.Fanart, tSeason.Fanart),
+                               .Landscape = InitialArtwork(existing.Landscape, tSeason.Landscape),
+                               .Poster = InitialArtwork(existing.Poster, tSeason.Poster),
                                .Season = tSeason.Season})
         Next
+        For index As Integer = 0 To tPreferredImagesContainer.Episodes.Count - 1
+            Dim tEpisode = tPreferredImagesContainer.Episodes(index)
+            Dim existing = tDBElement.Episodes(index).ImagesContainer
+            Result.Episodes.Add(New MediaContainers.EpisodeOrSeasonImagesContainer With {
+                                .Fanart = InitialArtwork(existing.Fanart, tEpisode.Fanart),
+                                .Poster = InitialArtwork(existing.Poster, tEpisode.Poster),
+                                .Season = tEpisode.Season,
+                                .Episode = tEpisode.Episode})
+        Next
     End Sub
+
+    Private Shared Function InitialArtwork(current As MediaContainers.Image, preferred As MediaContainers.Image) As MediaContainers.Image
+        If current IsNot Nothing AndAlso (current.LocalFilePathSpecified OrElse
+            Not String.IsNullOrEmpty(current.URLOriginal) OrElse
+            current.ImageOriginal.HasMemoryStream OrElse current.ImageOriginal.Image IsNot Nothing OrElse
+            System.IO.File.Exists(current.CacheOriginalPath)) Then Return current
+        Return preferred
+    End Function
 
     Private Sub lblAnyImage_DoubleClick(sender As Object, e As EventArgs)
         PreviewArtwork(DirectCast(DirectCast(sender, Label).Tag, iTag).Image)

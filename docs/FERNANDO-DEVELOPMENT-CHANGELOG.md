@@ -4,6 +4,12 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## December 17 artwork picker selection defaults
+
+- The normal interactive artwork picker initialized its result from automatic preferred-artwork settings. When a keep-existing setting was disabled, opening the picker could therefore select a replacement before the user acted. Opening the picker now retains the current artwork and existing extra-image lists. Empty full-size artwork slots still receive the ranked defaults. The distinct preferred suggestions remain available through **Restore Preferred**, and explicit selection, removal and extra-image reordering continue to work. Automatic scraper preferences are unchanged.
+- Extra-thumbnail order stays in the dialog's result list until OK, so cancellation cannot change the original indices. The focused x86 selection and persistence fixture passed 48 assertions across movies, movie sets, shows, standalone and whole-show TV children, extra artwork, selection, cancellation and actual isolated SQLite/disk persistence. The isolated database passed its integrity check. All 1,842 standard Release x86 files passed SHA-256 verification. Production acceptance is pending.
+- Production acceptance on December 17 is based on the user's visual confirmation of the corrected selection behavior and the 13:52–13:53 picker log confirming normal default initialization and navigation. The log does not contain individual selected artwork identities. Explicit selection, removal, cancellation and persistence remain fixture-tested. All 1,842 production, standard and preserved Release x86 files matched. Recovery checkpoint 49 is `fernando-1.11.2-x86-artwork-picker-defaults`.
+
 ## December 17 unavailable Amazon actor artwork
 
 - The ten December 15 HTTP 404 errors were traced to Henry Cavill's saved Amazon actor thumbnail in an isolated production database copy. The actor is linked to *The Witcher* show and 24 episodes, plus 16 movies. On December 17 two GETs to the exact stored URL returned HTTP 404 without redirects, while another Amazon artwork URL returned HTTP 200 with a JPEG response.

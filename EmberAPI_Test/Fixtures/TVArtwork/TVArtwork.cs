@@ -48,6 +48,13 @@ static class TVArtwork
         NLog.LogManager.Configuration = configuration;
         Master.eSettings.TVImagesCacheEnabled = true;
 
+        if (args.Contains("--selection-defaults"))
+        {
+            CheckSelectionDefaults();
+            Console.WriteLine("Passed {0} artwork selection and persistence assertions.", checks);
+            return;
+        }
+
         if (args.Contains("--amazon-404"))
         {
             CheckAmazonArtworkNotFound();
@@ -282,7 +289,7 @@ static class TVArtwork
                     if (!preserve)
                     {
                         var chosen = (EmberAPI.MediaContainers.PreferredImagesContainer)Get(dialog, "Result");
-                        Check("regular movie scrape still selects preferred artwork", chosen.ImagesContainer.Poster, candidates.MainPosters[0]);
+                        Check("regular artwork picker retains existing poster", chosen.ImagesContainer.Poster, movie.ImagesContainer.Poster);
                     }
                     cancel.Start();
                     picker.GetMethod("btnCancel_Click", Instance).Invoke(dialog, new object[] { dialog, EventArgs.Empty });
@@ -306,6 +313,211 @@ static class TVArtwork
         movie.ImagesContainer.Poster = new Artwork { LocalFilePath = path };
         movie.ImagesContainer.Fanart = new Artwork { LocalFilePath = path };
         return movie;
+    }
+
+    static EmberAPI.MediaContainers.PreferredImagesContainer InitialSelections(Database.DBElement item, Results candidates,
+        Structures.ScrapeModifiers modifiers, Enums.ContentType contentType)
+    {
+        using (var dialog = (Form)Activator.CreateInstance(picker))
+        {
+            picker.GetField("tDBElement", Instance).SetValue(dialog, item);
+            picker.GetField("tSearchResultsContainer", Instance).SetValue(dialog, candidates);
+            picker.GetField("tScrapeModifiers", Instance).SetValue(dialog, modifiers);
+            picker.GetField("tContentType", Instance).SetValue(dialog, contentType);
+            picker.GetMethod("GetPreferredImages", Instance).Invoke(dialog, null);
+            return (EmberAPI.MediaContainers.PreferredImagesContainer)Get(dialog, "Result");
+        }
+    }
+
+    static void CheckSelectionDefaults()
+    {
+        var settings = Master.eSettings;
+        settings.GeneralImageFilter = false;
+        settings.MovieUseFrodo = settings.MoviePosterFrodo = settings.MovieFanartFrodo = true;
+        settings.MovieUseExtended = settings.MovieBannerExtended = true;
+        settings.MovieExtrafanartsFrodo = settings.MovieExtrathumbsFrodo = true;
+        settings.MovieExtrafanartsPreselect = settings.MovieExtrathumbsPreselect = false;
+        settings.MoviePosterKeepExisting = settings.MovieFanartKeepExisting = settings.MovieExtrafanartsKeepExisting = settings.MovieExtrathumbsKeepExisting = false;
+        settings.MoviePosterPrefSize = Enums.MoviePosterSize.Any;
+        settings.MovieFanartPrefSize = Enums.MovieFanartSize.Any;
+        settings.TVUseFrodo = settings.TVShowPosterFrodo = settings.TVSeasonPosterFrodo = settings.TVEpisodePosterFrodo = true;
+        settings.TVShowPosterKeepExisting = settings.TVAllSeasonsPosterKeepExisting = settings.TVSeasonPosterKeepExisting = settings.TVEpisodePosterKeepExisting = false;
+        settings.TVShowPosterPrefSize = settings.TVAllSeasonsPosterPrefSize = Enums.TVPosterSize.Any;
+        settings.TVSeasonPosterPrefSize = Enums.TVSeasonPosterSize.Any;
+        settings.TVEpisodePosterPrefSize = Enums.TVEpisodePosterSize.Any;
+        settings.MovieSetPosterMSAA = true;
+        settings.MovieSetPathMSAA = cache;
+        settings.MovieSetPosterKeepExisting = false;
+
+        var current = MovieWithArtwork().ImagesContainer.Poster;
+        var unsaved = new Artwork { URLOriginal = "https://fixture.invalid/selected.jpg" };
+        var candidate = new Artwork { URLOriginal = "https://fixture.invalid/preferred.jpg" };
+        var seasonCandidate = new Artwork { URLOriginal = "https://fixture.invalid/s1.jpg", Season = 1 };
+        var missingSeasonCandidate = new Artwork { URLOriginal = "https://fixture.invalid/s2.jpg", Season = 2 };
+        var episodeCandidate = new Artwork { URLOriginal = "https://fixture.invalid/e1.jpg", Season = 1, Episode = 1 };
+        var missingEpisodeCandidate = new Artwork { URLOriginal = "https://fixture.invalid/e2.jpg", Season = 1, Episode = 2 };
+        var results = new Results();
+        results.MainPosters.Add(candidate);
+        results.SeasonPosters.AddRange(new[] { seasonCandidate, missingSeasonCandidate });
+        results.EpisodePosters.AddRange(new[] { episodeCandidate, missingEpisodeCandidate });
+        var show = new Database.DBElement(Enums.ContentType.TVShow) { TVShow = new EmberAPI.MediaContainers.TVShow() };
+        show.ImagesContainer.Poster = current;
+        show.Seasons.AddRange(new[] {
+            new Database.DBElement(Enums.ContentType.TVSeason) { TVSeason = new EmberAPI.MediaContainers.SeasonDetails { Season = 1 } },
+            new Database.DBElement(Enums.ContentType.TVSeason) { TVSeason = new EmberAPI.MediaContainers.SeasonDetails { Season = 2 } } });
+        show.Episodes.AddRange(new[] {
+            new Database.DBElement(Enums.ContentType.TVEpisode) { TVEpisode = new EmberAPI.MediaContainers.EpisodeDetails { Season = 1, Episode = 1 } },
+            new Database.DBElement(Enums.ContentType.TVEpisode) { TVEpisode = new EmberAPI.MediaContainers.EpisodeDetails { Season = 1, Episode = 2 } } });
+        show.Seasons[0].ImagesContainer.Poster = current;
+        show.Episodes[0].ImagesContainer.Poster = unsaved;
+        var mods = new Structures.ScrapeModifiers { MainPoster = true, SeasonPoster = true, EpisodePoster = true, withSeasons = true, withEpisodes = true };
+        var selection = InitialSelections(show, results, mods, Enums.ContentType.TV);
+        Check("whole-show poster retained", selection.ImagesContainer.Poster, current);
+        Check("existing season retained", selection.Seasons[0].Poster, current);
+        Check("missing season receives ranked default", selection.Seasons[1].Poster, missingSeasonCandidate);
+        Check("unsaved episode selection retained", selection.Episodes[0].Poster, unsaved);
+        Check("missing episode receives ranked default", selection.Episodes[1].Poster, missingEpisodeCandidate);
+        Check("automatic show replacement preference remains in effect", Images.GetPreferredImagesContainer(show, results, mods).ImagesContainer.Poster, candidate);
+        Check("standalone season retains artwork", InitialSelections(show.Seasons[0], results, mods, Enums.ContentType.TVSeason).ImagesContainer.Poster, current);
+        Check("standalone episode retains artwork", InitialSelections(show.Episodes[0], results, mods, Enums.ContentType.TVEpisode).ImagesContainer.Poster, unsaved);
+        var allSeasons = new Database.DBElement(Enums.ContentType.TVSeason) { TVSeason = new EmberAPI.MediaContainers.SeasonDetails { Season = -1 } };
+        allSeasons.ImagesContainer.Poster = current;
+        Check("all-seasons poster retained", InitialSelections(allSeasons, results,
+            new Structures.ScrapeModifiers { AllSeasonsPoster = true }, Enums.ContentType.TVSeason).ImagesContainer.Poster, current);
+        var set = new Database.DBElement(Enums.ContentType.MovieSet);
+        set.ImagesContainer.Poster = current;
+        Check("movie set poster retained", InitialSelections(set, results, mods, Enums.ContentType.MovieSet).ImagesContainer.Poster, current);
+        var memory = new Artwork();
+        memory.ImageOriginal.LoadFromFile(current.LocalFilePath);
+        set.ImagesContainer.Poster = memory;
+        Check("unsaved full-size image bytes retained", InitialSelections(set, results, mods, Enums.ContentType.MovieSet).ImagesContainer.Poster, memory);
+        set.ImagesContainer.Poster = new Artwork { URLThumb = "https://fixture.invalid/preview-only.jpg" };
+        Check("preview-only artwork gets a missing full-size default", InitialSelections(set, results, mods, Enums.ContentType.MovieSet).ImagesContainer.Poster, candidate);
+
+        var extras = MovieWithArtwork();
+        var extra1 = new Artwork { LocalFilePath = current.LocalFilePath, Index = 0 };
+        var extra2 = new Artwork { LocalFilePath = current.LocalFilePath, Index = 1 };
+        extras.ImagesContainer.Extrafanarts.Add(extra1);
+        extras.ImagesContainer.Extrathumbs.AddRange(new[] { extra1, extra2 });
+        var extraMods = new Structures.ScrapeModifiers { MainExtrathumbs = true, MainExtrafanarts = true };
+        var extraSelection = InitialSelections(extras, new Results(), extraMods, Enums.ContentType.Movie);
+        Check("existing extra fanart retained with preselect off", extraSelection.ImagesContainer.Extrafanarts.Single(), extra1);
+        Check("existing extra thumbnails retained with preselect off", extraSelection.ImagesContainer.Extrathumbs.SequenceEqual(new[] { extra1, extra2 }), true);
+        var cancelledExtras = UseMovieArtworkDialog(extras, new Results(), extraMods, async dialog =>
+        {
+            await WaitFor(() => ((EmberAPI.MediaContainers.PreferredImagesContainer)Get(dialog, "Result")).ImagesContainer.Extrathumbs.Count == 2);
+            picker.GetField("currSubImageSelectedType", Instance).SetValue(dialog, Enums.ModifierType.MainExtrathumbs);
+            picker.GetMethod("CreateSubImages", Instance).Invoke(dialog, null);
+            var panels = (Array)Get(dialog, "pnlSubImage_Panel");
+            var firstTag = ((Panel)panels.GetValue(0)).Tag;
+            picker.GetMethod("DoSelectSubImage", Instance).Invoke(dialog, new object[] { 0, firstTag });
+            picker.GetMethod("btnSubImageDown_Click", Instance).Invoke(dialog, new object[] { dialog, EventArgs.Empty });
+            var selected = (EmberAPI.MediaContainers.PreferredImagesContainer)Get(dialog, "Result");
+            Check("explicit reorder changes picker list", selected.ImagesContainer.Extrathumbs.SequenceEqual(new[] { extra2, extra1 }), true);
+            picker.GetMethod("btnCancel_Click", Instance).Invoke(dialog, new object[] { dialog, EventArgs.Empty });
+        }, false);
+        Check("extra selection cancellation", cancelledExtras, DialogResult.Cancel);
+        Check("cancel preserves source order and indices", extras.ImagesContainer.Extrathumbs.SequenceEqual(new[] { extra1, extra2 }) &&
+            extra1.Index == 0 && extra2.Index == 1, true);
+        settings.MovieExtrafanartsPreselect = settings.MovieExtrathumbsPreselect = true;
+        settings.MovieExtrafanartsPrefSize = settings.MovieExtrathumbsPrefSize = Enums.MovieFanartSize.Any;
+        settings.MovieExtrafanartsLimit = settings.MovieExtrathumbsLimit = 1;
+        var emptyExtras = MovieWithArtwork();
+        var proposedExtras = new Results();
+        proposedExtras.MainFanarts.Add(candidate);
+        var missingExtras = InitialSelections(emptyExtras, proposedExtras, extraMods, Enums.ContentType.Movie);
+        Check("missing extra fanart remains preselected", missingExtras.ImagesContainer.Extrafanarts.Single(), candidate);
+        Check("missing extra thumbnail remains preselected", missingExtras.ImagesContainer.Extrathumbs.Single(), candidate);
+        settings.MovieExtrafanartsPreselect = settings.MovieExtrathumbsPreselect = false;
+
+        CheckMovieSelectionPersistence();
+    }
+
+    static void CheckMovieSelectionPersistence()
+    {
+        var root = Directory.GetCurrentDirectory();
+        Master.SettingsPath = Path.Combine(root, "Profiles", "Default");
+        Check("isolated database present", File.Exists(Path.Combine(Master.SettingsPath, "MyVideos48.emm")), true);
+        Master.DB.Connect_MyVideos();
+        try
+        {
+            var movie = Master.DB.Load_Movie(26197);
+            Check("disposable movie path", movie.Filename, Path.Combine(root, "media", "fixture.mkv"));
+            byte[] existingBytes;
+            using (var bitmap = new Bitmap(640, 360))
+            using (var stream = new MemoryStream())
+            {
+                using (var graphics = Graphics.FromImage(bitmap)) graphics.Clear(Color.DarkRed);
+                bitmap.Save(stream, ImageFormat.Jpeg);
+                existingBytes = stream.ToArray();
+            }
+            var posterPath = movie.ImagesContainer.Poster.LocalFilePath;
+            var fanartPath = movie.ImagesContainer.Fanart.LocalFilePath;
+            File.WriteAllBytes(posterPath, existingBytes);
+            File.WriteAllBytes(fanartPath, existingBytes);
+            var mods = new Structures.ScrapeModifiers { MainPoster = true, MainFanart = true, MainBanner = true };
+            using (var server = new Server())
+            {
+                var candidates = Candidates(server, 1, "new-poster");
+                var newer = candidates.MainPosters.Single();
+                newer.URLOriginal = server.Url + "new-poster-full.jpg";
+                candidates.MainFanarts.Add(new Artwork { URLOriginal = server.Url + "new-fanart-full.jpg" });
+                candidates.MainBanners.Add(new Artwork { URLOriginal = server.Url + "missing-banner-full.jpg" });
+                EmberAPI.MediaContainers.PreferredImagesContainer chosen = null;
+                DialogResult Run(bool replace, bool cancel, bool remove = false)
+                {
+                    var originalPoster = movie.ImagesContainer.Poster;
+                    return UseMovieArtworkDialog(movie, candidates, mods, async dialog =>
+                    {
+                        var panel = (Panel)Get(dialog, "pnlImgSelectMain");
+                        await WaitFor(() => HasCardThumbnail(panel, 0));
+                        chosen = (EmberAPI.MediaContainers.PreferredImagesContainer)Get(dialog, "Result");
+                        Check("normal picker keeps existing poster", chosen.ImagesContainer.Poster, originalPoster);
+                        Check("normal picker keeps existing fanart", chosen.ImagesContainer.Fanart, movie.ImagesContainer.Fanart);
+                        if (replace)
+                        {
+                            picker.GetMethod("cmnuTopImageRestorePreferred_Click", Instance).Invoke(dialog, new object[] { dialog, EventArgs.Empty });
+                            Check("explicit restore preferred still selects ranked poster", chosen.ImagesContainer.Poster, newer);
+                            picker.GetMethod("cmnuTopImageRestoreOriginal_Click", Instance).Invoke(dialog, new object[] { dialog, EventArgs.Empty });
+                            Check("explicit restore original still works", chosen.ImagesContainer.Poster, originalPoster);
+                            var button = ((PictureBox[])Get(dialog, "pbListImage_Select"))[0];
+                            picker.GetMethod("pbSelect_Click", Instance).Invoke(dialog, new object[] { button, EventArgs.Empty });
+                            Check("explicit candidate selection works", chosen.ImagesContainer.Poster, newer);
+                        }
+                        if (remove)
+                        {
+                            picker.GetMethod("cmnuTopImageRemove_Click", Instance).Invoke(dialog, new object[] { dialog, EventArgs.Empty });
+                            Check("explicit removal clears selection", chosen.ImagesContainer.Poster.LocalFilePathSpecified ||
+                                !string.IsNullOrEmpty(chosen.ImagesContainer.Poster.URLOriginal), false);
+                        }
+                        picker.GetMethod(cancel ? "btnCancel_Click" : "btnOK_Click", Instance).Invoke(dialog, new object[] { dialog, EventArgs.Empty });
+                    }, false);
+                }
+                Check("untouched picker accepted", Run(false, false), DialogResult.OK);
+                Check("missing banner receives default", chosen.ImagesContainer.Banner, candidates.MainBanners.Single());
+                Images.SetPreferredImages(ref movie, chosen);
+                movie = Master.DB.Save_Movie(movie, false, false, true, false, false);
+                movie = Master.DB.Load_Movie(26197);
+                Check("unchanged poster and fanart saved with same references and bytes", movie.ImagesContainer.Poster.LocalFilePath == posterPath &&
+                    movie.ImagesContainer.Fanart.LocalFilePath == fanartPath && File.ReadAllBytes(posterPath).SequenceEqual(existingBytes) &&
+                    File.ReadAllBytes(fanartPath).SequenceEqual(existingBytes), true);
+                Check("missing banner persisted", File.Exists(movie.ImagesContainer.Banner.LocalFilePath), true);
+                Check("selection cancelled", Run(true, true), DialogResult.Cancel);
+                Check("cancel preserves persisted poster bytes", File.ReadAllBytes(posterPath).SequenceEqual(existingBytes), true);
+                Check("explicit replacement accepted", Run(true, false), DialogResult.OK);
+                Images.SetPreferredImages(ref movie, chosen);
+                movie = Master.DB.Save_Movie(movie, false, false, true, false, false);
+                movie = Master.DB.Load_Movie(26197);
+                Check("selected replacement persisted", File.ReadAllBytes(movie.ImagesContainer.Poster.LocalFilePath).SequenceEqual(Jpeg), true);
+                Check("unselected fanart still original", File.ReadAllBytes(movie.ImagesContainer.Fanart.LocalFilePath).SequenceEqual(existingBytes), true);
+                Check("explicit removal accepted", Run(false, false, true), DialogResult.OK);
+                Images.SetPreferredImages(ref movie, chosen);
+                movie = Master.DB.Save_Movie(movie, false, false, true, false, false);
+                movie = Master.DB.Load_Movie(26197);
+                Check("explicit removal persists", movie.ImagesContainer.Poster.LocalFilePathSpecified || File.Exists(posterPath), false);
+            }
+        }
+        finally { Master.DB.Close_MyVideos(); }
     }
 
     static DialogResult UseMovieArtworkDialog(Database.DBElement movie, Results candidates,
