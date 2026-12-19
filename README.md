@@ -2,6 +2,10 @@
 
 **SirRedwind's independent development fork of Ember Media Manager (EMM)**, the Windows media library manager for Kodi and other compatible media centers, is based on [DanCooper's Ember 1.x codebase](https://github.com/DanCooper/Ember-MM-Newscraper).
 
+## Download Ember Media Manager
+
+**[Download the Windows x86 portable pre-release](https://github.com/SirRedwind/Ember-MM-Newscraper/releases/tag/v1.11.2-sirredwind.2)** — version 1.11.2, requiring .NET Framework 4.8. The release page includes the application ZIP, SHA-256 checksum, release notes, and corresponding source information. See [all releases](https://github.com/SirRedwind/Ember-MM-Newscraper/releases) for the release history.
+
 ## About this project
 
 Ember Media Manager has served movie and television collectors for many years. This fork aims to keep the classic 1.x application useful, reliable and compatible with today's media libraries and online metadata providers.
@@ -37,9 +41,9 @@ Recent local improvements include:
 - Improved progress indicators and cancellation behavior throughout interactive scraping.
 - Removal of legacy donation controls and links, with original developer credits retained.
 
-The development history includes recovery checkpoints for scraper reliability, automatic parallel metadata retrieval, intelligent text merging, artwork handling, library scanning and database cleanup. Checkpoint 52 (`fernando-1.11.2-x86-tv-episode-selection`) records production acceptance of the TV episode selection correction.
+The development history includes recovery checkpoints for scraper reliability, automatic parallel metadata retrieval, intelligent text merging, artwork handling, library scanning and database cleanup. Checkpoint 56 (`fernando-1.11.2-x86-release-dependencies`) preserves the production-accepted public pre-release, with updated FFmpeg, retired obsolete dependencies and verified third-party notices.
 
-The development branch and recovery checkpoints document ongoing maintenance. Public binary releases are a separate activity.
+The development branch and recovery checkpoints document ongoing maintenance. Published portable builds are available from the [Releases page](https://github.com/SirRedwind/Ember-MM-Newscraper/releases).
 
 See the [development changelog](docs/FERNANDO-DEVELOPMENT-CHANGELOG.md) for changes and validation evidence, and the [development roadmap](docs/DEVELOPMENT-ROADMAP.md) for planned work and known limitations.
 
