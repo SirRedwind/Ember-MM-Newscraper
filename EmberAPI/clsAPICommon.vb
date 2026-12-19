@@ -1,4 +1,4 @@
-﻿' ################################################################################
+' ################################################################################
 ' #                             EMBER MEDIA MANAGER                              #
 ' ################################################################################
 ' ################################################################################
@@ -1602,25 +1602,17 @@ Public Class Functions
             'dllPath = String.Concat(AppPath, "Bin", Path.DirectorySeparatorChar, "MediaInfo.DLL")
             'Dim fVersion As FileVersionInfo = System.Diagnostics.FileVersionInfo.GetVersionInfo(dllPath)
 
-            ''ISO Handling -> Use MediaInfo-Rar(if exists) to scan RAR and ISO files!
-            'Dim mediainfoRaRPath As String = String.Concat(Functions.AppPath, "Bin", Path.DirectorySeparatorChar, "mediainfo-rar\mediainfo-rar.exe")
-            'If File.Exists(mediainfoRaRPath) OrElse (fVersion.FileMinorPart <= 7 AndAlso fVersion.FileBuildPart <= 11) Then
-            '    Master.CanScanDiscImage = True
-            'Else
-            '    Master.CanScanDiscImage = False
-            'End If
-
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name & Convert.ToChar(Windows.Forms.Keys.Tab) & "Could not launch <" & dllPath & ">")
         End Try
     End Sub
 
     ''' <summary>
-    ''' Run console commands from Ember (used for calling mediainfo-rar.exe for scanning ISO files)
+    ''' Run console commands from Ember, including external disc mounting tools.
     ''' </summary>
     ''' <param name="Process_Name">The name i.e "vcmount.exe" of the process</param>
     ''' <param name="Process_Arguments">Optional arguments, i.e "/u"</param>
-    ''' <param name="Read_Output">If <c>True</c>, returns console outputs like mediainfo-rar.exe scanresults </param>
+    ''' <param name="Read_Output">If <c>True</c>, returns console output.</param>
     ''' <param name="Process_Hide">If <c>True</c>, hide console window </param>
     ''' <param name="Process_TimeOut">Timeout value - closes after specific time frame</param>
     Public Shared Function Run_Process(ByVal Process_Name As String, Optional Process_Arguments As String = Nothing, Optional Read_Output As Boolean = False, Optional Process_Hide As Boolean = False, Optional Process_TimeOut As Integer = 30000) As String

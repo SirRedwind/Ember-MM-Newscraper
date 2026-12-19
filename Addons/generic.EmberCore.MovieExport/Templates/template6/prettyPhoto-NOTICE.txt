@@ -1,0 +1,12 @@
+prettyPhoto 2.4.3 by Stephane Caron
+Original project: http://www.no-margin-for-errors.com/projects/prettyPhoto-jquery-lightbox-clone/
+License: Creative Commons Attribution 2.5 Generic
+https://creativecommons.org/licenses/by/2.5/
+
+This template includes a compressed copy of prettyPhoto and stylesheet
+adapted to the template's relative asset paths. The original author
+identified the license and version on the archived June 17, 2009 project page:
+https://web.archive.org/web/20090617071331/http://www.no-margin-for-errors.com:80/projects/prettyPhoto-jquery-lightbox-clone/?
+
+Original version 2.4.3 source and theme assets:
+https://github.com/scaron/prettyphoto/tree/645618ceec89f6237542756ec2fb6b5902ad4ded
