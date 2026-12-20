@@ -1,6 +1,6 @@
 # Development configuration
 
-Ember Media Manager 1.11.2 is maintained on the `fernando-development` branch of the SirRedwind fork. The validated application target is Windows x86 and .NET Framework 4.8.
+Ember Media Manager 1.12.0 is maintained on the `fernando-development` branch of the SirRedwind fork. The validated application target is Windows x86 and .NET Framework 4.8.
 
 ## Development environment
 
@@ -41,7 +41,7 @@ The standard deployable output is `EmberMM - Release - x86`. After an applicatio
 
 The established deployment workflow is manual. Close Ember, ensure the current release can be recovered, and synchronize the verified application files from `EmberMM - Release - x86` to the production application directory. Remove obsolete application files using the previous and current release manifests as the scope. Preserve profiles, databases, settings, logs, caches and media. After deployment, verify every release file against the SHA-256 manifest before production testing.
 
-After acceptance, record scope and evidence in the [development changelog](docs/FERNANDO-DEVELOPMENT-CHANGELOG.md) and update the [roadmap](docs/DEVELOPMENT-ROADMAP.md). Review the full diff, run `git diff --check` and preserve a verified portable Release x86 copy without profile data. Create an annotated recovery tag using the established `fernando-1.11.2-x86-*` naming convention. Push the accepted development commit and checkpoint tag to `origin` only, following [AGENTS.md](AGENTS.md).
+After acceptance, record scope and evidence in the [development changelog](docs/FERNANDO-DEVELOPMENT-CHANGELOG.md) and update the [roadmap](docs/DEVELOPMENT-ROADMAP.md). Review the full diff, run `git diff --check` and preserve a verified portable Release x86 copy without profile data. Create an annotated recovery tag using the `fernando-<application-version>-x86-*` naming convention. Push the accepted development commit and checkpoint tag to `origin` only, following [AGENTS.md](AGENTS.md).
 
 ## Private configuration template
 

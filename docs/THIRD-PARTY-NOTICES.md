@@ -2,7 +2,9 @@
 
 Inventory initially verified against the profile-free Release x86 from [recovery checkpoint 55](https://github.com/SirRedwind/Ember-MM-Newscraper/tree/fernando-1.11.2-x86-fanart-local-models) and updated for the subsequent accepted public pre-release `v1.11.2-sirredwind.2` (recovery checkpoint 56). Ember Media Manager retains its [GNU General Public License v3 text](../EmberMediaManager/License.txt) and original developer credits. Third-party components retain their own copyright and terms.
 
-The notice files linked below preserve the available publisher license texts. The next public package should include this document, its linked notice files, the existing artwork/template and native-library notices, and the required corresponding-source materials. This review records remaining publication blockers.
+The notice files linked below preserve the available publisher license texts. Public packages include this document, its linked notice files, the existing artwork/template and native-library notices, and the required corresponding-source materials.
+
+Version 1.12.0 continues the dependency inventory of the preceding public release. Its corresponding application source is designated by the [v1.12.0-sirredwind.1 release tag](https://github.com/SirRedwind/Ember-MM-Newscraper/tree/v1.12.0-sirredwind.1). The historical evidence below records the original review and dependency provenance.
 
 ## TheTVDBApi 1.2.0.0
 

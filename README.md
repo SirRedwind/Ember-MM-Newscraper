@@ -4,7 +4,7 @@
 
 ## Download Ember Media Manager
 
-**[Download the Windows x86 portable pre-release](https://github.com/SirRedwind/Ember-MM-Newscraper/releases/tag/v1.11.2-sirredwind.2)** — version 1.11.2, requiring .NET Framework 4.8. The release page includes the application ZIP, SHA-256 checksum, release notes, and corresponding source information. See [all releases](https://github.com/SirRedwind/Ember-MM-Newscraper/releases) for the release history.
+**[Download the Windows x86 portable pre-release](https://github.com/SirRedwind/Ember-MM-Newscraper/releases/tag/v1.12.0-sirredwind.1)** — version 1.12.0, requiring .NET Framework 4.8. The release page includes the application ZIP, SHA-256 checksum, release notes, and corresponding source information. See [all releases](https://github.com/SirRedwind/Ember-MM-Newscraper/releases) for the release history and [GitHub Discussions](https://github.com/SirRedwind/Ember-MM-Newscraper/discussions) for development updates and user feedback.
 
 ## About this project
 

@@ -4,6 +4,12 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Ember Media Manager 1.12.0 public pre-release (2026-12-19)
+
+- Updated the application and API assembly and file versions to `1.12.0.0` for the accumulated fork improvements through production-accepted checkpoint 61. This version-only change preserves the existing application behavior. Release notes and redistribution notices identify `v1.12.0-sirredwind.1` as the corresponding application source.
+- Release x86 built with zero errors and seven existing Kodi warnings. Verified all 1,832 release-owned files against `.tmp/public-release-1.12.0/release-x86.sha256` in the standard and profile-free preserved `EmberMM - Release - x86 - 1.12.0-sirredwind.1` directories. An isolated x86 .NET Framework reflection check on the extracted package confirmed the runtime display `Version 1.12.0 x86`, the executable and API version, and all 24 Ember module API references. Production deployment and full startup of the versioned build remain untested.
+- Compared the release inventory with the preceding public pre-release: 26 application-owned binaries changed, with no third-party binaries, notice/source materials or layout changes. The portable ZIP contains 1,825 application files, 51 notice and corresponding-source files, an application manifest and release notes. Seven optional PDB files are excluded. ZIP extraction and file checksums passed. Archive SHA-256 is `7044425509ee245d32f674f5eb5797f2aa7df6e2f7fc9fef3803d1158ef8bf83`.
+
 ## Respect IMDb challenge and rate-limit request pauses (2026-12-19)
 
 - Continued from checkpoint 60. Both recent Game of Thrones rescrapes logged a confirmed HTTP 202 `x-amzn-waf-action: challenge` response from IMDb and continued with other providers. IMDb creates new scraper instances for movie, show and episode operations, so the existing per-request failure classification had no shared backoff. Movie search also issued an initial request whose result was discarded. AWS documents that this challenge response stops access to the requested resource, and HTTP 429 may include a retry delay. [AWS WAF challenge action](https://docs.aws.amazon.com/waf/latest/APIReference/API_ChallengeAction.html), [HTTP 429](https://www.rfc-editor.org/info/rfc6585/), [Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#name-retry-after).
