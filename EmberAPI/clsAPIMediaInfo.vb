@@ -1009,7 +1009,9 @@ Public Class MediaInfo
         Dim fiOut As New MediaContainers.Fileinfo
         Dim stamp = If(cacheable, MediaInfoCache.ReadStamp(sPath), Nothing)
         If operationContext?.IsCancelled() = True Then Return fiOut
-        Dim output = If(cacheable, MediaInfoCache.TryGetOutput(sPath, stamp, forceScan), Nothing)
+        Dim cacheScope = If(cacheable, MediaInfoCache.GetScope(), Nothing)
+        Dim output = If(cacheable, MediaInfoCache.TryGetOutput(sPath, stamp, forceScan, cacheScope), Nothing)
+        If operationContext?.IsCancelled() = True Then Return fiOut
         Dim reused = output IsNot Nothing
         Dim processResult As MediaInfoProcessRunner.ProcessResult = Nothing
 
@@ -1027,7 +1029,7 @@ Public Class MediaInfo
             Dim document As JObject = JObject.Parse(output)
             Dim tracks As JArray = TryCast(document.SelectToken("media.track"), JArray)
             If tracks Is Nothing Then
-                If reused Then MediaInfoCache.Forget(sPath)
+                If reused Then Return ScanMIProcess(sPath, operationContext, cacheable, True)
                 If processResult IsNot Nothing Then LogMalformedMediaInfoOutput(sPath, processResult, "JSON does not contain media.track")
                 If operationContext IsNot Nothing Then operationContext.RecordFailure()
                 Return fiOut
@@ -1081,7 +1083,7 @@ Public Class MediaInfo
 
             If operationContext?.IsCancelled() = True Then Return New MediaContainers.Fileinfo
             If fiOut.StreamDetails.Video.Count = 0 AndAlso fiOut.StreamDetails.Audio.Count = 0 AndAlso fiOut.StreamDetails.Subtitle.Count = 0 Then
-                If reused Then MediaInfoCache.Forget(sPath)
+                If reused Then Return ScanMIProcess(sPath, operationContext, cacheable, True)
                 logger.Warn(String.Format("[MediaInfo] [Failed] [NoMetadata] {0}{1}No supported media streams were returned. Media metadata skipped/preserved; processing continued.", sPath, Environment.NewLine))
                 If operationContext IsNot Nothing Then operationContext.RecordFailure()
             ElseIf reused Then
@@ -1096,12 +1098,12 @@ Public Class MediaInfo
                         operationContext?.RecordFailure()
                         Return New MediaContainers.Fileinfo
                     End If
-                    MediaInfoCache.Store(sPath, stamp.Value, output)
+                    MediaInfoCache.Store(sPath, stamp.Value, output, cacheScope)
                 End If
                 logger.Trace(String.Format("[MediaInfo] [Success] {0} ({1} ms)", sPath, processResult.ElapsedMilliseconds))
             End If
         Catch ex As Exception
-            If reused Then MediaInfoCache.Forget(sPath)
+            If reused Then Return ScanMIProcess(sPath, operationContext, cacheable, True)
             logger.Warn(ex, String.Format("[MediaInfo] [Failed] [MalformedOutput] {0}{1}Media metadata skipped/preserved; processing continued.", sPath, Environment.NewLine))
             If operationContext IsNot Nothing Then operationContext.RecordFailure()
             Return New MediaContainers.Fileinfo
