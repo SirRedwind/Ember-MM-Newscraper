@@ -19,6 +19,7 @@
 ' ################################################################################
 
 Imports EmberAPI
+Imports Newtonsoft.Json
 Imports NLog
 Imports System.Diagnostics
 Imports TMDbLib.Objects.Search
@@ -103,6 +104,11 @@ Public Class Scraper
     Private _clientE As TMDbLib.Client.TMDbClient 'english language
     Private ReadOnly _createClient As Func(Of String, TMDbLib.Client.TMDbClient)
     Private ReadOnly _requestTimeout As TimeSpan
+    Private Const MaxCachedEpisodeDetails As Integer = 1024
+    Private ReadOnly _episodeCatalogLifetime As TimeSpan
+    Private ReadOnly _episodeDetails As New Dictionary(Of (Client As TMDbLib.Client.TMDbClient, Language As String, Show As Integer,
+                                                           Season As Integer, Episode As Integer, Methods As TvEpisodeMethods),
+                                                         (Expires As Long, SeasonSummary As String, Detail As TvEpisode))
     Private ReadOnly _requestContext As New System.Threading.AsyncLocal(Of MetadataRequestContext)
     Private ReadOnly _initializationLock As New Object
     Private _initialization As Task(Of Tuple(Of TMDbLib.Client.TMDbClient, TMDbLib.Client.TMDbClient))
@@ -169,7 +175,8 @@ Public Class Scraper
 #Region "Methods"
 
     Public Sub New()
-        Me.New(Function(key) New TMDbLib.Client.TMDbClient(key, serializer:=New MoviePreviewSerializer()))
+        Me.New(Function(key) New TMDbLib.Client.TMDbClient(key, serializer:=New MoviePreviewSerializer()),
+               TimeSpan.FromSeconds(8), TimeSpan.FromMinutes(5))
     End Sub
 
     Friend Sub New(createClient As Func(Of String, TMDbLib.Client.TMDbClient))
@@ -177,8 +184,13 @@ Public Class Scraper
     End Sub
 
     Friend Sub New(createClient As Func(Of String, TMDbLib.Client.TMDbClient), requestTimeout As TimeSpan)
+        Me.New(createClient, requestTimeout, TimeSpan.Zero)
+    End Sub
+
+    Friend Sub New(createClient As Func(Of String, TMDbLib.Client.TMDbClient), requestTimeout As TimeSpan, episodeCatalogLifetime As TimeSpan)
         _createClient = createClient
         _requestTimeout = requestTimeout
+        _episodeCatalogLifetime = episodeCatalogLifetime
     End Sub
 
     Friend Function BeginRequests(cancellationPending As Func(Of Boolean), Optional tvLanguage As String = Nothing) As MetadataRequestContext
@@ -940,6 +952,7 @@ Public Class Scraper
     End Function
 
     Public Function GetInfo_TVEpisode(ByVal showId As Integer, ByVal seasonNumber As Integer, ByVal episodeNumber As Integer, ByRef filteredOptions As Structures.ScrapeOptions) As MediaContainers.EpisodeDetails
+        ForgetEpisodeDetail(showId, seasonNumber, episodeNumber)
         Dim result = RequestTVEpisode(showId, seasonNumber, episodeNumber, EpisodeMethods(filteredOptions))
         If result Is Nothing Then Return Nothing
         Dim episode = MapTVEpisode(showId, result, filteredOptions, captureEvidence:=True)
@@ -965,6 +978,61 @@ Public Class Scraper
             Return Nothing
         End If
         Return result
+    End Function
+
+    Private Sub ForgetEpisodeDetail(showId As Integer, seasonNumber As Integer, episodeNumber As Integer)
+        Dim client = TVClient
+        SyncLock _episodeDetails
+            For Each key In _episodeDetails.Keys.Where(Function(entry) ReferenceEquals(entry.Client, client) AndAlso
+                    entry.Show = showId AndAlso entry.Season = seasonNumber AndAlso entry.Episode = episodeNumber).ToArray()
+                _episodeDetails.Remove(key)
+            Next
+        End SyncLock
+    End Sub
+
+    Private Function ReadSeasonEpisodeDetail(showId As Integer, summary As TvSeasonEpisode, methods As TvEpisodeMethods,
+                                             allowReuse As Boolean) As (Detail As TvEpisode, Reused As Boolean)
+        ThrowIfCancelled()
+        If _episodeCatalogLifetime <= TimeSpan.Zero Then
+            Return (RequestTVEpisode(showId, summary.SeasonNumber, summary.EpisodeNumber, methods), False)
+        End If
+
+        ' A provider's fresh season response exposes changed episode text, ratings, artwork and other summary fields.
+        ' Cache only its corresponding, complete detail response for a short time; independent ID/cast updates still expire.
+        Dim signature As String
+        Try
+            signature = JsonConvert.SerializeObject(summary, Formatting.None)
+        Catch ex As JsonException
+            Return (RequestTVEpisode(showId, summary.SeasonNumber, summary.EpisodeNumber, methods), False)
+        End Try
+        Dim key = (TVClient, TVLanguage, showId, summary.SeasonNumber, summary.EpisodeNumber, methods)
+        If Not allowReuse Then ForgetEpisodeDetail(showId, summary.SeasonNumber, summary.EpisodeNumber)
+        SyncLock _episodeDetails
+            Dim cached As (Expires As Long, SeasonSummary As String, Detail As TvEpisode) = Nothing
+            If allowReuse AndAlso _episodeDetails.TryGetValue(key, cached) Then
+                If cached.Expires > Stopwatch.GetTimestamp() AndAlso String.Equals(cached.SeasonSummary, signature, StringComparison.Ordinal) Then
+                    ThrowIfCancelled()
+                    Return (cached.Detail, True)
+                End If
+                _episodeDetails.Remove(key)
+            End If
+        End SyncLock
+
+        Dim detail = RequestTVEpisode(showId, summary.SeasonNumber, summary.EpisodeNumber, methods)
+        ThrowIfCancelled()
+        If detail IsNot Nothing AndAlso summary.Id > 0 AndAlso detail.Id = summary.Id AndAlso
+            detail.SeasonNumber = summary.SeasonNumber AndAlso detail.EpisodeNumber = summary.EpisodeNumber AndAlso
+            detail.ExternalIds IsNot Nothing AndAlso ((methods And TvEpisodeMethods.Credits) = 0 OrElse
+            (detail.Credits?.Cast IsNot Nothing AndAlso detail.Credits?.Crew IsNot Nothing)) Then
+            SyncLock _episodeDetails
+                If _episodeDetails.Count >= MaxCachedEpisodeDetails AndAlso Not _episodeDetails.ContainsKey(key) Then
+                    _episodeDetails.Remove(_episodeDetails.OrderBy(Function(entry) entry.Value.Expires).First().Key)
+                End If
+                Dim expires = Stopwatch.GetTimestamp() + CLng(_episodeCatalogLifetime.TotalSeconds * Stopwatch.Frequency)
+                _episodeDetails(key) = (expires, signature, detail)
+            End SyncLock
+        End If
+        Return (detail, False)
     End Function
 
     Private Function MapTVEpisode(showId As Integer, result As TvEpisode, filteredOptions As Structures.ScrapeOptions,
@@ -1150,39 +1218,47 @@ Public Class Scraper
         End If
 
         If scrapeModifiers.withEpisodes AndAlso Result.Episodes IsNot Nothing Then
-            AddSeasonEpisodes(tvShow, showId, Result.Episodes, fallback, filteredOptions, tryReserveSecondRequest)
+            AddSeasonEpisodes(tvShow, showId, Result.Episodes, fallback, filteredOptions, tryReserveSecondRequest, Not scrapeModifiers.DoSearch)
         End If
 
     End Sub
 
     Private Sub AddSeasonEpisodes(tvShow As MediaContainers.TVShow, showId As Integer, seasonEpisodes As IEnumerable(Of TvSeasonEpisode),
                                   englishSeason As Lazy(Of TvSeason), filteredOptions As Structures.ScrapeOptions,
-                                  tryReserveSecondRequest As Func(Of IDisposable))
+                                  tryReserveSecondRequest As Func(Of IDisposable), allowReuse As Boolean)
         Dim episodes = seasonEpisodes.Where(Function(episode) episode IsNot Nothing).ToArray()
         Dim details As New List(Of TvEpisode)(episodes.Length)
         Dim methods = EpisodeMethods(filteredOptions)
 
-        ' Season details lack episode external IDs and full cast. Keep the episode requests
-        ' and overlap a small number of them while retaining season order.
-        Dim index As Integer
+        ' Season details lack episode external IDs and full cast. Retain detail results,
+        ' overlapping at most two requests and preserving season order.
+        Dim index As Integer = 0
+        Dim reused As Integer = 0
         While index < episodes.Length
             ThrowIfCancelled()
             ' During a provider batch, the current catalog owns one slot. The second
             ' request may run only after the other provider has completed and released a slot.
             Using lease = If(tryReserveSecondRequest Is Nothing OrElse index + 1 >= episodes.Length, Nothing, tryReserveSecondRequest())
                 Dim count = If(index + 1 < episodes.Length AndAlso (tryReserveSecondRequest Is Nothing OrElse lease IsNot Nothing), 2, 1)
+                Dim resolved As (Detail As TvEpisode, Reused As Boolean)()
                 If count = 1 Then
-                    Dim episode = episodes(index)
-                    Dim detail = RequestTVEpisode(showId, episode.SeasonNumber, episode.EpisodeNumber, methods)
-                    If detail IsNot Nothing Then details.Add(detail)
+                    resolved = {ReadSeasonEpisodeDetail(showId, episodes(index), methods, allowReuse)}
                 Else
                     Dim requests = episodes.Skip(index).Take(count).
-                        Select(Function(episode) Task.Run(Function() RequestTVEpisode(showId, episode.SeasonNumber, episode.EpisodeNumber, methods))).ToArray()
-                    details.AddRange(Task.WhenAll(requests).GetAwaiter().GetResult().Where(Function(episode) episode IsNot Nothing))
+                        Select(Function(episode) Task.Run(Function() ReadSeasonEpisodeDetail(showId, episode, methods, allowReuse))).ToArray()
+                    resolved = Task.WhenAll(requests).GetAwaiter().GetResult()
                 End If
+                For Each result In resolved
+                    If result.Detail IsNot Nothing Then details.Add(result.Detail)
+                    If result.Reused Then reused += 1
+                Next
                 index += count
             End Using
         End While
+        If episodes.Length > 0 Then
+            _Logger.Trace("[TMDB_Data] Episode catalog detail resolutions: showID={0}, season={1}; fetched={2}; reused={3}.",
+                          showId, episodes(0).SeasonNumber, episodes.Length - reused, reused)
+        End If
 
         Dim needsEnglish As Func(Of TvEpisode, Boolean) =
             Function(episode) (filteredOptions.bEpisodePlot AndAlso String.IsNullOrEmpty(episode.Overview)) OrElse

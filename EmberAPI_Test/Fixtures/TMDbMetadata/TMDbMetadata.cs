@@ -41,6 +41,12 @@ static class TMDbMetadata
         return;
 #else
 #if !BASELINE
+        if (args.Contains("--episode-detail-cache") || args.Contains("--episode-detail-cache-baseline"))
+        {
+            VerifyEpisodeDetailCache(args.Contains("--episode-detail-cache-baseline"));
+            Console.WriteLine("Passed {0} TMDb episode detail cache assertions.", assertions);
+            return;
+        }
         if (args.Contains("--whole-catalog-parallel"))
         {
             VerifyPreparedEpisodeCatalog();
@@ -822,6 +828,147 @@ static class TMDbMetadata
         finally { Master.DB.Close_MyVideos(); }
     }
 
+    static Scraper ConfiguredEpisodeCache(Server server, TimeSpan lifetime)
+    {
+        Func<string, TMDbClient> create = key => LookupClient(typeof(Scraper), key, server);
+        var scraper = (Scraper)Activator.CreateInstance(typeof(Scraper), Private, null,
+            new object[] { create, TimeSpan.FromSeconds(8), lifetime }, null);
+        scraper.CreateAPI(Settings()).GetAwaiter().GetResult();
+        Check("TMDb configured for episode detail cache", scraper.IsClientCreated, true);
+        return scraper;
+    }
+
+    static string EpisodeSnapshot(EmberAPI.MediaContainers.TVShow show)
+    {
+        return JsonConvert.SerializeObject(show.KnownEpisodes.Select(e => new
+        {
+            e.Season, e.Episode, e.UniqueIDs.TMDbId, e.UniqueIDs.TVDbId, e.UniqueIDs.IMDbId,
+            e.Title, e.Plot, e.Aired, e.ThumbPoster.URLOriginal, e.ThumbPoster.URLThumb,
+            Ratings = e.Ratings.Items.Select(r => new { r.Type, r.Value, r.Votes }),
+            Cast = e.Actors.Select(p => new { p.Name, p.Role, p.TMDbId, p.URLOriginal }),
+            Guests = e.GuestStars.Select(p => new { p.Name, p.Role, p.TMDbId, p.URLOriginal }), e.Credits, e.Directors
+        }));
+    }
+
+    static void VerifyEpisodeDetailCache(bool baseline)
+    {
+        using (var server = new Server())
+        {
+            bool changed = false;
+            server.TvEpisodeBody = target =>
+            {
+                var body = Newtonsoft.Json.Linq.JObject.Parse(LargeShowBody(target, 2, 10));
+                if (changed && target.Contains("/season/1"))
+                {
+                    if (!target.Contains("/episode/"))
+                    {
+                        var episode = (Newtonsoft.Json.Linq.JObject)body["episodes"][1];
+                        episode["name"] = "Updated title";
+                        episode["vote_count"] = 41;
+                    }
+                    else if (target.Contains("/episode/2?"))
+                    {
+                        body["name"] = "Updated title";
+                        body["vote_count"] = 41;
+                        body["external_ids"]["imdb_id"] = "tt9999999";
+                    }
+                }
+                return body.ToString();
+            };
+            var scraper = baseline ? Configured(server) : ConfiguredEpisodeCache(server, TimeSpan.FromMinutes(5));
+            scraper.DefaultLanguage = "en-US";
+            var mods = new Structures.ScrapeModifiers { withEpisodes = true, withSeasons = true };
+            var fields = EpisodeOptions();
+            EmberAPI.MediaContainers.TVShow show = null;
+            Measure(server, "cold episode details", 23, () => show = scraper.GetInfo_TVShow(4614, ref mods, ref fields, false));
+            Check("cold catalog contains every episode", show.KnownEpisodes.Count, 20);
+            string original = EpisodeSnapshot(show);
+            Measure(server, "repeat episode details", baseline ? 23 : 3, () => show = scraper.GetInfo_TVShow(4614, ref mods, ref fields, false));
+            Check("repeated catalog retains exact episode metadata and order", EpisodeSnapshot(show), original);
+            if (baseline) return;
+
+            changed = true;
+            Measure(server, "changed season summary refreshes one episode", 4, () => show = scraper.GetInfo_TVShow(4614, ref mods, ref fields, false));
+            var replacement = show.KnownEpisodes.Single(e => e.Season == 1 && e.Episode == 2);
+            Check("changed episode title", replacement.Title, "Updated title");
+            Check("changed episode external ID refreshed", replacement.UniqueIDs.IMDbId, "tt9999999");
+            Check("changed episode votes", replacement.Ratings.Items.Single().Votes, 41);
+            Check("unchanged episodes retained", show.KnownEpisodes.Count, 20);
+
+            server.Clear();
+            scraper.GetInfo_TVEpisode(4614, 1, 2, ref fields);
+            Check("standalone episode always requests fresh details", server.Targets.Count, 1);
+            Measure(server, "standalone refresh invalidates corresponding bulk detail", 4, () => show = scraper.GetInfo_TVShow(4614, ref mods, ref fields, false));
+
+            mods.DoSearch = true;
+            Measure(server, "explicit identity search bypasses detail cache", 23, () => show = scraper.GetInfo_TVShow(4614, ref mods, ref fields, false));
+            mods.DoSearch = false;
+            Measure(server, "explicit request repopulates the cache", 3, () => show = scraper.GetInfo_TVShow(4614, ref mods, ref fields, false));
+
+            var noCredits = fields;
+            noCredits.bEpisodeActors = noCredits.bEpisodeCredits = noCredits.bEpisodeDirectors = false;
+            Measure(server, "different appended fields use independent details", 23, () => show = scraper.GetInfo_TVShow(4614, ref mods, ref noCredits, false));
+            Check("credits-free requests still contain external IDs", show.KnownEpisodes.All(e => e.UniqueIDs.IMDbIdSpecified), true);
+            Check("disabled cast remains disabled", show.KnownEpisodes.All(e => !e.ActorsSpecified), true);
+
+            scraper.DefaultLanguage = "de-DE";
+            server.Clear();
+            show = scraper.GetInfo_TVShow(4614, ref mods, ref fields, false);
+            Check("new language fetches its own primary episode details", server.Targets.Count(t => t.Contains("/episode/") && t.Contains("language=de-DE")), 20);
+            Check("new language preserves requested translations", show.KnownEpisodes.Single(e => e.Season == 1 && e.Episode == 9).Title, "Local 109");
+        }
+        using (var server = new Server())
+        {
+            bool incomplete = true;
+            server.TvEpisodeBody = target =>
+            {
+                var body = Newtonsoft.Json.Linq.JObject.Parse(LargeShowBody(target, 1, 4));
+                if (incomplete && target.Contains("/episode/2?")) body.Remove("external_ids");
+                if (incomplete && target.Contains("/episode/3?")) body["id"] = 9999;
+                if (incomplete && target.Contains("/episode/4?")) body.Remove("credits");
+                return body.ToString();
+            };
+            var scraper = ConfiguredEpisodeCache(server, TimeSpan.FromMinutes(5));
+            scraper.DefaultLanguage = "en-US";
+            var mods = new Structures.ScrapeModifiers { withEpisodes = true };
+            var fields = EpisodeOptions();
+            var show = scraper.GetInfo_TVShow(4614, ref mods, ref fields, false);
+            incomplete = false;
+            Measure(server, "incomplete or mismatched details remain retryable", 5, () => show = scraper.GetInfo_TVShow(4614, ref mods, ref fields, false));
+            Check("retried episode ID corrected", show.KnownEpisodes[2].UniqueIDs.TMDbId, 103);
+            Check("retried episode external IDs populated", show.KnownEpisodes[1].UniqueIDs.TVDbId, 10102);
+            Check("retried episode cast populated", show.KnownEpisodes[3].Actors.Count, 1);
+            Measure(server, "successfully retried detail payloads are reusable", 2, () => show = scraper.GetInfo_TVShow(4614, ref mods, ref fields, false));
+        }
+        using (var server = new Server())
+        {
+            server.TvEpisodeBody = target => LargeShowBody(target, 1, 2);
+            var scraper = ConfiguredEpisodeCache(server, TimeSpan.FromMilliseconds(500));
+            scraper.DefaultLanguage = "en-US";
+            var mods = new Structures.ScrapeModifiers { withEpisodes = true };
+            var fields = EpisodeOptions();
+            scraper.GetInfo_TVShow(4614, ref mods, ref fields, false);
+            Thread.Sleep(700);
+            Measure(server, "expired detail payloads refresh", 4, () => scraper.GetInfo_TVShow(4614, ref mods, ref fields, false));
+        }
+        using (var server = new Server())
+        {
+            server.TvEpisodeBody = target => LargeShowBody(target, 1, 373);
+            server.Delay = 10;
+            var scraper = ConfiguredEpisodeCache(server, TimeSpan.FromMinutes(5));
+            scraper.DefaultLanguage = "en-US";
+            var mods = new Structures.ScrapeModifiers { withEpisodes = true, withSeasons = true };
+            var fields = EpisodeOptions();
+            EmberAPI.MediaContainers.TVShow show = null;
+            Measure(server, "373-episode cold catalog", 375, () => show = scraper.GetInfo_TVShow(4614, ref mods, ref fields, false));
+            Check("373 episodes returned", show.KnownEpisodes.Count, 373);
+            string original = EpisodeSnapshot(show);
+            Measure(server, "373-episode repeated catalog", 2, () => show = scraper.GetInfo_TVShow(4614, ref mods, ref fields, false));
+            Check("all 373 episode outputs match", EpisodeSnapshot(show), original);
+        }
+        VerifySeasonEpisodeCancellation(true);
+    }
+
     static void VerifySeasonEpisodes(bool baseline)
     {
         const int seasons = 25;
@@ -873,14 +1020,14 @@ static class TMDbMetadata
         }
     }
 
-    static void VerifySeasonEpisodeCancellation()
+    static void VerifySeasonEpisodeCancellation(bool cacheEnabled = false)
     {
         using (var server = new Server())
         using (var cancel = new CancellationTokenSource())
         {
             server.TvEpisodeBody = target => LargeShowBody(target, 2, 4);
             server.ResponseDelay = target => target.Contains("/episode/") ? 1500 : 0;
-            var scraper = Configured(server);
+            var scraper = cacheEnabled ? ConfiguredEpisodeCache(server, TimeSpan.FromMinutes(5)) : Configured(server);
             scraper.DefaultLanguage = "en-US";
             server.Clear();
             var task = Task.Run(() =>
