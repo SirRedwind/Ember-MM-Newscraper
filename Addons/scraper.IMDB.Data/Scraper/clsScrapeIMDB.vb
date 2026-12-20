@@ -23,6 +23,7 @@ Imports HtmlAgilityPack
 Imports Newtonsoft.Json
 Imports Newtonsoft.Json.Linq
 Imports NLog
+Imports System.Globalization
 Imports System.IO
 Imports System.Net
 Imports System.Text.RegularExpressions
@@ -67,7 +68,11 @@ Public Class Scraper
 
     Private Const REGEX_Certifications As String = "<a href=""/search/title\?certificates=[^""]*"">([^<]*):([^<]*)</a>[^<]*(<i>([^<]*)</i>)?"
     Private Const REGEX_IMDBID As String = "tt\d\d\d\d\d\d\d"
+    Private Shared ReadOnly ChallengePause As TimeSpan = TimeSpan.FromMinutes(5)
+    Private Shared ReadOnly RateLimitPause As TimeSpan = TimeSpan.FromMinutes(1)
+    Private Shared ReadOnly RequestPauses As New Dictionary(Of String, (ResumeAt As DateTimeOffset, Reason As String))(StringComparer.OrdinalIgnoreCase)
     Private ReadOnly _baseUrl As String
+    Private ReadOnly _utcNow As Func(Of DateTimeOffset)
     Private _retrievalFailed As Boolean
 
     Private htmldPlotSummary As HtmlDocument = Nothing
@@ -109,8 +114,13 @@ Public Class Scraper
     End Sub
 
     Private Sub New(ByVal SpecialSettings As IMDB_Data.SpecialSettings, ByVal baseUrl As String)
+        Me.New(SpecialSettings, baseUrl, Function() DateTimeOffset.UtcNow)
+    End Sub
+
+    Private Sub New(ByVal SpecialSettings As IMDB_Data.SpecialSettings, ByVal baseUrl As String, utcNow As Func(Of DateTimeOffset))
         _SpecialSettings = SpecialSettings
         _baseUrl = baseUrl
+        _utcNow = utcNow
     End Sub
 
     Friend ReadOnly Property RetrievalFailed As Boolean
@@ -121,21 +131,26 @@ Public Class Scraper
 
     Private Function LoadPage(path As String, Optional web As HtmlWeb = Nothing) As HtmlDocument
         If bwIMDB.CancellationPending Then Return Nothing
+        If IsRequestPaused() Then
+            _retrievalFailed = True
+            Return Nothing
+        End If
         If web Is Nothing Then web = New HtmlWeb
 
         Dim wafAction As String = Nothing
+        Dim retryAfter As String = Nothing
         web.PostResponse = Sub(request, response)
                                wafAction = response?.Headers("x-amzn-waf-action")
+                               retryAfter = response?.Headers("Retry-After")
                            End Sub
         Dim failure As String
+        Dim status As Integer = 0
         Try
             Dim document = web.Load(_baseUrl & path)
             If bwIMDB.CancellationPending Then Return Nothing
-            Dim status = CInt(web.StatusCode)
-            If status = 202 AndAlso String.Equals(wafAction, "challenge", StringComparison.OrdinalIgnoreCase) Then
-                failure = "HTTP 202 WAF challenge"
-            ElseIf status <> 200 Then
-                failure = String.Format("HTTP {0}", status)
+            status = CInt(web.StatusCode)
+            If status <> 200 Then
+                failure = DescribeHttpFailure(status, wafAction)
             ElseIf String.IsNullOrWhiteSpace(document?.DocumentNode.InnerHtml) Then
                 failure = "HTTP 200 empty document"
             Else
@@ -147,7 +162,10 @@ Public Class Scraper
                 failure = ex.Status.ToString()
             Else
                 Using response
-                    failure = String.Format("HTTP {0}", CInt(response.StatusCode))
+                    status = CInt(response.StatusCode)
+                    wafAction = response.Headers("x-amzn-waf-action")
+                    retryAfter = response.Headers("Retry-After")
+                    failure = DescribeHttpFailure(status, wafAction)
                 End Using
             End If
         Catch ex As IOException
@@ -158,9 +176,59 @@ Public Class Scraper
 
         If bwIMDB.CancellationPending Then Return Nothing
         _retrievalFailed = True
+        If IsWafChallenge(status, wafAction) Then
+            PauseRequests(failure, ChallengePause, retryAfter)
+        ElseIf status = 429 Then
+            PauseRequests(failure, RateLimitPause, retryAfter)
+        End If
         logger.Warn("[IMDB] Retrieval failed for {0}: {1}", path.Split("?"c)(0), failure)
         Return Nothing
     End Function
+
+    Private Shared Function IsWafChallenge(status As Integer, wafAction As String) As Boolean
+        Return status = 202 AndAlso String.Equals(wafAction, "challenge", StringComparison.OrdinalIgnoreCase)
+    End Function
+
+    Private Shared Function DescribeHttpFailure(status As Integer, wafAction As String) As String
+        Return If(IsWafChallenge(status, wafAction), "HTTP 202 WAF challenge", String.Format("HTTP {0}", status))
+    End Function
+
+    Private Function IsRequestPaused() As Boolean
+        SyncLock RequestPauses
+            Dim pause As (ResumeAt As DateTimeOffset, Reason As String) = Nothing
+            If Not RequestPauses.TryGetValue(_baseUrl, pause) Then Return False
+            Dim now = _utcNow()
+            If pause.ResumeAt <= now Then
+                RequestPauses.Remove(_baseUrl)
+                Return False
+            End If
+            logger.Trace("[IMDB] Retrieval deferred after {0}; retry available in {1} seconds.",
+                         pause.Reason, Math.Ceiling((pause.ResumeAt - now).TotalSeconds))
+            Return True
+        End SyncLock
+    End Function
+
+    Private Sub PauseRequests(reason As String, defaultPause As TimeSpan, retryAfter As String)
+        Dim now = _utcNow()
+        Dim resumeAt = now.Add(defaultPause)
+        If Not String.IsNullOrWhiteSpace(retryAfter) Then
+            Dim seconds As Long
+            Dim retryDate As DateTimeOffset
+            If Long.TryParse(retryAfter, NumberStyles.None, CultureInfo.InvariantCulture, seconds) Then
+                Dim maxSeconds = (DateTimeOffset.MaxValue - now).TotalSeconds
+                retryDate = If(seconds >= maxSeconds, DateTimeOffset.MaxValue, now.AddSeconds(seconds))
+            ElseIf Not DateTimeOffset.TryParse(retryAfter, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal Or DateTimeStyles.AdjustToUniversal, retryDate) Then
+                retryDate = now
+            End If
+            If retryDate > resumeAt Then resumeAt = retryDate
+        End If
+        SyncLock RequestPauses
+            Dim existing As (ResumeAt As DateTimeOffset, Reason As String) = Nothing
+            If Not RequestPauses.TryGetValue(_baseUrl, existing) OrElse existing.ResumeAt < resumeAt Then
+                RequestPauses(_baseUrl) = (resumeAt, reason)
+            End If
+        End SyncLock
+    End Sub
 
     Public Sub CancelAsync()
 
@@ -1537,7 +1605,6 @@ Public Class Scraper
         Dim htmldResultsVideoTitles As HtmlDocument = Nothing
 
         Dim webParsing As New HtmlWeb
-        LoadPage(String.Concat("/find?q=", HttpUtility.UrlEncode(strTitle), "&s=tt&ttype=ft"))
         Dim htmldResultsExact = LoadPage(String.Concat("/find?q=", HttpUtility.UrlEncode(strTitle), "&s=tt&ttype=ft&exact=true&ref_=fn_tt_ex"), webParsing)
         Dim strResponseUri = If(htmldResultsExact Is Nothing, String.Empty, webParsing.ResponseUri?.ToString())
 

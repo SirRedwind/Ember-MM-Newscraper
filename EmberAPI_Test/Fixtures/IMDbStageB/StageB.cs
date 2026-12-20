@@ -21,6 +21,9 @@ static class StageB
     static int referenceStatus = 200;
     static int summaryStatus = 200;
     static bool challenge;
+    static string retryAfter;
+    static DateTimeOffset now = new DateTimeOffset(2026, 12, 19, 12, 0, 0, TimeSpan.Zero);
+    static bool baselineMode;
     static TcpListener listener;
     static readonly Structures.ScrapeOptions Movie = new Structures.ScrapeOptions { bMainPlot = true, bMainOutline = true, bMainOriginalTitle = true };
     static readonly Structures.ScrapeOptions Show = new Structures.ScrapeOptions { bMainPlot = true, bMainOriginalTitle = true };
@@ -28,11 +31,14 @@ static class StageB
     static Scraper Scraper;
     static readonly MemoryTarget Log = new MemoryTarget("fixture") { Layout = "${message}" };
 
-    static Scraper CreateScraper(string language = "en-US")
+    static Scraper CreateScraper(string language = "en-US", bool fullSearch = false)
     {
+        var settings = new IMDB_Data.SpecialSettings { PrefLanguage = language, SearchPartialTitles = fullSearch,
+            SearchPopularTitles = fullSearch, SearchTvTitles = fullSearch, SearchVideoTitles = fullSearch, SearchShortTitles = fullSearch };
+        string baseUrl = "http://127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port;
+        object[] args = baselineMode ? new object[] { settings, baseUrl } : new object[] { settings, baseUrl, (Func<DateTimeOffset>)(() => now) };
         return (Scraper)Activator.CreateInstance(typeof(Scraper), BindingFlags.Instance | BindingFlags.NonPublic,
-            null, new object[] { new IMDB_Data.SpecialSettings { PrefLanguage = language },
-                "http://127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port }, null);
+            null, args, null);
     }
 
     static void Check(string label, object actual, object expected)
@@ -65,8 +71,9 @@ static class StageB
                 if (status == 0) continue; // Close without sending an HTTP response.
                 var bytes = Encoding.UTF8.GetBytes(body);
                 string waf = status == 202 && challenge ? "x-amzn-waf-action: challenge\r\n" : "";
+                string retry = string.IsNullOrEmpty(retryAfter) ? "" : "Retry-After: " + retryAfter + "\r\n";
                 var headers = Encoding.ASCII.GetBytes("HTTP/1.1 " + status + " " + (HttpStatusCode)status +
-                    "\r\n" + waf + "Content-Type: text/html; charset=utf-8\r\nContent-Length: " +
+                    "\r\n" + waf + retry + "Content-Type: text/html; charset=utf-8\r\nContent-Length: " +
                     bytes.Length + "\r\nConnection: close\r\n\r\n");
                 stream.Write(headers, 0, headers.Length);
                 stream.Write(bytes, 0, bytes.Length);
@@ -74,9 +81,10 @@ static class StageB
         }
     }
 
-    static void Main()
+    static void Main(string[] args)
     {
         Check("x86 runtime", Environment.Is64BitProcess, false);
+        baselineMode = Array.IndexOf(args, "--backoff-baseline") >= 0;
         listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         WebRequest.DefaultWebProxy = null;
@@ -91,6 +99,12 @@ static class StageB
         server.Start();
         try
         {
+            if (baselineMode || Array.IndexOf(args, "--backoff") >= 0)
+            {
+                VerifyBackoff();
+                Console.WriteLine("Passed " + checks + " IMDb request backoff assertions.");
+                return;
+            }
             const string plot = "\"plot\":{\"plotText\":{\"plainText\":\"  Café &amp; tea < literal  \"}}";
             const string outline = "\"outlines\":{\"edges\":[null,2,{}, {\"node\":{\"plotText\":{\"plaidHtml\":\"&nbsp;\"}}},{\"node\":{\"plotText\":{\"plaidHtml\":\"Know what this is about?\"}}},{\"node\":{\"plotText\":{\"plaidHtml\":\"<p>Café <i>&amp;</i> tea<br>Line &lt;2&gt;</p><p>Next</p>\"}}},{\"node\":{\"plotText\":{\"plaidHtml\":\"Later outline\"}}}]}";
             reference = Legacy + Data(plot + "," + outline);
@@ -178,6 +192,7 @@ static class StageB
 
             referenceStatus = 200;
             reference = "<h3 itemprop='name'>Recovered title</h3>";
+            now = now.AddMinutes(10);
             searchResult = (SearchResults_TVShow)search.Invoke(Scraper, new object[] { "Fixture Show" });
             Check("successful search can have no matches", searchResult.Matches.Count, 0);
             Check("successful search clears previous search failure", retrievalFailed.GetValue(Scraper), false);
@@ -195,6 +210,7 @@ static class StageB
 
     static void CheckReferenceFailure(int status, string body, bool waf, string diagnosis)
     {
+        now = now.AddMinutes(10);
         referenceStatus = status;
         reference = body;
         challenge = waf;
@@ -205,5 +221,99 @@ static class StageB
         Check("failed reference produces one diagnostic", Log.Logs.Count, 1);
         Check("failed reference is classified as retrieval failure", Log.Logs[0].Contains("Retrieval failed"), true);
         if (diagnosis != null) Check("specific retrieval diagnosis", Log.Logs[0].EndsWith(diagnosis), true);
+    }
+
+    static void VerifyBackoff()
+    {
+        var failed = typeof(Scraper).GetProperty("RetrievalFailed", BindingFlags.Instance | BindingFlags.NonPublic);
+        var searchMovie = typeof(Scraper).GetMethod("SearchMovie", BindingFlags.Instance | BindingFlags.NonPublic);
+        var searchTV = typeof(Scraper).GetMethod("SearchTVShow", BindingFlags.Instance | BindingFlags.NonPublic);
+        referenceStatus = 202;
+        reference = "";
+        challenge = true;
+        int before = requests;
+        Check("first challenge returns no movie", ReadMovie(), null);
+        Check("first challenge makes one request", requests - before, 1);
+        Check("first challenge classified as retrieval failure", failed.GetValue(Scraper), true);
+
+        var tv = CreateScraper();
+        before = requests;
+        Check("TV provider returns no result during challenge", tv.GetTVShowInfo("tt7654321", new Structures.ScrapeModifiers(), Show, false), null);
+        Check("same origin across scraper instances", requests - before, baselineMode ? 1 : 0);
+        Check("deferred TV attempt still classified as failure", failed.GetValue(tv), true);
+        var tvSearch = (SearchResults_TVShow)searchTV.Invoke(CreateScraper(), new object[] { "Fixture Show" });
+        Check("challenge does not fabricate matching shows", tvSearch.Matches.Count, 0);
+
+        now = now.AddMinutes(6);
+        before = requests;
+        var movieSearch = (SearchResults_Movie)searchMovie.Invoke(CreateScraper(fullSearch: true), new object[] { "Fixture Movie", "2020" });
+        Check("challenged search has no matches", movieSearch.ExactMatches.Count, 0);
+        Check("challenged search request count", requests - before, baselineMode ? 7 : 1);
+        Console.WriteLine("IMDb challenge followed by movie search: {0} request(s).", requests - before);
+        if (baselineMode) return;
+
+        now = now.AddMinutes(4);
+        referenceStatus = 200;
+        challenge = false;
+        reference = Legacy;
+        before = requests;
+        Check("challenge cooldown remains active before expiry", CreateScraper().GetMovieInfo("tt1234567", false, Movie), null);
+        Check("cooldown never sends a probe early", requests - before, 0);
+        now = now.AddMinutes(1);
+        var recovered = CreateScraper();
+        Check("ordinary request resumes after expiry", recovered.GetMovieInfo("tt1234567", false, Movie).Plot, "Legacy plot");
+        Check("recovery is not marked as failed", failed.GetValue(recovered), false);
+
+        before = requests;
+        var successfulSearch = (SearchResults_Movie)searchMovie.Invoke(CreateScraper(fullSearch: true), new object[] { "Fixture Movie", "2020" });
+        Check("successful search removes unused warm-up request", requests - before, 6);
+        Check("successful empty search remains empty", successfulSearch.ExactMatches.Count, 0);
+
+        referenceStatus = 202;
+        before = requests;
+        Check("plain 202 still classified as failed", CreateScraper().GetMovieInfo("tt1234567", false, Movie), null);
+        Check("plain 202 does not trigger WAF cooldown", CreateScraper().GetMovieInfo("tt1234567", false, Movie), null);
+        Check("both ordinary HTTP 202 requests sent", requests - before, 2);
+
+        referenceStatus = 429;
+        retryAfter = "120";
+        before = requests;
+        Check("rate limit request fails", CreateScraper().GetMovieInfo("tt1234567", false, Movie), null);
+        now = now.AddSeconds(119);
+        Check("retry-after seconds respected", CreateScraper().GetMovieInfo("tt1234567", false, Movie), null);
+        Check("rate limit prevents further request", requests - before, 1);
+        now = now.AddSeconds(1);
+        referenceStatus = 200;
+        retryAfter = null;
+        Check("retry after delay succeeds", CreateScraper().GetMovieInfo("tt1234567", false, Movie).Plot, "Legacy plot");
+
+        referenceStatus = 429;
+        retryAfter = now.AddMinutes(3).ToString("R");
+        before = requests;
+        Check("rate limit with HTTP-date fails", CreateScraper().GetMovieInfo("tt1234567", false, Movie), null);
+        now = now.AddMinutes(2);
+        Check("HTTP-date retry delay respected", CreateScraper().GetMovieInfo("tt1234567", false, Movie), null);
+        Check("no request before HTTP-date", requests - before, 1);
+        now = now.AddMinutes(1);
+        referenceStatus = 200;
+        retryAfter = null;
+        Check("request allowed at HTTP-date", CreateScraper().GetMovieInfo("tt1234567", false, Movie).Plot, "Legacy plot");
+
+        referenceStatus = 429;
+        retryAfter = "invalid";
+        before = requests;
+        Check("rate limit with invalid header fails", CreateScraper().GetMovieInfo("tt1234567", false, Movie), null);
+        now = now.AddSeconds(59);
+        Check("default rate limit pause respected", CreateScraper().GetMovieInfo("tt1234567", false, Movie), null);
+        Check("default rate limit prevents further requests", requests - before, 1);
+        now = now.AddSeconds(1);
+        referenceStatus = 200;
+        retryAfter = null;
+        Check("default rate limit eventually retries", CreateScraper().GetMovieInfo("tt1234567", false, Movie).Plot, "Legacy plot");
+
+        referenceStatus = 503;
+        Check("transient server failure returns no result", CreateScraper().GetMovieInfo("tt1234567", false, Movie), null);
+        referenceStatus = 200;
+        Check("ordinary transient failure does not establish long pause", CreateScraper().GetMovieInfo("tt1234567", false, Movie).Plot, "Legacy plot");
     }
 }
