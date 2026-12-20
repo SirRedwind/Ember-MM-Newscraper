@@ -2,7 +2,7 @@
 
 The current local release line is **1.11.2 x86 / .NET Framework 4.8**. The [development changelog](FERNANDO-DEVELOPMENT-CHANGELOG.md) records evidence and checkpoint details. Items below describe proposed follow-up work.
 
-**Current handoff (2026-12-19):** Branch `fernando-development`, accepted checkpoint 56 (`fernando-1.11.2-x86-release-dependencies`, source `64fae0c7`), published public pre-release [`v1.11.2-sirredwind.2`](https://github.com/SirRedwind/Ember-MM-Newscraper/releases/tag/v1.11.2-sirredwind.2). The release dependency changes passed isolated startup, upgrade and focused regressions, and Fernando accepted normal production usage. All 1,832 release files matched standard, production and preserved copies. The verified profile-free public ZIP and evidence are in `.tmp/release-dependency-review/public-release/`. GitHub asset digests and public visibility were verified. Resume targeted reliability and optimization assignments below. Historical dependency provenance and the remaining functional issues remain separately recorded.
+**Current handoff (2026-12-19):** Branch `fernando-development`, production-accepted recovery checkpoint 57 (`fernando-1.11.2-x86-tv-show-background-save`), public pre-release [`v1.11.2-sirredwind.2`](https://github.com/SirRedwind/Ember-MM-Newscraper/releases/tag/v1.11.2-sirredwind.2) remains at checkpoint 56. Fernando confirmed main status-strip progress and twice requesting close during a Game of Thrones save. The save completed in 10.86 seconds, then Ember exited 0.83 seconds later with no warnings or errors. Deferred shutdown passed the 34-assertion isolated fixture, and the 1,832 release-owned files match the standard, deployed and preserved recovery copies. The manifest is `.tmp/tv-show-background-save/release-x86-nonmodal.sha256`. Other library operations wait during saving. Next priority: investigate remaining episode NFO and artwork filesystem overhead. Historical dependency provenance and remaining functional issues remain separately recorded.
 
 ## Completed
 
@@ -51,6 +51,8 @@ The current local release line is **1.11.2 x86 / .NET Framework 4.8**. The [deve
 
 ## Planned enhancements
 
+**Next optimization:** Measure file-backed episode NFO and artwork save operations for unchanged inputs. The latest Game of Thrones save spent 4.18 seconds in NFO processing and 4.34 seconds in artwork for 73 file-backed episodes, compared with 0.24 seconds in SQL and row preparation. Identify avoidable filesystem work, preserve destination bytes, metadata and artwork references, and verify with isolated fixtures before a new production test.
+
 1. **Improve each metadata provider independently.** Prioritize unresolved provider failures. Verify live endpoints and field coverage, measure request counts and elapsed time, and exercise timeouts, cancellation, and fallback before accepting performance changes.
 2. **Verify metadata protection and provider priority.** Compare each provider's isolated results and merged results for confirmed IDs, missing fields, localized text, and existing or locked values. Use the existing save path for production acceptance.
 3. **Validate the automatic TV scheduling UI in production.** Checkpoint 35 preserves the verified Stage 1 deployment and isolated live acceptance of OMDb and Trakt overlap, saved rating equivalence, locks and cancellation. Production UI validation remains pending.
@@ -67,7 +69,8 @@ The current local release line is **1.11.2 x86 / .NET Framework 4.8**. The [deve
 
 ## Deferred
 
-- Move TV show saving to a serialized background writer with progress and cancellation boundaries. Address the user's feedback that bottom-right progress messages are difficult to notice.
+- Checkpoint 57 preserves production-accepted interactive TV show saves with main status-strip progress and deferred normal shutdown, including repeated close requests during a Game of Thrones save. Conflicting library operations wait. The existing automatic TV scraper also defers close while it is running, with production testing limited to the interactive save.
+- The season artwork optimization skips byte-identical season and All Seasons destination writes. Focused regression evidence is complete and three completed production Game of Thrones saves are recorded. Comparative NAS performance remains unestablished.
 - Further IMDb modernization, including additional JSON fields, search and episode mapping, and alternate retrieval. Revisit licensed access if IMDb plot or outline becomes a requirement. [IMDb transport investigation](IMDB-SCRAPER-EVOLUTION.md#december-8-transport-follow-up)
 - Production accepted the opt-in OMDb/OFDb pilot's execution and timing on *Interstellar*. Serial and parallel metadata equivalence remains fixture-verified. The user accepted the Movie, TV show, and TV episode ratings-lock correction based on an isolated production database replay and verified deployment. Recovery checkpoint 29 preserves the accepted release.
 - Production accepted the opt-in TMDb/OFDb pair's execution and timing with all six movie data providers enabled. Recovery checkpoint 30 preserves the verified deployment. Equivalence and cancellation during retrieval were verified in x86 fixtures. Intelligent merging remains deferred.

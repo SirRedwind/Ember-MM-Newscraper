@@ -468,6 +468,21 @@ Public Class Images
             Throw New ArgumentOutOfRangeException("Looks like MemoryStream is empty")
         End If
     End Sub
+
+    Private Sub SaveSeasonArtworkFile(ByVal path As String)
+        If HasMemoryStream AndAlso File.Exists(path) Then
+            Try
+                'Keep identical files in place. Reused season artwork is often already at its configured destination.
+                If New FileInfo(path).Length = _ms.Length AndAlso File.ReadAllBytes(path).SequenceEqual(_ms.ToArray()) Then Return
+            Catch ex As IOException
+                'An unavailable comparison must fall through to the normal save attempt.
+            Catch ex As UnauthorizedAccessException
+                'The normal save path retains its existing error handling.
+            End Try
+        End If
+
+        SaveToFile(path)
+    End Sub
     ''' <summary>
     ''' Save the image as a Movie image
     ''' </summary>
@@ -711,7 +726,7 @@ Public Class Images
             End If
 
             For Each a In FileUtils.GetFilenameList.TVShow(tDBElement, tImageType)
-                SaveToFile(a)
+                SaveSeasonArtworkFile(a)
                 strReturn = a
             Next
         Catch ex As Exception
@@ -824,7 +839,7 @@ Public Class Images
             End If
 
             For Each a In FileUtils.GetFilenameList.TVSeason(tDBElement, tImageType)
-                SaveToFile(a)
+                SaveSeasonArtworkFile(a)
                 strReturn = a
             Next
         Catch ex As Exception

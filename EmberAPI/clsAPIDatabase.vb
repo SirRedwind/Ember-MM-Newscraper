@@ -4731,8 +4731,19 @@ Public Class Database
     ''' <param name="batchMode">Is the function already part of a transaction?</param>
     ''' <param name="toDisk">Create NFO and Images</param>
     Public Function Save_TVShow(ByRef dbElement As DBElement, ByVal batchMode As Boolean, ByVal toNfo As Boolean, ByVal toDisk As Boolean, ByVal withEpisodes As Boolean) As DBElement
+        Return Save_TVShow(dbElement, batchMode, toNfo, toDisk, withEpisodes, Nothing)
+    End Function
+
+    Public Function Save_TVShow(ByRef dbElement As DBElement, ByVal batchMode As Boolean, ByVal toNfo As Boolean, ByVal toDisk As Boolean, ByVal withEpisodes As Boolean, progress As Action(Of Integer, Integer)) As DBElement
         If dbElement.TVShow Is Nothing Then Return dbElement
 
+        Dim completed As Integer = 0
+        Dim total As Integer = 2
+        If progress IsNot Nothing Then
+            If dbElement.SeasonsSpecified Then total += dbElement.Seasons.Count
+            If withEpisodes AndAlso dbElement.EpisodesSpecified Then total += dbElement.Episodes.Where(Function(episode) episode.TVEpisode IsNot Nothing).Count()
+            progress(completed, total)
+        End If
         Dim fileCount = 0, missingCount = 0, missingSkipped = 0
         Dim timings As New EpisodeSaveTimings
         Dim fileTicks As Long = 0, missingTicks As Long = 0, missingCheckTicks As Long = 0, pruningTicks As Long = 0, commitTicks As Long = 0
@@ -4956,10 +4967,15 @@ Public Class Database
                     End If
                 End Using
 
+                completed += 1
+                progress?.Invoke(completed, total)
+
                 'save season informations
                 If dbElement.SeasonsSpecified Then
                     For Each nSeason As DBElement In dbElement.Seasons
                         Save_TVSeason(nSeason, True, True, True)
+                        completed += 1
+                        progress?.Invoke(completed, total)
                     Next
                     Dim pruningStart = Stopwatch.GetTimestamp()
                     Delete_Invalid_TVSeasons(dbElement.Seasons, dbElement.ID, True)
@@ -4992,6 +5008,8 @@ Public Class Database
                                 missingTicks += Stopwatch.GetTimestamp() - writeStart
                             End If
                         End If
+                        completed += 1
+                        progress?.Invoke(completed, total)
                     Next
                     Dim pruningStart = Stopwatch.GetTimestamp()
                     Delete_Invalid_TVEpisodes(dbElement.Episodes, dbElement.ID, True)
@@ -5026,6 +5044,7 @@ Public Class Database
                          timings.FileDates * millisecondsPerTick, timings.Sync * millisecondsPerTick)
         End If
         ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.Sync_TVShow, Nothing, Nothing, False, dbElement)
+        progress?.Invoke(total, total)
 
         Return dbElement
     End Function

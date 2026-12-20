@@ -57,6 +57,16 @@ Public Class frmMain
     'Private fNotifications As New Notifications
     Private fScanner As New Scanner
     Private fTaskManager As New TaskManager
+    Private ReadOnly _tvShowSaveGate As New Object
+    Private ReadOnly _deferredSaveCallbacks As New Queue(Of Task)
+    Private _tvShowSaveOperation As TVShowSaveOperation
+    Private _tvShowSaveTitle As String
+    Private _tvShowSaveID As Long
+    Private _saveToolsEnabled As Boolean
+    Private _saveTrayToolsEnabled As Boolean
+    Private _saveProfileEnabled As Boolean
+    Private _closeAfterTVScrape As Boolean
+    Private _tvShowExitRequested As Boolean
 
     Private TaskList As New List(Of Task)
     Private TasksDone As Boolean = True
@@ -252,6 +262,20 @@ Public Class frmMain
     ''' <param name="e"></param>
     ''' <remarks></remarks>
     Private Sub Dialog_FormClosing(ByVal sender As Object, ByVal e As FormClosingEventArgs) Handles MyBase.FormClosing
+        If _tvShowSaveOperation IsNot Nothing Then
+            e.Cancel = True
+            _tvShowExitRequested = True
+            SetStatus("Ember will close after the TV show save finishes.")
+            Return
+        End If
+        If bwTVScraper.IsBusy Then
+            e.Cancel = True
+            _closeAfterTVScrape = True
+            _tvShowExitRequested = True
+            bwTVScraper.CancelAsync()
+            SetStatus("Ember will close after the TV scrape and any active save finish.")
+            Return
+        End If
 
         Try
             Dim doSave As Boolean = True
@@ -1435,6 +1459,7 @@ Public Class frmMain
     End Function
 
     Private Sub ResetScrapeProgress()
+        If _tvShowSaveOperation IsNot Nothing Then Return
         Dim otherActive = _taskManagerProgressActive OrElse OtherMainProgressActive()
         tspbLoading.Visible = otherActive
         If Not otherActive Then
@@ -1452,7 +1477,7 @@ Public Class frmMain
     End Function
 
     Private Function TryBeginPrimaryScrape() As Boolean
-        If _scrapeStartPending OrElse _scrapeDialogDepth > 0 OrElse AnyPrimaryScraperIsBusy() Then
+        If _tvShowSaveOperation IsNot Nothing OrElse _tvShowExitRequested OrElse _scrapeStartPending OrElse _scrapeDialogDepth > 0 OrElse AnyPrimaryScraperIsBusy() Then
             ShowScrapeAlreadyRunningMessage()
             Return False
         End If
@@ -5822,6 +5847,7 @@ Public Class frmMain
     End Sub
 
     Private Sub DataGridView_Timer_Load_Movie(ByVal sender As Object, ByVal e As EventArgs) Handles tmrLoad_Movie.Tick
+        If _tvShowSaveOperation IsNot Nothing OrElse _tvShowExitRequested Then Return
         tmrWait_Movie.Stop()
         tmrLoad_Movie.Stop()
 
@@ -5829,6 +5855,7 @@ Public Class frmMain
     End Sub
 
     Private Sub DataGridView_Timer_Load_Movieset(ByVal sender As Object, ByVal e As EventArgs) Handles tmrLoad_MovieSet.Tick
+        If _tvShowSaveOperation IsNot Nothing OrElse _tvShowExitRequested Then Return
         tmrWait_MovieSet.Stop()
         tmrLoad_MovieSet.Stop()
 
@@ -5836,6 +5863,7 @@ Public Class frmMain
     End Sub
 
     Private Sub DataGridView_Timer_Load_TVEpisode(ByVal sender As Object, ByVal e As EventArgs) Handles tmrLoad_TVEpisode.Tick
+        If _tvShowSaveOperation IsNot Nothing OrElse _tvShowExitRequested Then Return
         tmrWait_TVEpisode.Stop()
         tmrLoad_TVEpisode.Stop()
 
@@ -5843,6 +5871,7 @@ Public Class frmMain
     End Sub
 
     Private Sub DataGridView_Timer_Load_TVSeason(ByVal sender As Object, ByVal e As EventArgs) Handles tmrLoad_TVSeason.Tick
+        If _tvShowSaveOperation IsNot Nothing OrElse _tvShowExitRequested Then Return
         tmrWait_TVSeason.Stop()
         tmrLoad_TVSeason.Stop()
 
@@ -5850,6 +5879,7 @@ Public Class frmMain
     End Sub
 
     Private Sub DataGridView_Timer_Load_TVShow(ByVal sender As Object, ByVal e As EventArgs) Handles tmrLoad_TVShow.Tick
+        If _tvShowSaveOperation IsNot Nothing OrElse _tvShowExitRequested Then Return
         tmrWait_TVShow.Stop()
         tmrLoad_TVShow.Stop()
 
@@ -9016,6 +9046,7 @@ Public Class frmMain
     End Sub
 
     Private Sub Edit_TVShow(ByRef DBTVShow As Database.DBElement, Optional ByVal EventType As Enums.ModuleEventType = Enums.ModuleEventType.AfterEdit_TVShow)
+        If _tvShowSaveOperation IsNot Nothing OrElse _tvShowExitRequested Then Return
         SetControlsEnabled(False)
         If DBTVShow.IsOnline OrElse FileUtils.Common.CheckOnlineStatus_TVShow(DBTVShow, True) Then
             Using dEditTVShow As New dlgEdit_TVShow
@@ -9027,23 +9058,7 @@ Public Class frmMain
                     Case DialogResult.OK
                         DBTVShow = dEditTVShow.Result
                         ModulesManager.Instance.RunGeneric(EventType, Nothing, Nothing, False, DBTVShow)
-                        tslLoading.Text = String.Concat(Master.eLang.GetString(399, "Downloading and Saving Contents into Database"), ":")
-                        Try
-                            tslLoading.Visible = True
-                            tspbLoading.Style = ProgressBarStyle.Marquee
-                            tspbLoading.Visible = True
-                            Master.DB.Save_TVShow(DBTVShow, False, True, True, True)
-                        Catch ex As System.Data.SQLite.SQLiteException
-                            logger.Error(ex, "TV show database save failed: ShowID={0}", DBTVShow.ID)
-                            Notifications.NewNotification(Notifications.Type.Error, "TV show save failed",
-                                                          "The database save did not complete. NFO or artwork files may already have been updated. Check the log for details.")
-                            Return
-                        Finally
-                            ResetScrapeProgress()
-                            If Not tspbLoading.Visible Then tslLoading.Visible = False
-                            SetControlsEnabled(True)
-                        End Try
-                        DataGridView_Row_Update_TVShow(DBTVShow.ID)
+                        SaveEditedTVShow(DBTVShow)
                     Case DialogResult.Retry
                         Dim ScrapeModifiers As New Structures.ScrapeModifiers
                         Functions.SetScrapeModifiers(ScrapeModifiers, Enums.ModifierType.All, True)
@@ -9059,6 +9074,77 @@ Public Class frmMain
             End Using
         End If
         SetControlsEnabled(True)
+    End Sub
+
+    Private Sub SaveEditedTVShow(ByVal item As Database.DBElement)
+        Dim saveItem = item
+        Dim operation As New TVShowSaveOperation(
+            Function(progress) Master.DB.Save_TVShow(saveItem, False, True, True, True, progress),
+            Function() Not (AnyPrimaryScraperIsBusy() OrElse OtherMainProgressActive() OrElse fTaskManager.IsBusy OrElse _taskManagerProgressActive))
+        SyncLock _tvShowSaveGate
+            _tvShowSaveOperation = operation
+        End SyncLock
+        _tvShowSaveTitle = item.TVShow.Title
+        _tvShowSaveID = item.ID
+        _saveToolsEnabled = mnuMainTools.Enabled
+        _saveTrayToolsEnabled = cmnuTrayTools.Enabled
+        _saveProfileEnabled = mnuMainFileProfile.Enabled
+        SetControlsEnabled(False, True)
+        scMain.Enabled = False
+        mnuMainTools.Enabled = False
+        cmnuTrayTools.Enabled = False
+        mnuMainFileProfile.Enabled = False
+        cmnuTrayExit.Enabled = True
+        tslLoading.Text = String.Concat("Waiting to save ", _tvShowSaveTitle, "...")
+        tslLoading.Visible = True
+        tspbLoading.Style = ProgressBarStyle.Marquee
+        tspbLoading.Visible = True
+        AddHandler operation.ProgressChanged, AddressOf TVShowSave_ProgressChanged
+        AddHandler operation.Completed, AddressOf TVShowSave_Completed
+        operation.Start()
+    End Sub
+
+    Private Sub TVShowSave_ProgressChanged(sender As Object, e As ComponentModel.ProgressChangedEventArgs)
+        Dim steps = DirectCast(e.UserState, Tuple(Of Integer, Integer))
+        tslLoading.Text = String.Format("Saving {0} ({1}/{2})", _tvShowSaveTitle, steps.Item1, steps.Item2)
+        tslLoading.Visible = True
+        tspbLoading.Style = ProgressBarStyle.Continuous
+        tspbLoading.Maximum = steps.Item2
+        tspbLoading.Value = steps.Item1
+        tspbLoading.Visible = True
+    End Sub
+
+    Private Sub TVShowSave_Completed(sender As Object, e As ComponentModel.RunWorkerCompletedEventArgs)
+        Try
+            If e.Error IsNot Nothing Then
+                logger.Error(e.Error, "TV show database save failed: ShowID={0}", _tvShowSaveID)
+                Notifications.NewNotification(Notifications.Type.Error, "TV show save failed",
+                                              "The database save did not complete. NFO or artwork files may already have been updated. Check the log for details.")
+            ElseIf Not _tvShowExitRequested Then
+                DataGridView_Row_Update_TVShow(DirectCast(e.Result, Database.DBElement).ID)
+                SetStatus(String.Concat("Saved ", _tvShowSaveTitle))
+            End If
+        Finally
+            SyncLock _tvShowSaveGate
+                _tvShowSaveOperation = Nothing
+                While _deferredSaveCallbacks.Count > 0
+                    Dim callback = _deferredSaveCallbacks.Dequeue()
+                    If Not _tvShowExitRequested Then TaskManager_RunCallBack(callback.mType, callback.Params)
+                End While
+            End SyncLock
+            DirectCast(sender, TVShowSaveOperation).Dispose()
+            ResetScrapeProgress()
+            If Not tspbLoading.Visible Then tslLoading.Visible = False
+            If _tvShowExitRequested Then
+                BeginInvoke(New Action(AddressOf Close))
+            Else
+                scMain.Enabled = True
+                mnuMainTools.Enabled = _saveToolsEnabled
+                cmnuTrayTools.Enabled = _saveTrayToolsEnabled
+                mnuMainFileProfile.Enabled = _saveProfileEnabled
+                SetControlsEnabled(True)
+            End If
+        End Try
     End Sub
 
     Private Sub Filter_Clear_Movie(Optional ByVal reload As Boolean = False)
@@ -10131,6 +10217,7 @@ Public Class frmMain
     End Sub
 
     Private Sub Filter_Search_Timer_Run_Movie(ByVal sender As Object, ByVal e As EventArgs) Handles tmrSearch_Movies.Tick
+        If _tvShowSaveOperation IsNot Nothing OrElse _tvShowExitRequested Then Return
         tmrSearchWait_Movies.Enabled = False
         tmrSearch_Movies.Enabled = False
         bDoingSearch_Movies = True
@@ -10177,6 +10264,7 @@ Public Class frmMain
     End Sub
 
     Private Sub Filter_Search_Timer_Run_Movieset(ByVal sender As Object, ByVal e As EventArgs) Handles tmrSearch_MovieSets.Tick
+        If _tvShowSaveOperation IsNot Nothing OrElse _tvShowExitRequested Then Return
         tmrSearchWait_MovieSets.Enabled = False
         tmrSearch_MovieSets.Enabled = False
         bDoingSearch_MovieSets = True
@@ -10207,6 +10295,7 @@ Public Class frmMain
     End Sub
 
     Private Sub Filter_Search_Timer_Run_TVShow(ByVal sender As Object, ByVal e As EventArgs) Handles tmrSearch_Shows.Tick
+        If _tvShowSaveOperation IsNot Nothing OrElse _tvShowExitRequested Then Return
         tmrSearchWait_Shows.Enabled = False
         tmrSearch_Shows.Enabled = False
         bDoingSearch_TVShows = True
@@ -16472,7 +16561,7 @@ Public Class frmMain
                 Dim Res As Results = DirectCast(e.Result, Results)
                 ShowMediaInfoWarningSummary(Res.MediaInfoWarningCount)
 
-                If Res.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso Not Res.Cancelled Then
+                If Res.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso Not Res.Cancelled AndAlso Not _closeAfterTVScrape Then
                     Scraper_Finishing_TVShow(Res.DBElement)
                 ElseIf Res.Cancelled Then
                     'Reload last partially scraped TVShow from disk to get clean informations in DB
@@ -16494,6 +16583,10 @@ Public Class frmMain
             pnlCancel.Visible = False
             SetControlsEnabled(True)
             If preview Then CompleteMetadataPreview("Show", e)
+            If _closeAfterTVScrape Then
+                _closeAfterTVScrape = False
+                BeginInvoke(New Action(AddressOf Close))
+            End If
         End Try
     End Sub
 
@@ -16985,9 +17078,10 @@ Public Class frmMain
     End Sub
 
     Private Sub TaskManager_Timer_RunTasks(ByVal sender As Object, ByVal e As EventArgs) Handles tmrRunTasks.Tick
+        If _tvShowSaveOperation IsNot Nothing OrElse _tvShowExitRequested Then Return
         tmrRunTasks.Enabled = False
         TasksDone = False
-        While TaskList.Count > 0
+        While TaskList.Count > 0 AndAlso Not _tvShowExitRequested
             GenericRunCallBack(TaskList.Item(0).mType, TaskList.Item(0).Params)
             TaskList.RemoveAt(0)
         End While
@@ -17211,6 +17305,10 @@ Public Class frmMain
     End Sub
 
     Private Sub mnuMainFileExit_Click(ByVal sender As Object, ByVal e As EventArgs) Handles mnuMainFileExit.Click, cmnuTrayExit.Click
+        If _tvShowSaveOperation IsNot Nothing OrElse bwTVScraper.IsBusy Then
+            Close()
+            Return
+        End If
         If Master.isCL Then
             'fLoading.SetLoadingMesg("Canceling ...")
             Master.fLoading.SetLoadingMesg(Master.eLang.GetString(370, "Canceling Load..."))
@@ -17289,6 +17387,12 @@ Public Class frmMain
     ''' <param name="_params"></param>
     ''' <remarks></remarks>
     Private Sub GenericRunCallBack(ByVal mType As Enums.ModuleEventType, ByRef _params As List(Of Object))
+        SyncLock _tvShowSaveGate
+            If _tvShowSaveOperation IsNot Nothing Then
+                _deferredSaveCallbacks.Enqueue(New Task With {.mType = mType, .Params = If(_params Is Nothing, Nothing, New List(Of Object)(_params))})
+                Return
+            End If
+        End SyncLock
         Select Case mType
 
             Case Enums.ModuleEventType.CommandLine
@@ -19137,6 +19241,7 @@ Public Class frmMain
     End Sub
 
     Private Sub SetControlsEnabled(ByVal isEnabled As Boolean, Optional ByVal withLists As Boolean = False, Optional ByVal withTools As Boolean = True)
+        If isEnabled AndAlso _tvShowSaveOperation IsNot Nothing Then Return
         Dim currMainTabTag = MainTab_GetCurrentTag()
         For Each i As Object In mnuMainTools.DropDownItems
             If TypeOf i Is ToolStripMenuItem Then
@@ -19437,7 +19542,7 @@ Public Class frmMain
     End Sub
 
     Private Sub cmnuTray_Opening(sender As Object, e As EventArgs) Handles cmnuTray.Opening
-        cmnuTraySettings.Enabled = Not ModulesManager.Instance.QueryAnyGenericIsBusy
+        cmnuTraySettings.Enabled = _tvShowSaveOperation Is Nothing AndAlso Not ModulesManager.Instance.QueryAnyGenericIsBusy
     End Sub
 
     Private Sub mnuMainEditSettings_Click(ByVal sender As Object, ByVal e As EventArgs) Handles mnuMainEditSettings.Click, cmnuTraySettings.Click
