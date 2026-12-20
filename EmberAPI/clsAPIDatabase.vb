@@ -4085,6 +4085,7 @@ Public Class Database
         Friend NfoLookup As Long
         Friend NfoFileChecks As Long
         Friend NfoWrites As Long
+        Friend NfoUnchanged As Integer
         Friend Artwork As Long
         Friend FileDates As Long
         Friend Sync As Long
@@ -5037,11 +5038,11 @@ Public Class Database
         If fileCount > 0 Then
             Dim sqlAndPreparation = fileTicks - timings.NfoTotal - timings.Artwork - timings.FileDates - timings.Sync
             Dim nfoPreparation = timings.NfoTotal - timings.NfoLookup - timings.NfoFileChecks - timings.NfoWrites
-            logger.Trace("TV show file-backed phases: ShowID={0}; SQL and row preparation={1:F1} ms (actor lookups={2:F1} ms); NFO={3:F1} ms (lookup={4:F1}, filesystem checks={5:F1}, writes={6:F1}, preparation={7:F1}); artwork={8:F1} ms; timestamp and date processing={9:F1} ms; sync={10:F1} ms.",
+            logger.Trace("TV show file-backed phases: ShowID={0}; SQL and row preparation={1:F1} ms (actor lookups={2:F1} ms); NFO={3:F1} ms (lookup={4:F1}, filesystem checks={5:F1}, writes={6:F1}, preparation={7:F1}); artwork={8:F1} ms; timestamp and date processing={9:F1} ms; sync={10:F1} ms; unchanged NFO destinations={11}.",
                          dbElement.ID, sqlAndPreparation * millisecondsPerTick, timings.ActorLookups * millisecondsPerTick,
                          timings.NfoTotal * millisecondsPerTick, timings.NfoLookup * millisecondsPerTick, timings.NfoFileChecks * millisecondsPerTick,
                          timings.NfoWrites * millisecondsPerTick, nfoPreparation * millisecondsPerTick, timings.Artwork * millisecondsPerTick,
-                         timings.FileDates * millisecondsPerTick, timings.Sync * millisecondsPerTick)
+                         timings.FileDates * millisecondsPerTick, timings.Sync * millisecondsPerTick, timings.NfoUnchanged)
         End If
         ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.Sync_TVShow, Nothing, Nothing, False, dbElement)
         progress?.Invoke(total, total)

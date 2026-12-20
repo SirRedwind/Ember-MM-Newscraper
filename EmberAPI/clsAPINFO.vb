@@ -1824,51 +1824,33 @@ Public Class NFO
     End Function
 
     Public Shared Function IsConformingNFO_TVEpisode(ByVal sPath As String) As Boolean
-        Dim testSer As XmlSerializer = New XmlSerializer(GetType(MediaContainers.EpisodeDetails))
-        Dim testEp As New MediaContainers.EpisodeDetails
-
         Try
-            If (Path.GetExtension(sPath) = ".nfo" OrElse Path.GetExtension(sPath) = ".info") AndAlso File.Exists(sPath) Then
+            If IsEpisodeNfoExtension(sPath) AndAlso File.Exists(sPath) Then
                 Using xmlSR As StreamReader = New StreamReader(sPath)
-                    Dim xmlStr As String = xmlSR.ReadToEnd
-                    Dim rMatches As MatchCollection = Regex.Matches(xmlStr, "<episodedetails.*?>.*?</episodedetails>", RegexOptions.IgnoreCase Or RegexOptions.Singleline Or RegexOptions.IgnorePatternWhitespace)
-                    If rMatches.Count = 1 Then
-                        Using xmlRead As StringReader = New StringReader(rMatches(0).Value)
-                            testEp = DirectCast(testSer.Deserialize(xmlRead), MediaContainers.EpisodeDetails)
-                            testSer = Nothing
-                            testEp = Nothing
-                            Return True
-                        End Using
-                    ElseIf rMatches.Count > 1 Then
-                        'read them all... if one fails, the entire nfo is non conforming
-                        For Each xmlReg As Match In rMatches
-                            Using xmlRead As StringReader = New StringReader(xmlReg.Value)
-                                testEp = DirectCast(testSer.Deserialize(xmlRead), MediaContainers.EpisodeDetails)
-                                testEp = Nothing
-                            End Using
-                        Next
-                        testSer = Nothing
-                        Return True
-                    Else
-                        testSer = Nothing
-                        If testEp IsNot Nothing Then
-                            testEp = Nothing
-                        End If
-                        Return False
-                    End If
+                    Return IsConformingEpisodeNfoContent(xmlSR.ReadToEnd())
                 End Using
-            Else
-                testSer = Nothing
-                testEp = Nothing
-                Return False
             End If
         Catch
-            If testSer IsNot Nothing Then
-                testSer = Nothing
-            End If
-            If testEp IsNot Nothing Then
-                testEp = Nothing
-            End If
+        End Try
+        Return False
+    End Function
+
+    Private Shared Function IsEpisodeNfoExtension(filePath As String) As Boolean
+        Return Path.GetExtension(filePath) = ".nfo" OrElse Path.GetExtension(filePath) = ".info"
+    End Function
+
+    Private Shared Function IsConformingEpisodeNfoContent(xml As String) As Boolean
+        Try
+            Dim matches = Regex.Matches(xml, "<episodedetails.*?>.*?</episodedetails>", RegexOptions.IgnoreCase Or RegexOptions.Singleline Or RegexOptions.IgnorePatternWhitespace)
+            If matches.Count = 0 Then Return False
+            Dim serializer As New XmlSerializer(GetType(MediaContainers.EpisodeDetails))
+            For Each entry As Match In matches
+                Using reader As New StringReader(entry.Value)
+                    serializer.Deserialize(reader)
+                End Using
+            Next
+            Return True
+        Catch
             Return False
         End Try
     End Function
@@ -2345,113 +2327,133 @@ Public Class NFO
 
     Friend Shared Sub SaveToNFO_TVEpisode(ByRef tDBElement As Database.DBElement, timings As Database.EpisodeSaveTimings)
         Try
-            If tDBElement.FilenameSpecified Then
-                'Create a clone of MediaContainer to prevent changes on database data that only needed in NFO
-                Dim tTVEpisode As MediaContainers.EpisodeDetails = CType(tDBElement.TVEpisode.CloneDeep, MediaContainers.EpisodeDetails)
+            If Not tDBElement.FilenameSpecified Then Return
 
-                Dim xmlSer As New XmlSerializer(GetType(MediaContainers.EpisodeDetails))
+            Dim fileCheckStart = If(timings Is Nothing, 0L, Stopwatch.GetTimestamp())
+            Dim nfoPaths = FileUtils.GetFilenameList.TVEpisode(tDBElement, Enums.ModifierType.EpisodeNFO)
+            If timings IsNot Nothing Then timings.NfoFileChecks += Stopwatch.GetTimestamp() - fileCheckStart
+            If nfoPaths.Count = 0 Then Return
 
-                Dim doesExist As Boolean = False
-                Dim fAtt As New FileAttributes
-                Dim fAttWritable As Boolean = True
-                Dim EpList As New List(Of MediaContainers.EpisodeDetails)
-                Dim sBuilder As New StringBuilder
+            'Build one complete payload for every configured destination, including episodes sharing the file.
+            Dim payload = BuildEpisodeNfoPayload(tDBElement, timings)
+            Dim overwrite = Master.eSettings.GeneralOverwriteNfo
+            For Each destination In nfoPaths
+                fileCheckStart = If(timings Is Nothing, 0L, Stopwatch.GetTimestamp())
+                Dim doesExist = File.Exists(destination)
+                Dim existingBytes As Byte() = Nothing
+                If doesExist Then
+                    Try
+                        existingBytes = File.ReadAllBytes(destination)
+                    Catch ex As IOException
+                        'An unavailable comparison retains the normal save path.
+                    Catch ex As UnauthorizedAccessException
+                    End Try
+                End If
 
-                Dim fileCheckStart = If(timings Is Nothing, 0L, Stopwatch.GetTimestamp())
-                Dim nfoPaths = FileUtils.GetFilenameList.TVEpisode(tDBElement, Enums.ModifierType.EpisodeNFO)
-                If timings IsNot Nothing Then timings.NfoFileChecks += Stopwatch.GetTimestamp() - fileCheckStart
-                For Each a In nfoPaths
-                    fileCheckStart = If(timings Is Nothing, 0L, Stopwatch.GetTimestamp())
-                    If Not Master.eSettings.GeneralOverwriteNfo Then
-                        RenameNonConfNFO_TVEpisode(a, False)
+                Dim recognizedExtension = IsEpisodeNfoExtension(destination)
+                If existingBytes IsNot Nothing AndAlso (overwrite OrElse recognizedExtension) AndAlso existingBytes.SequenceEqual(payload) Then
+                    If Not CBool(File.GetAttributes(destination) And FileAttributes.ReadOnly) Then
+                        tDBElement.NfoPath = destination
+                        If timings IsNot Nothing Then timings.NfoUnchanged += 1
                     End If
+                    If timings IsNot Nothing Then timings.NfoFileChecks += Stopwatch.GetTimestamp() - fileCheckStart
+                    Continue For
+                End If
 
-                    doesExist = File.Exists(a)
-                    Dim writable = Not doesExist OrElse (Not CBool(File.GetAttributes(a) And FileAttributes.ReadOnly))
-                    If Not writable AndAlso timings IsNot Nothing Then timings.NfoFileChecks += Stopwatch.GetTimestamp() - fileCheckStart
-                    If writable Then
-
-                        If doesExist Then
-                            fAtt = File.GetAttributes(a)
-                            Try
-                                File.SetAttributes(a, FileAttributes.Normal)
-                            Catch ex As Exception
-                                fAttWritable = False
-                            End Try
-                        End If
-
-                        Dim lookupStart = If(timings Is Nothing, 0L, Stopwatch.GetTimestamp())
-                        If timings IsNot Nothing Then timings.NfoFileChecks += lookupStart - fileCheckStart
-                        Using SQLCommand As SQLite.SQLiteCommand = Master.DB.MyVideosDBConn.CreateCommand()
-                            SQLCommand.CommandText = "SELECT idEpisode FROM episode WHERE idEpisode <> (?) AND idFile IN (SELECT idFile FROM files WHERE strFilename = (?)) ORDER BY Episode"
-                            Dim parID As SQLite.SQLiteParameter = SQLCommand.Parameters.Add("parID", DbType.Int64, 0, "idEpisode")
-                            Dim parFilename As SQLite.SQLiteParameter = SQLCommand.Parameters.Add("parFilename", DbType.String, 0, "strFilename")
-
-                            parID.Value = tDBElement.ID
-                            parFilename.Value = tDBElement.Filename
-
-                            Using SQLreader As SQLite.SQLiteDataReader = SQLCommand.ExecuteReader
-                                While SQLreader.Read
-                                    EpList.Add(Master.DB.Load_TVEpisode(Convert.ToInt64(SQLreader("idEpisode")), False).TVEpisode)
-                                End While
+                If doesExist AndAlso Not overwrite Then
+                    'Reuse the existing bytes for validation instead of reading the file a second time.
+                    If existingBytes Is Nothing Then
+                        RenameNonConfNFO_TVEpisode(destination, False)
+                        doesExist = File.Exists(destination)
+                    Else
+                        Dim conforming As Boolean = False
+                        If recognizedExtension Then
+                            Using existingReader As New StreamReader(New MemoryStream(existingBytes))
+                                conforming = IsConformingEpisodeNfoContent(existingReader.ReadToEnd())
                             End Using
-                            If timings IsNot Nothing Then timings.NfoLookup += Stopwatch.GetTimestamp() - lookupStart
-
-                            EpList.Add(tTVEpisode)
-
-                            Dim NS As New XmlSerializerNamespaces
-                            NS.Add(String.Empty, String.Empty)
-
-                            For Each tvEp As MediaContainers.EpisodeDetails In EpList.OrderBy(Function(s) s.Season).OrderBy(Function(e) e.Episode)
-
-                                'digit grouping symbol for Votes count
-                                If Master.eSettings.GeneralDigitGrpSymbolVotes Then
-                                    Dim nRating = tvEp.Ratings.GetDefaultRating()
-                                    If nRating IsNot Nothing AndAlso nRating.ValueSpecified AndAlso nRating.VotesSpecified AndAlso Master.eSettings.TVScraperRatingVotesWriteNode Then
-                                        Dim vote As String = Double.Parse(tvEp.Votes, Globalization.CultureInfo.InvariantCulture).ToString("N0", Globalization.CultureInfo.CurrentCulture)
-                                        If vote IsNot Nothing Then tvEp.Votes = vote
-                                    End If
-                                End If
-
-                                'removing <displayepisode> and <displayseason> if disabled
-                                If Not Master.eSettings.TVScraperUseDisplaySeasonEpisode Then
-                                    tvEp.DisplayEpisode = -1
-                                    tvEp.DisplaySeason = -1
-                                End If
-
-                                Using xmlSW As New Utf8StringWriter
-                                    xmlSer.Serialize(xmlSW, tvEp, NS)
-                                    If sBuilder.Length > 0 Then
-                                        sBuilder.Append(Environment.NewLine)
-                                        xmlSW.GetStringBuilder.Remove(0, xmlSW.GetStringBuilder.ToString.IndexOf(Environment.NewLine) + 1)
-                                    End If
-                                    sBuilder.Append(xmlSW.ToString)
-                                End Using
-                            Next
-
-                            tDBElement.NfoPath = a
-
-                            If sBuilder.Length > 0 Then
-                                Dim writeStart = If(timings Is Nothing, 0L, Stopwatch.GetTimestamp())
-                                Using fSW As New StreamWriter(a)
-                                    fSW.Write(sBuilder.ToString)
-                                End Using
-                                If timings IsNot Nothing Then timings.NfoWrites += Stopwatch.GetTimestamp() - writeStart
-                            End If
-                        End Using
-                        If doesExist And fAttWritable Then
-                            fileCheckStart = If(timings Is Nothing, 0L, Stopwatch.GetTimestamp())
-                            File.SetAttributes(a, fAtt)
-                            If timings IsNot Nothing Then timings.NfoFileChecks += Stopwatch.GetTimestamp() - fileCheckStart
+                        End If
+                        If Not conforming Then
+                            RenameToInfo(destination)
+                            doesExist = File.Exists(destination)
                         End If
                     End If
-                Next
-            End If
+                End If
+
+                Dim attributes = If(doesExist, File.GetAttributes(destination), FileAttributes.Normal)
+                If doesExist AndAlso CBool(attributes And FileAttributes.ReadOnly) Then
+                    If timings IsNot Nothing Then timings.NfoFileChecks += Stopwatch.GetTimestamp() - fileCheckStart
+                    Continue For
+                End If
+
+                Dim attributesWritable As Boolean = True
+                If doesExist Then
+                    Try
+                        File.SetAttributes(destination, FileAttributes.Normal)
+                    Catch ex As Exception
+                        attributesWritable = False
+                    End Try
+                End If
+                If timings IsNot Nothing Then timings.NfoFileChecks += Stopwatch.GetTimestamp() - fileCheckStart
+
+                tDBElement.NfoPath = destination
+                Dim writeStart = If(timings Is Nothing, 0L, Stopwatch.GetTimestamp())
+                File.WriteAllBytes(destination, payload)
+                If timings IsNot Nothing Then timings.NfoWrites += Stopwatch.GetTimestamp() - writeStart
+                If doesExist AndAlso attributesWritable Then
+                    fileCheckStart = If(timings Is Nothing, 0L, Stopwatch.GetTimestamp())
+                    File.SetAttributes(destination, attributes)
+                    If timings IsNot Nothing Then timings.NfoFileChecks += Stopwatch.GetTimestamp() - fileCheckStart
+                End If
+            Next
 
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name)
         End Try
     End Sub
+
+    Private Shared Function BuildEpisodeNfoPayload(tDBElement As Database.DBElement, timings As Database.EpisodeSaveTimings) As Byte()
+        Dim episodes As New List(Of MediaContainers.EpisodeDetails)
+        Dim lookupStart = If(timings Is Nothing, 0L, Stopwatch.GetTimestamp())
+        Using command As SQLite.SQLiteCommand = Master.DB.MyVideosDBConn.CreateCommand()
+            command.CommandText = "SELECT idEpisode FROM episode WHERE idEpisode <> (?) AND idFile IN (SELECT idFile FROM files WHERE strFilename = (?)) ORDER BY Episode"
+            command.Parameters.Add("parID", DbType.Int64, 0, "idEpisode").Value = tDBElement.ID
+            command.Parameters.Add("parFilename", DbType.String, 0, "strFilename").Value = tDBElement.Filename
+            Using reader As SQLite.SQLiteDataReader = command.ExecuteReader()
+                While reader.Read()
+                    episodes.Add(Master.DB.Load_TVEpisode(Convert.ToInt64(reader("idEpisode")), False).TVEpisode)
+                End While
+            End Using
+        End Using
+        If timings IsNot Nothing Then timings.NfoLookup += Stopwatch.GetTimestamp() - lookupStart
+
+        'Clone the incoming episode so NFO-only settings cannot modify database data.
+        episodes.Add(CType(tDBElement.TVEpisode.CloneDeep(), MediaContainers.EpisodeDetails))
+        Dim serializer As New XmlSerializer(GetType(MediaContainers.EpisodeDetails))
+        Dim namespaces As New XmlSerializerNamespaces
+        namespaces.Add(String.Empty, String.Empty)
+        Dim builder As New StringBuilder
+        For Each episode In episodes.OrderBy(Function(s) s.Season).OrderBy(Function(e) e.Episode)
+            If Master.eSettings.GeneralDigitGrpSymbolVotes Then
+                Dim rating = episode.Ratings.GetDefaultRating()
+                If rating IsNot Nothing AndAlso rating.ValueSpecified AndAlso rating.VotesSpecified AndAlso Master.eSettings.TVScraperRatingVotesWriteNode Then
+                    episode.Votes = Double.Parse(episode.Votes, Globalization.CultureInfo.InvariantCulture).ToString("N0", Globalization.CultureInfo.CurrentCulture)
+                End If
+            End If
+            If Not Master.eSettings.TVScraperUseDisplaySeasonEpisode Then
+                episode.DisplayEpisode = -1
+                episode.DisplaySeason = -1
+            End If
+            Using writer As New Utf8StringWriter
+                serializer.Serialize(writer, episode, namespaces)
+                If builder.Length > 0 Then
+                    builder.Append(Environment.NewLine)
+                    writer.GetStringBuilder.Remove(0, writer.GetStringBuilder.ToString.IndexOf(Environment.NewLine) + 1)
+                End If
+                builder.Append(writer.ToString())
+            End Using
+        Next
+        Return Encoding.UTF8.GetBytes(builder.ToString())
+    End Function
 
     Public Shared Sub SaveToNFO_TVShow(ByRef tDBElement As Database.DBElement)
         Try
