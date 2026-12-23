@@ -495,15 +495,23 @@ Public Class Images
     ''' <returns><c>String</c> path to the saved image</returns>
     ''' <remarks></remarks>
     Public Function Save_Movie(ByVal tDBElement As Database.DBElement, ByVal tImageType As Enums.ModifierType) As String
-        Return SaveMovieImage(tDBElement, tImageType, False)
+        Dim writeFailed As Boolean
+        Return SaveMovieImage(tDBElement, tImageType, False, writeFailed)
     End Function
 
     Friend Function Save_MovieArtwork(ByVal tDBElement As Database.DBElement, ByVal tImageType As Enums.ModifierType) As String
-        Return SaveMovieImage(tDBElement, tImageType, True)
+        Return Save_Movie(tDBElement, tImageType)
     End Function
 
-    Private Function SaveMovieImage(ByVal tDBElement As Database.DBElement, ByVal tImageType As Enums.ModifierType, ByVal preserveExisting As Boolean) As String
+    Friend Function Save_Movie(ByVal tDBElement As Database.DBElement, ByVal tImageType As Enums.ModifierType,
+                               ByVal forceFileCleanup As Boolean, ByRef writeFailed As Boolean) As String
+        Return SaveMovieImage(tDBElement, tImageType, forceFileCleanup, writeFailed)
+    End Function
+
+    Private Function SaveMovieImage(ByVal tDBElement As Database.DBElement, ByVal tImageType As Enums.ModifierType,
+                                    ByVal forceFileCleanup As Boolean, ByRef writeFailed As Boolean) As String
         Dim strReturn As String = String.Empty
+        writeFailed = False
 
         Dim doResize As Boolean = False
         Dim bResizeEnabled As Boolean = False
@@ -558,20 +566,24 @@ Public Class Images
                 UpdateMSfromImg(_image, intQuality)
             End If
 
-            For Each a In FileUtils.GetFilenameList.Movie(tDBElement, tImageType)
-                If preserveExisting Then
-                    If Not TrySaveArtworkFile(a) Then Continue For
-                Else
-                    SaveToFile(a)
-                End If
-                strReturn = a
-            Next
+            Dim destinations = FileUtils.GetFilenameList.Movie(tDBElement, tImageType)
+            SaveConfirmedArtworkFiles(destinations, strReturn, writeFailed)
+
+            If forceFileCleanup AndAlso Not writeFailed Then
+                Dim configured As New HashSet(Of String)(destinations.Select(Function(p) Path.GetFullPath(p)), StringComparer.OrdinalIgnoreCase)
+                Dim obsoletePaths = FileUtils.GetFilenameList.Movie(tDBElement, tImageType, True).
+                    Where(Function(p) Not configured.Contains(Path.GetFullPath(p))).ToList()
+                For Each obsolete In obsoletePaths
+                    If File.Exists(obsolete) Then Delete(obsolete)
+                Next
+            End If
 
             If tImageType = Enums.ModifierType.MainFanart AndAlso Not String.IsNullOrEmpty(strReturn) AndAlso
                 Not String.IsNullOrEmpty(Master.eSettings.MovieBackdropsPath) AndAlso Master.eSettings.MovieBackdropsAuto Then
                 FileUtils.Common.CopyFanartToBackdropsPath(strReturn, tDBElement.ContentType)
             End If
         Catch ex As Exception
+            writeFailed = True
             logger.Error(ex, New StackFrame().GetMethod().Name)
         End Try
 

@@ -3771,6 +3771,13 @@ Namespace MediaContainers
             End If
         End Sub
 
+        Private Shared Function SaveFullMovieArtwork(dbElement As Database.DBElement, artwork As Image,
+                                                     imageType As Enums.ModifierType, artType As String, forceFileCleanup As Boolean) As String
+            Dim writeFailed As Boolean
+            Dim savedPath = artwork.ImageOriginal.Save_Movie(dbElement, imageType, forceFileCleanup, writeFailed)
+            Return ConfirmedArtworkReference(savedPath, writeFailed, dbElement.ID, "movie", artType)
+        End Function
+
         Private Shared Function SaveEpisodeArtwork(dbElement As Database.DBElement, artwork As Image,
                                                    imageType As Enums.ModifierType, artType As String) As String
             Dim writeFailed As Boolean
@@ -3817,8 +3824,7 @@ Namespace MediaContainers
 
                     'Movie Banner
                     If Banner.LoadAndCache(tContentType, True) Then
-                        If ForceFileCleanup Then Images.Delete_Movie(DBElement, Enums.ModifierType.MainBanner, ForceFileCleanup)
-                        Banner.LocalFilePath = Banner.ImageOriginal.Save_Movie(DBElement, Enums.ModifierType.MainBanner)
+                        Banner.LocalFilePath = SaveFullMovieArtwork(DBElement, Banner, Enums.ModifierType.MainBanner, "banner", ForceFileCleanup)
                     Else
                         Images.Delete_Movie(DBElement, Enums.ModifierType.MainBanner, ForceFileCleanup)
                         Banner = New Image
@@ -3826,8 +3832,7 @@ Namespace MediaContainers
 
                     'Movie ClearArt
                     If ClearArt.LoadAndCache(tContentType, True) Then
-                        If ForceFileCleanup Then Images.Delete_Movie(DBElement, Enums.ModifierType.MainClearArt, ForceFileCleanup)
-                        ClearArt.LocalFilePath = ClearArt.ImageOriginal.Save_Movie(DBElement, Enums.ModifierType.MainClearArt)
+                        ClearArt.LocalFilePath = SaveFullMovieArtwork(DBElement, ClearArt, Enums.ModifierType.MainClearArt, "clearart", ForceFileCleanup)
                     Else
                         Images.Delete_Movie(DBElement, Enums.ModifierType.MainClearArt, ForceFileCleanup)
                         ClearArt = New Image
@@ -3835,8 +3840,7 @@ Namespace MediaContainers
 
                     'Movie ClearLogo
                     If ClearLogo.LoadAndCache(tContentType, True) Then
-                        If ForceFileCleanup Then Images.Delete_Movie(DBElement, Enums.ModifierType.MainClearLogo, ForceFileCleanup)
-                        ClearLogo.LocalFilePath = ClearLogo.ImageOriginal.Save_Movie(DBElement, Enums.ModifierType.MainClearLogo)
+                        ClearLogo.LocalFilePath = SaveFullMovieArtwork(DBElement, ClearLogo, Enums.ModifierType.MainClearLogo, "clearlogo", ForceFileCleanup)
                     Else
                         Images.Delete_Movie(DBElement, Enums.ModifierType.MainClearLogo, ForceFileCleanup)
                         ClearLogo = New Image
@@ -3844,8 +3848,7 @@ Namespace MediaContainers
 
                     'Movie DiscArt
                     If DiscArt.LoadAndCache(tContentType, True) Then
-                        If ForceFileCleanup Then Images.Delete_Movie(DBElement, Enums.ModifierType.MainDiscArt, ForceFileCleanup)
-                        DiscArt.LocalFilePath = DiscArt.ImageOriginal.Save_Movie(DBElement, Enums.ModifierType.MainDiscArt)
+                        DiscArt.LocalFilePath = SaveFullMovieArtwork(DBElement, DiscArt, Enums.ModifierType.MainDiscArt, "discart", ForceFileCleanup)
                     Else
                         Images.Delete_Movie(DBElement, Enums.ModifierType.MainDiscArt, ForceFileCleanup)
                         DiscArt = New Image
@@ -3871,8 +3874,7 @@ Namespace MediaContainers
 
                     'Movie Fanart
                     If Fanart.LoadAndCache(tContentType, True) Then
-                        If ForceFileCleanup Then Images.Delete_Movie(DBElement, Enums.ModifierType.MainFanart, ForceFileCleanup)
-                        Fanart.LocalFilePath = Fanart.ImageOriginal.Save_Movie(DBElement, Enums.ModifierType.MainFanart)
+                        Fanart.LocalFilePath = SaveFullMovieArtwork(DBElement, Fanart, Enums.ModifierType.MainFanart, "fanart", ForceFileCleanup)
                     Else
                         Images.Delete_Movie(DBElement, Enums.ModifierType.MainFanart, ForceFileCleanup)
                         Fanart = New Image
@@ -3880,8 +3882,7 @@ Namespace MediaContainers
 
                     'Movie Keyart
                     If Keyart.LoadAndCache(tContentType, True) Then
-                        If ForceFileCleanup Then Images.Delete_Movie(DBElement, Enums.ModifierType.MainKeyart, ForceFileCleanup)
-                        Keyart.LocalFilePath = Keyart.ImageOriginal.Save_Movie(DBElement, Enums.ModifierType.MainKeyart)
+                        Keyart.LocalFilePath = SaveFullMovieArtwork(DBElement, Keyart, Enums.ModifierType.MainKeyart, "keyart", ForceFileCleanup)
                     Else
                         Images.Delete_Movie(DBElement, Enums.ModifierType.MainKeyart, ForceFileCleanup)
                         Keyart = New Image
@@ -3889,8 +3890,7 @@ Namespace MediaContainers
 
                     'Movie Landscape
                     If Landscape.LoadAndCache(tContentType, True) Then
-                        If ForceFileCleanup Then Images.Delete_Movie(DBElement, Enums.ModifierType.MainLandscape, ForceFileCleanup)
-                        Landscape.LocalFilePath = Landscape.ImageOriginal.Save_Movie(DBElement, Enums.ModifierType.MainLandscape)
+                        Landscape.LocalFilePath = SaveFullMovieArtwork(DBElement, Landscape, Enums.ModifierType.MainLandscape, "landscape", ForceFileCleanup)
                     Else
                         Images.Delete_Movie(DBElement, Enums.ModifierType.MainLandscape, ForceFileCleanup)
                         Landscape = New Image
@@ -3898,8 +3898,7 @@ Namespace MediaContainers
 
                     'Movie Poster
                     If Poster.LoadAndCache(tContentType, True) Then
-                        If ForceFileCleanup Then Images.Delete_Movie(DBElement, Enums.ModifierType.MainPoster, ForceFileCleanup)
-                        Poster.LocalFilePath = Poster.ImageOriginal.Save_Movie(DBElement, Enums.ModifierType.MainPoster)
+                        Poster.LocalFilePath = SaveFullMovieArtwork(DBElement, Poster, Enums.ModifierType.MainPoster, "poster", ForceFileCleanup)
                     Else
                         Images.Delete_Movie(DBElement, Enums.ModifierType.MainPoster, ForceFileCleanup)
                         Poster = New Image
