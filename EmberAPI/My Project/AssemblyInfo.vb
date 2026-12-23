@@ -9,7 +9,7 @@ Imports System.Runtime.InteropServices
 ' Review the values of the assembly attributes
 
 <Assembly: AssemblyTitle("EmberAPI")> 
-<Assembly: AssemblyDescription("http://forum.xbmc.org/forumdisplay.php?fid=195")> 
+<Assembly: AssemblyDescription("https://github.com/SirRedwind/Ember-MM-Newscraper")>
 <Assembly: AssemblyCompany("Ember Media Manager")> 
 <Assembly: AssemblyProduct("EmberAPI")>
 <Assembly: AssemblyCopyright("Copyright ©  2021")>

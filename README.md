@@ -80,7 +80,7 @@ Our development principles are simple: favor focused fixes, avoid unnecessary co
 
 ## Credits and licensing
 
-Full credit belongs to the original Ember Media Manager developers, including DanCooper, m.savazzi, Cocotus, and the many contributors, translators and community members who have maintained and improved Ember over the years.
+Ember Media Manager was originally created by Jason "nul7" Schnitzler, with Nuno "Zordor" Novais and the original project contributors. DanCooper maintained the Ember 1.x codebase alongside m.savazzi, Cocotus, and the many contributors, translators and community members who have maintained and improved Ember over the years. SirRedwind maintains this independent development fork.
 
 We also recognize the independent maintainers and contributors to the related repositories listed above. Their work is a valuable part of Ember's continued history.
 

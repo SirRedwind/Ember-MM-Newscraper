@@ -30,12 +30,15 @@ MSBuild.exe 'Ember Media Manager.sln' /m:1 /nr:false /p:UseSharedCompilation=fal
 
 The standard deployable output is `EmberMM - Release - x86`. After an application build, verify the complete release layout and SHA-256 manifest, including the exact binaries exercised in tests. Keep build output, manifests and portable recovery copies out of source control.
 
+For the separate Windows x64 compatibility candidate, use the **64-bit** MSBuild executable in `MSBuild\Current\Bin\amd64\MSBuild.exe` and set `/p:Platform=x64`. Its output is `EmberMM - Release - x64`. Keep the x86 output available for rollback. The x64 build uses the version-matched MediaInfo CLI, curl DLL and legacy MediaInfo DLL in `EmberAPI/x64`, as well as the x64 FFmpeg and SQLite interop libraries. The CLI and DLL notices are included in the output.
+
 ## Isolated testing
 
 - Use a separate working directory containing a disposable Ember profile, database copy and test media. Keep the production application, database, profiles, settings, caches and media outside the test environment.
 - Put temporary fixtures, copied databases, test logs and local manifests in an ignored workspace directory such as `.tmp`. Document any environment-specific locations in `CONFIGURATION.local.md`.
 - Use a consistent database backup when reproducing production behavior. Redirect source and file paths to disposable media before exercising any operation that writes metadata, NFOs or files.
 - Exercise focused fixtures from `EmberAPI_Test/Fixtures` using the expected x86 run time. Record fixture evidence, isolated live retrieval and production observations separately.
+- For x64 compatibility, compile the architecture-aware fixtures as x64 and pass `--x64`. Use a separate full runtime and isolated profile; verify module loading, SQLite, MediaInfo, FFmpeg, settings, and persistence before a manual side-by-side application test.
 
 ## Production deployment and recovery
 

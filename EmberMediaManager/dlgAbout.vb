@@ -80,9 +80,11 @@ Public NotInheritable Class dlgAbout
         CredList.Add(New CredLine With {.Text = String.Concat("Ember Media Manager"), .Font = New Font("Microsoft Sans Serif", 24, FontStyle.Bold)})
         CredList.Add(New CredLine With {.Text = VersionNumber, .Font = New Font("Microsoft Sans Serif", 10, FontStyle.Bold)})
         CredList.Add(New CredLine With {.Text = String.Empty, .Font = New Font("Microsoft Sans Serif", 10, FontStyle.Bold)})
-        CredList.Add(New CredLine With {.Text = My.Application.Info.Description, .Font = New Font("Microsoft Sans Serif", 12, FontStyle.Bold)})
+        CredList.Add(New CredLine With {.Text = "SirRedwind's development fork on GitHub", .Font = New Font("Microsoft Sans Serif", 11, FontStyle.Bold)})
+        CredList.Add(New CredLine With {.Text = "Based on DanCooper's Ember 1.x", .Font = New Font("Microsoft Sans Serif", 10, FontStyle.Regular)})
         CredList.Add(New CredLine With {.Text = String.Empty, .Font = New Font("Microsoft Sans Serif", 10, FontStyle.Bold)})
         CredList.Add(New CredLine With {.Text = My.Application.Info.Copyright, .Font = New Font("Microsoft Sans Serif", 12, FontStyle.Bold)})
+        CredList.Add(New CredLine With {.Text = "Original project credits", .Font = New Font("Microsoft Sans Serif", 10, FontStyle.Regular)})
         CredList.Add(New CredLine With {.Text = String.Empty, .Font = New Font("Microsoft Sans Serif", 10, FontStyle.Bold)})
         Dim aStr() As String
         aStr = Master.eLang.GetString(968, "credits").Split(Environment.NewLine.ToCharArray)

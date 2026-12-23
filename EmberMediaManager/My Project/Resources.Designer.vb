@@ -601,7 +601,7 @@ Namespace My.Resources
         End Property
         
         '''<summary>
-        '''  Sucht eine lokalisierte Zeichenfolge, die http://bugs.embermediamanager.org ähnelt.
+        '''  Sucht eine lokalisierte Zeichenfolge, die https://github.com/SirRedwind/Ember-MM-Newscraper/discussions ähnelt.
         '''</summary>
         Friend ReadOnly Property urlEmberBugTracker() As String
             Get
@@ -610,7 +610,7 @@ Namespace My.Resources
         End Property
         
         '''<summary>
-        '''  Sucht eine lokalisierte Zeichenfolge, die http://www.embermediamanager.org/ ähnelt.
+        '''  Sucht eine lokalisierte Zeichenfolge, die https://github.com/SirRedwind/Ember-MM-Newscraper ähnelt.
         '''</summary>
         Friend ReadOnly Property urlEmberMediaManager() As String
             Get
@@ -691,7 +691,7 @@ Namespace My.Resources
         End Property
         
         '''<summary>
-        '''  Sucht eine lokalisierte Zeichenfolge, die https://github.com/DanCooper/Ember-MM-Newscraper/releases ähnelt.
+        '''  Sucht eine lokalisierte Zeichenfolge, die https://github.com/SirRedwind/Ember-MM-Newscraper/releases ähnelt.
         '''</summary>
         Friend ReadOnly Property urlReleaseThread() As String
             Get

@@ -129,14 +129,14 @@ static class TVShowBackgroundSave
     }
 
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
         Application.ThreadException += (sender, args) =>
         {
             Console.Error.WriteLine(args.Exception);
             Environment.Exit(1);
         };
-        Check(!Environment.Is64BitProcess, "x86 fixture");
+        Check(Environment.Is64BitProcess == args.Contains("--x64"), "requested fixture architecture");
         string root = Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "runs", Guid.NewGuid().ToString("N"))).FullName;
         Master.SettingsPath = Directory.CreateDirectory(Path.Combine(root, "profile")).FullName;
         string media = Directory.CreateDirectory(Path.Combine(root, "media")).FullName;

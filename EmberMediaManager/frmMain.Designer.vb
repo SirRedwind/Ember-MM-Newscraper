@@ -1235,7 +1235,7 @@ Partial Class frmMain
         Me.mnuMainHelpBugTracker.Image = Global.Ember_Media_Manager.My.Resources.Resources.bug
         Me.mnuMainHelpBugTracker.Name = "mnuMainHelpBugTracker"
         Me.mnuMainHelpBugTracker.Size = New System.Drawing.Size(171, 22)
-        Me.mnuMainHelpBugTracker.Text = "Bug Tracker"
+        Me.mnuMainHelpBugTracker.Text = "GitHub Discussions"
         '
         'mnuMainHelpSeparator0
         '

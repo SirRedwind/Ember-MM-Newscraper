@@ -195,7 +195,7 @@ static class MediaInfoReuse
     [STAThread]
     static void Main(string[] args)
     {
-        Check(!Environment.Is64BitProcess, "Run the fixture as x86");
+        Check(Environment.Is64BitProcess == args.Contains("--x64"), "requested fixture architecture");
         var config = new LoggingConfiguration();
         config.AddRule(NLog.LogLevel.Trace, NLog.LogLevel.Trace, new CountingTarget(), "EmberAPI.MediaInfo");
         config.AddRule(NLog.LogLevel.Error, NLog.LogLevel.Fatal, new CountingTarget(), "EmberAPI.*");

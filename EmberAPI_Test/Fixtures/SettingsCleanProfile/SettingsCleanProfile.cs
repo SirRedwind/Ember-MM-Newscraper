@@ -4,7 +4,7 @@ using System.Linq;
 using System.Xml.Serialization;
 using EmberAPI;
 
-// Run in an empty disposable working directory using the tested x86 runtime.
+// Run in an empty disposable working directory using the selected runtime.
 static class SettingsCleanProfile
 {
     static int checks;
@@ -39,9 +39,9 @@ static class SettingsCleanProfile
     }
 
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
-        Check(!Environment.Is64BitProcess, "x86 fixture");
+        Check(Environment.Is64BitProcess == args.Contains("--x64"), "requested fixture architecture");
         string root = Directory.GetCurrentDirectory();
 
         string path = Profile(root, "fresh");

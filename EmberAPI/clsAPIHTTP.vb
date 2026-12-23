@@ -500,10 +500,10 @@ Public Class HTTP
 
     Public Shared Function GetLatestVersionInfo() As String
         Try
-            Dim address As String = "https://raw.github.com/DanCooper/Ember-MM-Newscraper/master/EmberMediaManager/My%20Project/AssemblyInfo.vb"
-            Dim client As WebClient = New WebClient()
-            Dim reader As StreamReader = New StreamReader(client.OpenRead(address))
-            Return reader.ReadToEnd
+            Dim address As String = "https://raw.githubusercontent.com/SirRedwind/Ember-MM-Newscraper/fernando-development/EmberMediaManager/My%20Project/AssemblyInfo.vb"
+            Using client As New WebClient(), reader As New StreamReader(client.OpenRead(address))
+                Return reader.ReadToEnd()
+            End Using
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name)
             Return String.Empty

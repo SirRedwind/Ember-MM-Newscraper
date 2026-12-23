@@ -42,6 +42,11 @@ x86/
 !EmberAPI/x86/LIBCURL.DLL
 !EmberAPI/x86/MediaInfo-LICENSE.txt
 !EmberAPI/x86/CURL-LICENSE.txt
+!EmberAPI/x64/
+!EmberAPI/x64/MediaInfo.exe
+!EmberAPI/x64/LIBCURL.DLL
+!EmberAPI/x64/MediaInfo-LICENSE.txt
+!EmberAPI/x64/CURL-LICENSE.txt
 [Aa][Rr][Mm]/
 [Aa][Rr][Mm]64/
 bld/

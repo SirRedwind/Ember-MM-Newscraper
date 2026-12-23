@@ -108,9 +108,9 @@ static class MediaInfoPersistentCache
             return Convert.ToInt64(command.ExecuteScalar());
     }
 
-    static void Regression(string sample, bool baseline)
+    static void Regression(string sample, bool baseline, bool x64)
     {
-        Check(!Environment.Is64BitProcess, "x86 fixture");
+        Check(Environment.Is64BitProcess == x64, "requested fixture architecture");
         string root = Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "runs", Guid.NewGuid().ToString("N"))).FullName;
         string profile = Directory.CreateDirectory(Path.Combine(root, "profile")).FullName;
         string media = Path.Combine(root, "episode.mkv");
@@ -214,6 +214,6 @@ SELECT 'fixture-' || n.i, template.parser, template.stamp, @p0, '{}' FROM n CROS
     static void Main(string[] args)
     {
         if (args[0] == "--child") Child(args[1], args[2], args[3]);
-        else Regression(args[1], args[0] == "--baseline");
+        else Regression(args[1], args[0] == "--baseline", args.Contains("--x64"));
     }
 }
