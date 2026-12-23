@@ -252,6 +252,103 @@ static class TVEpisodeFileSave
         Console.WriteLine("{0} local artwork load/compare operations: median {1:F1} ms", paths.Length, timings.OrderBy(t => t).ElementAt(1));
     }
 
+    static void VerifyFailedArtworkWrites(string media, bool reproduceFailure)
+    {
+        string filename = Path.Combine(media, "artwork-failure.mkv");
+        File.WriteAllBytes(filename, new byte[0]);
+        var episode = Episode(filename, 4);
+        Master.eSettings.TVUseFrodo = false;
+        Master.eSettings.TVUseExpert = true;
+        Master.eSettings.TVEpisodePosterResize = false;
+        Master.eSettings.TVEpisodeFanartResize = false;
+        string blue = Path.Combine(media, "source-blue.jpg");
+        string green = Path.Combine(media, "source-green.jpg");
+        MakeImage(blue, Color.Blue);
+        MakeImage(green, Color.Green);
+
+        void SaveArtwork(string poster, string fanart, string source)
+        {
+            Master.eSettings.TVEpisodePosterExpert = poster;
+            Master.eSettings.TVEpisodeFanartExpert = fanart;
+            episode.ImagesContainer.Poster.LocalFilePath = source;
+            episode.ImagesContainer.Fanart.LocalFilePath = source;
+            Save(episode, false, true);
+        }
+        string PosterReference() => Master.DB.Get_ArtForItem(episode.ID, "episode", "thumb");
+        string FanartReference() => Master.DB.Get_ArtForItem(episode.ID, "episode", "fanart");
+        bool SameBytes(string path, string source) => File.ReadAllBytes(path).SequenceEqual(File.ReadAllBytes(source));
+
+        string originalPoster = Path.Combine(media, "original-poster.jpg");
+        string originalFanart = Path.Combine(media, "original-fanart.jpg");
+        string blockedPoster = Path.Combine(media, "blocked-poster.jpg");
+        string blockedFanart = Path.Combine(media, "blocked-fanart.jpg");
+        SaveArtwork("original-poster.jpg", "original-fanart.jpg", blue);
+        Check(PosterReference() == originalPoster && FanartReference() == originalFanart, "initial episode artwork references saved");
+        File.Copy(blue, blockedPoster);
+        File.Copy(blue, blockedFanart);
+        using (File.Open(blockedPoster, FileMode.Open, FileAccess.Read, FileShare.Read))
+        using (File.Open(blockedFanart, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            SaveArtwork("blocked-poster.jpg", "blocked-fanart.jpg", green);
+            Check(SameBytes(blockedPoster, blue) && SameBytes(blockedFanart, blue) &&
+                SameBytes(originalPoster, blue) && SameBytes(originalFanart, blue), "sharing violations preserve existing artwork bytes");
+            Check(PosterReference() == (reproduceFailure ? blockedPoster : originalPoster) &&
+                FanartReference() == (reproduceFailure ? blockedFanart : originalFanart), "failed writes retain the previously confirmed references");
+        }
+        if (reproduceFailure) return;
+
+        string alternatePoster = Path.Combine(media, "alternate-poster.jpg");
+        string alternateFanart = Path.Combine(media, "alternate-fanart.jpg");
+        using (File.Open(blockedPoster, FileMode.Open, FileAccess.Read, FileShare.Read))
+        using (File.Open(blockedFanart, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            SaveArtwork("alternate-poster.jpg,blocked-poster.jpg", "alternate-fanart.jpg,blocked-fanart.jpg", green);
+            Check(PosterReference() == alternatePoster && FanartReference() == alternateFanart, "last successful configured destinations are referenced");
+            Check(SameBytes(alternatePoster, green) && SameBytes(alternateFanart, green) &&
+                SameBytes(blockedPoster, blue) && SameBytes(blockedFanart, blue), "successful alternate and blocked destination bytes preserved");
+        }
+        string directory = Path.Combine(media, "directory.jpg");
+        Directory.CreateDirectory(directory);
+        SaveArtwork("directory.jpg", "directory.jpg", blue);
+        Check(Directory.Exists(directory) && PosterReference() == alternatePoster && FanartReference() == alternateFanart, "unwritable destination does not replace references");
+        File.SetAttributes(blockedPoster, FileAttributes.ReadOnly);
+        File.SetAttributes(blockedFanart, FileAttributes.ReadOnly);
+        try
+        {
+            SaveArtwork("blocked-poster.jpg", "blocked-fanart.jpg", green);
+            Check(SameBytes(blockedPoster, blue) && SameBytes(blockedFanart, blue) &&
+                PosterReference() == alternatePoster && FanartReference() == alternateFanart, "read-only changed destinations preserve files and references");
+        }
+        finally
+        {
+            File.SetAttributes(blockedPoster, FileAttributes.Normal);
+            File.SetAttributes(blockedFanart, FileAttributes.Normal);
+        }
+        SaveArtwork("blocked-poster.jpg", "blocked-fanart.jpg", green);
+        Check(PosterReference() == blockedPoster && FanartReference() == blockedFanart &&
+            SameBytes(blockedPoster, green) && SameBytes(blockedFanart, green), "successful retries update both references");
+        using (File.Open(blockedPoster, FileMode.Open, FileAccess.Read, FileShare.Read))
+        using (File.Open(blockedFanart, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            SaveArtwork("blocked-poster.jpg", "blocked-fanart.jpg", blue);
+            Check(PosterReference() == blockedPoster && FanartReference() == blockedFanart &&
+                SameBytes(blockedPoster, green) && SameBytes(blockedFanart, green), "locked referenced artwork remains intact");
+        }
+        string newFilename = Path.Combine(media, "new-artwork-failure.mkv");
+        File.WriteAllBytes(newFilename, new byte[0]);
+        var newEpisode = Episode(newFilename, 5);
+        Master.eSettings.TVEpisodePosterExpert = "directory.jpg";
+        Master.eSettings.TVEpisodeFanartExpert = "directory.jpg";
+        newEpisode.ImagesContainer.Poster.LocalFilePath = blue;
+        newEpisode.ImagesContainer.Fanart.LocalFilePath = blue;
+        Save(newEpisode, false, true);
+        Check(newEpisode.IDSpecified && Master.DB.Get_ArtForItem(newEpisode.ID, "episode", "thumb") == "" &&
+            Master.DB.Get_ArtForItem(newEpisode.ID, "episode", "fanart") == "", "new episode with failed destinations stores no unconfirmed references");
+        SaveArtwork("", "", blue);
+        Check(PosterReference() == "" && FanartReference() == "", "disabled artwork destinations retain prior clearing behavior");
+        Check(!Directory.GetFiles(media, "*.tmp").Any(), "no staged artwork files remain");
+    }
+
     static void VerifyWholeShow(string root, bool baseline)
     {
         string media = Directory.CreateDirectory(Path.Combine(root, "whole-show")).FullName;
@@ -326,10 +423,17 @@ static class TVEpisodeFileSave
                 command.Parameters.AddWithValue("@path", media);
                 command.ExecuteNonQuery();
             }
+            if (args.Contains("--artwork-write-baseline"))
+            {
+                VerifyFailedArtworkWrites(media, true);
+                Console.WriteLine("Baseline reproduced unconfirmed episode artwork references ({0} assertions).", checks);
+                return;
+            }
             VerifyNfo(media, baseline);
             VerifyArtwork(media, baseline);
             VerifyLargeArtworkRead(root);
             VerifyWholeShow(root, baseline);
+            if (!baseline) VerifyFailedArtworkWrites(media, false);
             using (var command = new SQLiteCommand("PRAGMA quick_check", Master.DB.MyVideosDBConn))
                 Check((string)command.ExecuteScalar() == "ok", "database integrity preserved");
             Console.WriteLine("{0}: passed {1} episode file save assertions.", baseline ? "Baseline" : "Corrected", checks);

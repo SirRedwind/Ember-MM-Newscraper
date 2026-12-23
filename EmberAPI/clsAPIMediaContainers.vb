@@ -3771,6 +3771,16 @@ Namespace MediaContainers
             End If
         End Sub
 
+        Private Shared Function SaveEpisodeArtwork(dbElement As Database.DBElement, artwork As Image,
+                                                   imageType As Enums.ModifierType, artType As String) As String
+            Dim writeFailed As Boolean
+            Dim savedPath = artwork.ImageOriginal.Save_TVEpisode(dbElement, imageType, writeFailed)
+            If writeFailed AndAlso String.IsNullOrEmpty(savedPath) AndAlso dbElement.IDSpecified Then
+                Return Master.DB.Get_ArtForItem(dbElement.ID, "episode", artType)
+            End If
+            Return savedPath
+        End Function
+
         Public Sub SaveAllImages(ByRef DBElement As Database.DBElement, ByVal ForceFileCleanup As Boolean)
             If Not DBElement.FilenameSpecified AndAlso (DBElement.ContentType = Enums.ContentType.Movie OrElse DBElement.ContentType = Enums.ContentType.TVEpisode) Then Return
 
@@ -3947,7 +3957,7 @@ Namespace MediaContainers
 
                     'Episode Fanart
                     If Fanart.LoadAndCache(tContentType, True) Then
-                        Fanart.LocalFilePath = Fanart.ImageOriginal.Save_TVEpisode(DBElement, Enums.ModifierType.EpisodeFanart)
+                        Fanart.LocalFilePath = SaveEpisodeArtwork(DBElement, Fanart, Enums.ModifierType.EpisodeFanart, "fanart")
                     Else
                         Images.Delete_TVEpisode(DBElement, Enums.ModifierType.EpisodeFanart)
                         Fanart = New Image
@@ -3955,7 +3965,7 @@ Namespace MediaContainers
 
                     'Episode Poster
                     If Poster.LoadAndCache(tContentType, True) Then
-                        Poster.LocalFilePath = Poster.ImageOriginal.Save_TVEpisode(DBElement, Enums.ModifierType.EpisodePoster)
+                        Poster.LocalFilePath = SaveEpisodeArtwork(DBElement, Poster, Enums.ModifierType.EpisodePoster, "thumb")
                     Else
                         Images.Delete_TVEpisode(DBElement, Enums.ModifierType.EpisodePoster)
                         Poster = New Image

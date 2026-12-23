@@ -468,22 +468,25 @@ Public Class Images
     End Sub
 
     Private Sub SaveArtworkFileIfChanged(ByVal path As String)
+        If Not ArtworkFileMatches(path) Then SaveToFile(path)
+    End Sub
+
+    Private Function ArtworkFileMatches(ByVal path As String) As Boolean
         If HasMemoryStream Then
             Try
                 'Check length and compare bytes using the same open file handle.
                 Using reader As New BinaryReader(File.OpenRead(path))
                     If reader.BaseStream.Length = _ms.Length AndAlso
                         reader.ReadBytes(CInt(_ms.Length)).SequenceEqual(_ms.ToArray()) AndAlso
-                        reader.BaseStream.ReadByte() = -1 Then Return
+                        reader.BaseStream.ReadByte() = -1 Then Return True
                 End Using
             Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse
                 TypeOf ex Is ArgumentException OrElse TypeOf ex Is NotSupportedException OrElse TypeOf ex Is System.Security.SecurityException
                 'An unavailable comparison retains the normal save path and its error handling.
             End Try
         End If
-
-        SaveToFile(path)
-    End Sub
+        Return False
+    End Function
     ''' <summary>
     ''' Save the image as a Movie image
     ''' </summary>
@@ -557,7 +560,7 @@ Public Class Images
 
             For Each a In FileUtils.GetFilenameList.Movie(tDBElement, tImageType)
                 If preserveExisting Then
-                    If Not TrySaveMovieArtworkFile(a) Then Continue For
+                    If Not TrySaveArtworkFile(a) Then Continue For
                 Else
                     SaveToFile(a)
                 End If
@@ -576,12 +579,12 @@ Public Class Images
         Return strReturn
     End Function
 
-    Private Function TrySaveMovieArtworkFile(ByVal destination As String) As Boolean
+    Private Function TrySaveArtworkFile(ByVal destination As String) As Boolean
         Dim temporaryPath As String = Nothing
         Dim ownsTemporaryFile As Boolean = False
         Try
             If _ms.Length = 0 OrElse destination.Length > 260 Then
-                logger.Warn("[MovieArtwork] Artwork write skipped (empty image or excessive path length).")
+                logger.Warn("[Artwork] Artwork write skipped (empty image or excessive path length).")
                 Return False
             End If
 
@@ -602,14 +605,14 @@ Public Class Images
             ownsTemporaryFile = False
             Return True
         Catch ex As Exception
-            logger.Warn("[MovieArtwork] Artwork write failed ({0}).", ex.GetBaseException().GetType().Name)
+            logger.Warn("[Artwork] Artwork write failed ({0}).", ex.GetBaseException().GetType().Name)
             Return False
         Finally
             If ownsTemporaryFile Then
                 Try
                     File.Delete(temporaryPath)
                 Catch ex As Exception
-                    logger.Warn("[MovieArtwork] Temporary artwork cleanup failed ({0}).", ex.GetBaseException().GetType().Name)
+                    logger.Warn("[Artwork] Temporary artwork cleanup failed ({0}).", ex.GetBaseException().GetType().Name)
                 End Try
             End If
         End Try
@@ -745,7 +748,13 @@ Public Class Images
     ''' <returns><c>String</c> path to the saved image</returns>
     ''' <remarks></remarks>
     Public Function Save_TVEpisode(ByVal tDBElement As Database.DBElement, ByVal tImageType As Enums.ModifierType) As String
+        Dim writeFailed As Boolean
+        Return Save_TVEpisode(tDBElement, tImageType, writeFailed)
+    End Function
+
+    Friend Function Save_TVEpisode(ByVal tDBElement As Database.DBElement, ByVal tImageType As Enums.ModifierType, ByRef writeFailed As Boolean) As String
         Dim strReturn As String = String.Empty
+        writeFailed = False
 
         Dim doResize As Boolean = False
         Dim bResizeEnabled As Boolean = False
@@ -781,10 +790,14 @@ Public Class Images
             End If
 
             For Each a In FileUtils.GetFilenameList.TVEpisode(tDBElement, tImageType)
-                SaveArtworkFileIfChanged(a)
-                strReturn = a
+                If ArtworkFileMatches(a) OrElse TrySaveArtworkFile(a) Then
+                    strReturn = a
+                Else
+                    writeFailed = True
+                End If
             Next
         Catch ex As Exception
+            writeFailed = True
             logger.Error(ex, New StackFrame().GetMethod().Name)
         End Try
 
