@@ -4,7 +4,7 @@
 
 ## Download Ember Media Manager
 
-**[Download the Windows x86 portable pre-release](https://github.com/SirRedwind/Ember-MM-Newscraper/releases/tag/v1.12.0-sirredwind.1)** — version 1.12.0, requiring .NET Framework 4.8. The release page includes the application ZIP, SHA-256 checksum, release notes, and corresponding source information. See [all releases](https://github.com/SirRedwind/Ember-MM-Newscraper/releases) for the release history and [GitHub Discussions](https://github.com/SirRedwind/Ember-MM-Newscraper/discussions) for development updates and user feedback.
+**[Download the Windows x64 or x86 portable pre-release](https://github.com/SirRedwind/Ember-MM-Newscraper/releases/tag/v1.12.1-sirredwind.1)** — version 1.12.1, requiring .NET Framework 4.8. The release page includes a separate application ZIP and SHA-256 checksum for each architecture, release notes and corresponding source information. See [all releases](https://github.com/SirRedwind/Ember-MM-Newscraper/releases) for the release history and [GitHub Discussions](https://github.com/SirRedwind/Ember-MM-Newscraper/discussions) for development updates and user feedback.
 
 ## About this project
 
@@ -23,12 +23,12 @@ This is an independent maintenance effort, not an official release from the orig
 - Improve artwork selection, image caching, progress reporting and cancellation.
 - Preserve existing movie and TV libraries, NFO files, user settings and established workflows.
 - Modernize dependencies carefully, with compatibility checks and regression testing.
-- Evaluate native x64 support while maintaining a reliable x86 build.
+- Maintain supported Windows x64 and x86 builds with targeted compatibility testing.
 - Review improvements from related projects, preserving attribution and applicable licensing.
 
 ## Current development status
 
-The current development line is **1.11.2**, built for Windows x86 using .NET Framework 4.8. Work is maintained on the `fernando-development` branch of this fork.
+The current development line is **1.12.1**, built for Windows x64 and x86 using .NET Framework 4.8. Work is maintained on the `fernando-development` branch of this fork. The new x64 build has been tested side by side with the earlier x86 installation, including real library use.
 
 Recent local improvements include:
 

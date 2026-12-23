@@ -1,6 +1,6 @@
 # Development configuration
 
-Ember Media Manager 1.12.0 is maintained on the `fernando-development` branch of the SirRedwind fork. The validated application target is Windows x86 and .NET Framework 4.8.
+Ember Media Manager 1.12.1 is maintained on the `fernando-development` branch of the SirRedwind fork. The application targets Windows x86 and x64 using .NET Framework 4.8. The x64 build has passed side-by-side library acceptance and the x86 build remains supported.
 
 ## Development environment
 
@@ -30,7 +30,7 @@ MSBuild.exe 'Ember Media Manager.sln' /m:1 /nr:false /p:UseSharedCompilation=fal
 
 The standard deployable output is `EmberMM - Release - x86`. After an application build, verify the complete release layout and SHA-256 manifest, including the exact binaries exercised in tests. Keep build output, manifests and portable recovery copies out of source control.
 
-For the separate Windows x64 compatibility candidate, use the **64-bit** MSBuild executable in `MSBuild\Current\Bin\amd64\MSBuild.exe` and set `/p:Platform=x64`. Its output is `EmberMM - Release - x64`. Keep the x86 output available for rollback. The x64 build uses the version-matched MediaInfo CLI, curl DLL and legacy MediaInfo DLL in `EmberAPI/x64`, as well as the x64 FFmpeg and SQLite interop libraries. The CLI and DLL notices are included in the output.
+For the Windows x64 build, use the **64-bit** MSBuild executable in `MSBuild\Current\Bin\amd64\MSBuild.exe` and set `/p:Platform=x64`. Its output is `EmberMM - Release - x64`. Keep the x86 output available for rollback. The x64 build uses the version-matched MediaInfo CLI, curl DLL and legacy MediaInfo DLL in `EmberAPI/x64`, as well as the x64 FFmpeg and SQLite interop libraries. The CLI and DLL notices are included in the output.
 
 ## Isolated testing
 
