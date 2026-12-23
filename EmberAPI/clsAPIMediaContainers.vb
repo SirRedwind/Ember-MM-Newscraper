@@ -3775,10 +3775,7 @@ Namespace MediaContainers
                                                    imageType As Enums.ModifierType, artType As String) As String
             Dim writeFailed As Boolean
             Dim savedPath = artwork.ImageOriginal.Save_TVEpisode(dbElement, imageType, writeFailed)
-            If writeFailed AndAlso String.IsNullOrEmpty(savedPath) AndAlso dbElement.IDSpecified Then
-                Return Master.DB.Get_ArtForItem(dbElement.ID, "episode", artType)
-            End If
-            Return savedPath
+            Return ConfirmedArtworkReference(savedPath, writeFailed, dbElement.ID, "episode", artType)
         End Function
 
         Private Shared Function SaveSeasonArtwork(dbElement As Database.DBElement, artwork As Image,
@@ -3788,8 +3785,20 @@ Namespace MediaContainers
             Dim savedPath = If(dbElement.TVSeason.IsAllSeasons,
                                artwork.ImageOriginal.Save_TVAllSeasons(dbElement, allSeasonsType, writeFailed),
                                artwork.ImageOriginal.Save_TVSeason(dbElement, seasonType, writeFailed))
-            If writeFailed AndAlso String.IsNullOrEmpty(savedPath) AndAlso existingSeasonID >= 0 Then
-                Return Master.DB.Get_ArtForItem(existingSeasonID, "season", artType)
+            Return ConfirmedArtworkReference(savedPath, writeFailed, existingSeasonID, "season", artType)
+        End Function
+
+        Private Shared Function SaveShowArtwork(dbElement As Database.DBElement, artwork As Image,
+                                                 imageType As Enums.ModifierType, artType As String) As String
+            Dim writeFailed As Boolean
+            Dim savedPath = artwork.ImageOriginal.Save_TVShow(dbElement, imageType, writeFailed)
+            Return ConfirmedArtworkReference(savedPath, writeFailed, dbElement.ID, "tvshow", artType)
+        End Function
+
+        Private Shared Function ConfirmedArtworkReference(savedPath As String, writeFailed As Boolean, existingID As Long,
+                                                          mediaType As String, artType As String) As String
+            If writeFailed AndAlso String.IsNullOrEmpty(savedPath) AndAlso existingID <> -1 Then
+                Return Master.DB.Get_ArtForItem(existingID, mediaType, artType)
             End If
             Return savedPath
         End Function
@@ -4046,7 +4055,7 @@ Namespace MediaContainers
 
                     'Show Banner
                     If Banner.LoadAndCache(tContentType, True) Then
-                        Banner.LocalFilePath = Banner.ImageOriginal.Save_TVShow(DBElement, Enums.ModifierType.MainBanner)
+                        Banner.LocalFilePath = SaveShowArtwork(DBElement, Banner, Enums.ModifierType.MainBanner, "banner")
                     Else
                         Images.Delete_TVShow(DBElement, Enums.ModifierType.MainBanner)
                         Banner = New Image
@@ -4054,7 +4063,7 @@ Namespace MediaContainers
 
                     'Show CharacterArt
                     If CharacterArt.LoadAndCache(tContentType, True) Then
-                        CharacterArt.LocalFilePath = CharacterArt.ImageOriginal.Save_TVShow(DBElement, Enums.ModifierType.MainCharacterArt)
+                        CharacterArt.LocalFilePath = SaveShowArtwork(DBElement, CharacterArt, Enums.ModifierType.MainCharacterArt, "characterart")
                     Else
                         Images.Delete_TVShow(DBElement, Enums.ModifierType.MainCharacterArt)
                         CharacterArt = New Image
@@ -4062,7 +4071,7 @@ Namespace MediaContainers
 
                     'Show ClearArt
                     If ClearArt.LoadAndCache(tContentType, True) Then
-                        ClearArt.LocalFilePath = ClearArt.ImageOriginal.Save_TVShow(DBElement, Enums.ModifierType.MainClearArt)
+                        ClearArt.LocalFilePath = SaveShowArtwork(DBElement, ClearArt, Enums.ModifierType.MainClearArt, "clearart")
                     Else
                         Images.Delete_TVShow(DBElement, Enums.ModifierType.MainClearArt)
                         ClearArt = New Image
@@ -4070,7 +4079,7 @@ Namespace MediaContainers
 
                     'Show ClearLogo
                     If ClearLogo.LoadAndCache(tContentType, True) Then
-                        ClearLogo.LocalFilePath = ClearLogo.ImageOriginal.Save_TVShow(DBElement, Enums.ModifierType.MainClearLogo)
+                        ClearLogo.LocalFilePath = SaveShowArtwork(DBElement, ClearLogo, Enums.ModifierType.MainClearLogo, "clearlogo")
                     Else
                         Images.Delete_TVShow(DBElement, Enums.ModifierType.MainClearLogo)
                         ClearLogo = New Image
@@ -4087,7 +4096,7 @@ Namespace MediaContainers
 
                     'Show Fanart
                     If Fanart.LoadAndCache(tContentType, True) Then
-                        Fanart.LocalFilePath = Fanart.ImageOriginal.Save_TVShow(DBElement, Enums.ModifierType.MainFanart)
+                        Fanart.LocalFilePath = SaveShowArtwork(DBElement, Fanart, Enums.ModifierType.MainFanart, "fanart")
                     Else
                         Images.Delete_TVShow(DBElement, Enums.ModifierType.MainFanart)
                         Fanart = New Image
@@ -4095,7 +4104,7 @@ Namespace MediaContainers
 
                     'Show Keyart
                     If Keyart.LoadAndCache(tContentType, True) Then
-                        Keyart.LocalFilePath = Keyart.ImageOriginal.Save_TVShow(DBElement, Enums.ModifierType.MainKeyart)
+                        Keyart.LocalFilePath = SaveShowArtwork(DBElement, Keyart, Enums.ModifierType.MainKeyart, "keyart")
                     Else
                         Images.Delete_TVShow(DBElement, Enums.ModifierType.MainKeyart)
                         Keyart = New Image
@@ -4103,7 +4112,7 @@ Namespace MediaContainers
 
                     'Show Landscape
                     If Landscape.LoadAndCache(tContentType, True) Then
-                        Landscape.LocalFilePath = Landscape.ImageOriginal.Save_TVShow(DBElement, Enums.ModifierType.MainLandscape)
+                        Landscape.LocalFilePath = SaveShowArtwork(DBElement, Landscape, Enums.ModifierType.MainLandscape, "landscape")
                     Else
                         Images.Delete_TVShow(DBElement, Enums.ModifierType.MainLandscape)
                         Landscape = New Image
@@ -4111,7 +4120,7 @@ Namespace MediaContainers
 
                     'Show Poster
                     If Poster.LoadAndCache(tContentType, True) Then
-                        Poster.LocalFilePath = Poster.ImageOriginal.Save_TVShow(DBElement, Enums.ModifierType.MainPoster)
+                        Poster.LocalFilePath = SaveShowArtwork(DBElement, Poster, Enums.ModifierType.MainPoster, "poster")
                     Else
                         Images.Delete_TVShow(DBElement, Enums.ModifierType.MainPoster)
                         Poster = New Image

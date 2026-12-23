@@ -883,7 +883,13 @@ Public Class Images
     ''' <returns><c>String</c> path to the saved image</returns>
     ''' <remarks></remarks>
     Public Function Save_TVShow(ByVal tDBElement As Database.DBElement, ByVal tImageType As Enums.ModifierType) As String
+        Dim writeFailed As Boolean
+        Return Save_TVShow(tDBElement, tImageType, writeFailed)
+    End Function
+
+    Friend Function Save_TVShow(ByVal tDBElement As Database.DBElement, ByVal tImageType As Enums.ModifierType, ByRef writeFailed As Boolean) As String
         Dim strReturn As String = String.Empty
+        writeFailed = False
 
         Dim doResize As Boolean = False
         Dim bResizeEnabled As Boolean = False
@@ -933,11 +939,9 @@ Public Class Images
                 UpdateMSfromImg(_image, intQuality)
             End If
 
-            For Each a In FileUtils.GetFilenameList.TVShow(tDBElement, tImageType)
-                SaveToFile(a)
-                strReturn = a
-            Next
+            SaveConfirmedArtworkFiles(FileUtils.GetFilenameList.TVShow(tDBElement, tImageType), strReturn, writeFailed)
         Catch ex As Exception
+            writeFailed = True
             logger.Error(ex, New StackFrame().GetMethod().Name)
         End Try
 
