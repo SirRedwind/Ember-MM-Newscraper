@@ -7,7 +7,7 @@ using System.Linq;
 using EmberAPI;
 using EmberAPI.MediaContainers;
 
-// Run from an empty disposable working directory with an isolated x86 runtime.
+// Run from an empty disposable working directory with an isolated runtime.
 // --baseline reproduces the original stale-target database reference.
 static class MovieArtworkPersistence
 {
@@ -59,7 +59,7 @@ static class MovieArtworkPersistence
     static void Main(string[] args)
     {
         bool baseline = args.Contains("--baseline");
-        Check(!Environment.Is64BitProcess, "x86 fixture");
+        Check(Environment.Is64BitProcess == args.Contains("--x64"), "requested fixture architecture");
         string root = Directory.GetCurrentDirectory();
         Master.SettingsPath = Path.Combine(root, "Profiles", "Default");
         Directory.CreateDirectory(Master.SettingsPath);

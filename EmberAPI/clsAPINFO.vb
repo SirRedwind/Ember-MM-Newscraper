@@ -2339,16 +2339,14 @@ Public Class NFO
             Dim overwrite = Master.eSettings.GeneralOverwriteNfo
             For Each destination In nfoPaths
                 fileCheckStart = If(timings Is Nothing, 0L, Stopwatch.GetTimestamp())
-                Dim doesExist = File.Exists(destination)
                 Dim existingBytes As Byte() = Nothing
-                If doesExist Then
-                    Try
-                        existingBytes = File.ReadAllBytes(destination)
-                    Catch ex As IOException
-                        'An unavailable comparison retains the normal save path.
-                    Catch ex As UnauthorizedAccessException
-                    End Try
-                End If
+                Try
+                    existingBytes = File.ReadAllBytes(destination)
+                Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse
+                    TypeOf ex Is ArgumentException OrElse TypeOf ex Is NotSupportedException OrElse TypeOf ex Is System.Security.SecurityException
+                    'An unavailable comparison retains the normal save path.
+                End Try
+                Dim doesExist = existingBytes IsNot Nothing OrElse File.Exists(destination)
 
                 Dim recognizedExtension = IsEpisodeNfoExtension(destination)
                 If existingBytes IsNot Nothing AndAlso (overwrite OrElse recognizedExtension) AndAlso existingBytes.SequenceEqual(payload) Then

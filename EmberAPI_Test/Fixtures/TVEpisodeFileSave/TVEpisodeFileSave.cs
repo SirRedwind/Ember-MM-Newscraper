@@ -6,6 +6,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using EmberAPI;
@@ -175,6 +176,21 @@ static class TVEpisodeFileSave
         Check(File.ReadAllBytes(poster[1]).SequenceEqual(expected[poster[1]]), "changed equal-length poster replaced");
         Check(File.ReadAllBytes(fanart[1]).SequenceEqual(expected[fanart[1]]), "missing fanart recreated");
         Check(Unchanged(poster.Take(1).Concat(fanart.Take(1)).Concat(new[] { actorThumb })) == (baseline ? 0 : 3), "unchanged artwork siblings retained when other destinations change");
+        File.WriteAllBytes(poster[1], expected[poster[1]].Concat(new byte[] { 0 }).ToArray());
+        episode.ImagesContainer.Poster.LocalFilePath = poster[0];
+        Save(episode, false, true);
+        Check(File.ReadAllBytes(poster[1]).SequenceEqual(expected[poster[1]]), "longer artwork destination replaced");
+        SetOld(new[] { poster[1] });
+        File.SetAttributes(poster[1], FileAttributes.ReadOnly);
+        try
+        {
+            episode.ImagesContainer.Poster.LocalFilePath = poster[0];
+            Save(episode, false, true);
+            Check(File.ReadAllBytes(poster[1]).SequenceEqual(expected[poster[1]]) &&
+                Unchanged(new[] { poster[1] }) == 1 && (File.GetAttributes(poster[1]) & FileAttributes.ReadOnly) != 0,
+                "identical read-only artwork remains intact");
+        }
+        finally { File.SetAttributes(poster[1], FileAttributes.Normal); }
         Master.eSettings.TVEpisodePosterResize = true;
         Master.eSettings.TVEpisodePosterWidth = 32;
         Master.eSettings.TVEpisodePosterHeight = 32;
@@ -182,6 +198,58 @@ static class TVEpisodeFileSave
         Save(episode, false, true);
         using (var image = System.Drawing.Image.FromFile(poster[1])) Check(image.Width == 32 && image.Height == 32, "configured artwork resize preserved");
         Check(File.ReadAllBytes(poster[0]).SequenceEqual(File.ReadAllBytes(poster[1])), "resized bytes saved to both configured destinations");
+    }
+
+    static void VerifyLargeArtworkRead(string root)
+    {
+        string source = Path.Combine(root, "large-artwork.bmp");
+        string copy = Path.Combine(root, "large-artwork-copy.bmp");
+        using (var bitmap = new Bitmap(640, 480)) bitmap.Save(source, ImageFormat.Bmp);
+        byte[] expected = File.ReadAllBytes(source);
+        Check(expected.Length > 81920, "artwork fixture spans multiple stream buffers");
+        var image = new Images();
+        image.LoadFromFile(source, false);
+        image.SaveToFile(copy);
+        Check(File.ReadAllBytes(copy).SequenceEqual(expected), "large artwork loaded and saved without changing bytes");
+        image.LoadFromFile(source, true);
+        Check(image.Image.Width == 640 && image.Image.Height == 480, "large artwork bitmap decodes");
+        string empty = Path.Combine(root, "empty-artwork.bmp");
+        File.WriteAllBytes(empty, new byte[0]);
+        image.LoadFromFile(empty, false);
+        Check(!image.HasMemoryStream && image.Image == null, "empty file clears artwork");
+        image.LoadFromFile(source, false);
+        image.LoadFromFile(Path.Combine(root, "missing-artwork.bmp"), false);
+        Check(!image.HasMemoryStream && image.Image == null, "missing file clears artwork");
+        image.Clear();
+    }
+
+    static void BenchmarkArtwork()
+    {
+        string root = Directory.CreateDirectory(Path.Combine(Functions.AppPath(), "runs", Guid.NewGuid().ToString("N"))).FullName;
+        string source = Path.Combine(root, "poster.bmp");
+        using (var bitmap = new Bitmap(320, 240)) bitmap.Save(source, ImageFormat.Bmp);
+        var paths = Enumerable.Range(0, 219).Select(i => Path.Combine(root, "artwork-" + i + ".bmp")).ToArray();
+        foreach (var path in paths) File.Copy(source, path);
+        SetOld(paths);
+        var compare = typeof(Images).GetMethod("SaveArtworkFileIfChanged", BindingFlags.Instance | BindingFlags.NonPublic);
+        var timings = new List<double>();
+        for (int pass = 0; pass < 3; pass++)
+        {
+            var timer = Stopwatch.StartNew();
+            foreach (var path in paths)
+            {
+                var image = new Images();
+                image.LoadFromFile(source, false);
+                compare.Invoke(image, new object[] { path });
+                image.Clear();
+            }
+            timer.Stop();
+            timings.Add(timer.Elapsed.TotalMilliseconds);
+        }
+        byte[] expected = File.ReadAllBytes(source);
+        Check(paths.All(path => File.ReadAllBytes(path).SequenceEqual(expected)), "benchmark retains identical artwork bytes");
+        Check(Unchanged(paths) == paths.Length, "benchmark does not rewrite unchanged artwork");
+        Console.WriteLine("{0} local artwork load/compare operations: median {1:F1} ms", paths.Length, timings.OrderBy(t => t).ElementAt(1));
     }
 
     static void VerifyWholeShow(string root, bool baseline)
@@ -236,6 +304,11 @@ static class TVEpisodeFileSave
     {
         bool baseline = args.Contains("--baseline");
         Check(Environment.Is64BitProcess == args.Contains("--x64"), "requested fixture architecture");
+        if (args.Contains("--artwork-benchmark"))
+        {
+            BenchmarkArtwork();
+            return;
+        }
         string root = Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "runs", Guid.NewGuid().ToString("N"))).FullName;
         Master.SettingsPath = Directory.CreateDirectory(Path.Combine(root, "profile")).FullName;
         string media = Directory.CreateDirectory(Path.Combine(root, "media")).FullName;
@@ -255,6 +328,7 @@ static class TVEpisodeFileSave
             }
             VerifyNfo(media, baseline);
             VerifyArtwork(media, baseline);
+            VerifyLargeArtworkRead(root);
             VerifyWholeShow(root, baseline);
             using (var command = new SQLiteCommand("PRAGMA quick_check", Master.DB.MyVideosDBConn))
                 Check((string)command.ExecuteScalar() == "ok", "database integrity preserved");

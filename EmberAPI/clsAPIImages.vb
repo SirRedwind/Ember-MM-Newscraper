@@ -301,10 +301,8 @@ Public Class Images
                 _ms = New MemoryStream()
                 _image = Nothing
                 Using fsImage As FileStream = File.OpenRead(strPath)
-                    Dim memStream As New MemoryStream
-                    memStream.SetLength(fsImage.Length)
-                    fsImage.Read(memStream.GetBuffer, 0, CInt(Fix(fsImage.Length)))
-                    _ms.Write(memStream.GetBuffer, 0, CInt(Fix(fsImage.Length)))
+                    _ms.Capacity = CInt(fsImage.Length)
+                    fsImage.CopyTo(_ms)
                     _ms.Flush()
                     If _ms.Length > 0 Then
                         If bLoadBitmap Then
@@ -470,14 +468,17 @@ Public Class Images
     End Sub
 
     Private Sub SaveArtworkFileIfChanged(ByVal path As String)
-        If HasMemoryStream AndAlso File.Exists(path) Then
+        If HasMemoryStream Then
             Try
-                'Keep byte-identical existing artwork in place.
-                If New FileInfo(path).Length = _ms.Length AndAlso File.ReadAllBytes(path).SequenceEqual(_ms.ToArray()) Then Return
-            Catch ex As IOException
-                'An unavailable comparison must fall through to the normal save attempt.
-            Catch ex As UnauthorizedAccessException
-                'The normal save path retains its existing error handling.
+                'Check length and compare bytes using the same open file handle.
+                Using reader As New BinaryReader(File.OpenRead(path))
+                    If reader.BaseStream.Length = _ms.Length AndAlso
+                        reader.ReadBytes(CInt(_ms.Length)).SequenceEqual(_ms.ToArray()) AndAlso
+                        reader.BaseStream.ReadByte() = -1 Then Return
+                End Using
+            Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse
+                TypeOf ex Is ArgumentException OrElse TypeOf ex Is NotSupportedException OrElse TypeOf ex Is System.Security.SecurityException
+                'An unavailable comparison retains the normal save path and its error handling.
             End Try
         End If
 
