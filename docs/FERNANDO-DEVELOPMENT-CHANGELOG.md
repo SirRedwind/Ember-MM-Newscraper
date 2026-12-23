@@ -4,6 +4,13 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Protect TV-only countries during Clean Database (2026-12-23)
+
+- Reviewed the shared database cleanup predicates after the 1.12.0 public release. The general Clean Database path removed country rows lacking movie links even if a surviving TV show referenced them. The separate country-mapping cleanup already checked both link tables. The general cleanup also omitted orphaned TV country links. An existing isolated library copy had no currently missing or TV-only country references; the defect was reproduced by fixture data.
+- Clean Database now prunes orphaned TV country links and deletes a country only when neither movie nor TV links reference it, within the existing transaction. The [Clean Database fixture](../EmberAPI_Test/Fixtures/CleanDatabase/CleanDatabase.cs) reproduced the TV-only country deletion on 1.12.0 and passed 24 assertions against the corrected build, including rollback, repeated cleaning, valid movie and TV links, orphan removal, no new missing references and SQLite integrity. All 20 previous person-pruning assertions passed, retaining all 389 restored people in the isolated database.
+- Release x86 built with zero errors and seven existing Kodi warnings. All 1,832 standard release files were verified against the prior inventory, with 24 application binaries rebuilt; candidate manifest `.tmp/country-cleanup/release-x86.sha256`. Production remains untouched and the candidate is uncommitted pending acceptance. Windows x64 preparation is recorded as a separate roadmap assignment.
+- Production deployment and acceptance (2026-12-23): Fernando reported a successful quick test. The session from 10:12:09 to 10:13:27 logged normal startup and exit, cancellation of TV show artwork selection, no errors and one expected IMDb WAF challenge warning. The cleanup correction itself remains fixture-verified; no production Clean Database run was needed. All 1,832 files match the manifest in the standard, production and profile-free recovery directory `EmberMM - Release - x86 - 1.12.0-country-cleanup`. Recovery checkpoint 62 uses `fernando-1.12.0-x86-country-cleanup` under the standing accepted-checkpoint workflow.
+
 ## Ember Media Manager 1.12.0 public pre-release (2026-12-19)
 
 - Updated the application and API assembly and file versions to `1.12.0.0` for the accumulated fork improvements through production-accepted checkpoint 61. This version-only change preserves the existing application behavior. Release notes and redistribution notices identify `v1.12.0-sirredwind.1` as the corresponding application source.

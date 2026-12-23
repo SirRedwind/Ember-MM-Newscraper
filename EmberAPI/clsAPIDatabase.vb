@@ -666,6 +666,9 @@ Public Class Database
                 logger.Info("Cleaning countrylinkmovie table")
                 SQLcommand.CommandText = "DELETE FROM countrylinkmovie WHERE idMovie NOT IN (SELECT idMovie FROM movie);"
                 SQLcommand.ExecuteNonQuery()
+                logger.Info("Cleaning countrylinktvshow table")
+                SQLcommand.CommandText = "DELETE FROM countrylinktvshow WHERE NOT EXISTS (SELECT 1 FROM tvshow WHERE tvshow.idShow = countrylinktvshow.idShow)"
+                SQLcommand.ExecuteNonQuery()
                 logger.Info("Cleaning directorlinkepisode table")
                 SQLcommand.CommandText = "DELETE FROM directorlinkepisode WHERE idEpisode NOT IN (SELECT idEpisode FROM episode);"
                 SQLcommand.ExecuteNonQuery()
@@ -716,7 +719,9 @@ Public Class Database
                                                          "AND NOT EXISTS (SELECT 1 FROM creatorlinktvshow WHERE creatorlinktvshow.idActor = actors.idActor)")
                 SQLcommand.ExecuteNonQuery()
                 logger.Info("Cleaning country table")
-                SQLcommand.CommandText = "DELETE FROM country WHERE NOT EXISTS (SELECT 1 FROM countrylinkmovie WHERE countrylinkmovie.idCountry = country.idCountry)"
+                SQLcommand.CommandText = String.Concat("DELETE FROM country ",
+                                                       "WHERE NOT EXISTS (SELECT 1 FROM countrylinkmovie WHERE countrylinkmovie.idCountry = country.idCountry) ",
+                                                         "AND NOT EXISTS (SELECT 1 FROM countrylinktvshow WHERE countrylinktvshow.idCountry = country.idCountry)")
                 SQLcommand.ExecuteNonQuery()
                 logger.Info("Cleaning genre table")
                 SQLcommand.CommandText = String.Concat("DELETE FROM genre ",

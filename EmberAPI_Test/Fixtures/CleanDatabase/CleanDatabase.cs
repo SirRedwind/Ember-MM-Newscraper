@@ -41,6 +41,11 @@ static class CleanDatabase
                 VerifyPeople(args[Array.IndexOf(args, "--people") + 1]);
                 return;
             }
+            if (args.Contains("--countries"))
+            {
+                VerifyCountries();
+                return;
+            }
             bool rollback = args.Contains("--rollback");
             if (rollback)
             {
@@ -71,6 +76,72 @@ static class CleanDatabase
             }
         }
         finally { Master.DB.Close_MyVideos(); }
+    }
+
+    static void VerifyCountries()
+    {
+        int checks = 0;
+        void Check(bool condition, string label)
+        {
+            if (!condition) throw new Exception(label);
+            checks++;
+        }
+        void Execute(string sql)
+        {
+            using (var command = Master.DB.MyVideosDBConn.CreateCommand())
+            {
+                command.CommandText = sql;
+                command.ExecuteNonQuery();
+            }
+        }
+        long Scalar(string sql)
+        {
+            using (var command = Master.DB.MyVideosDBConn.CreateCommand())
+            {
+                command.CommandText = sql;
+                return Convert.ToInt64(command.ExecuteScalar());
+            }
+        }
+        long first = Scalar("SELECT max(idCountry) FROM country") + 1000;
+        long movie = Scalar("SELECT min(idMovie) FROM movie");
+        long show = Scalar("SELECT min(idShow) FROM tvshow");
+        long absentMovie = Scalar("SELECT max(idMovie) FROM movie") + 1000;
+        long absentShow = Scalar("SELECT max(idShow) FROM tvshow") + 1000;
+        for (int i = 0; i < 6; i++)
+            Execute($"INSERT INTO country(idCountry,strCountry) VALUES({first+i},'Fixture country {i}')");
+        Execute($"INSERT INTO countrylinkmovie VALUES({first},{movie}),({first+2},{movie}),({first+4},{absentMovie})");
+        Execute($"INSERT INTO countrylinktvshow (idCountry,idShow) VALUES({first+1},{show}),({first+2},{show}),({first+5},{absentShow}),({first+1},{absentShow})");
+        const string missingTV = "SELECT count(*) FROM countrylinktvshow l JOIN tvshow s ON s.idShow=l.idShow WHERE NOT EXISTS (SELECT 1 FROM country c WHERE c.idCountry=l.idCountry)";
+        long missingBefore = Scalar(missingTV);
+        Execute($"CREATE TRIGGER fixture_abort_country_cleanup BEFORE DELETE ON country WHEN old.idCountry={first+3} BEGIN SELECT RAISE(ABORT,'fixture country rollback'); END;");
+        try
+        {
+            Master.DB.Clean(false, false, false);
+            throw new Exception("Expected country cleanup rollback");
+        }
+        catch (System.Data.SQLite.SQLiteException ex) when (ex.Message.Contains("fixture country rollback")) { }
+        Check(Scalar($"SELECT count(*) FROM country WHERE idCountry BETWEEN {first} AND {first+5}") == 6, "country rollback preserves rows");
+        Check(Scalar($"SELECT count(*) FROM countrylinkmovie WHERE idCountry={first+4}") == 1, "country rollback preserves movie links");
+        Check(Scalar($"SELECT count(*) FROM countrylinktvshow WHERE idShow={absentShow}") == 2, "country rollback preserves TV links");
+        Execute("DROP TRIGGER fixture_abort_country_cleanup");
+        for (int pass = 0; pass < 2; pass++)
+        {
+            Master.DB.Clean(false, false, false);
+            for (int i = 0; i < 3; i++)
+                Check(Scalar($"SELECT count(*) FROM country WHERE idCountry={first+i}") == 1, $"referenced country {i} retained");
+            for (int i = 3; i < 6; i++)
+                Check(Scalar($"SELECT count(*) FROM country WHERE idCountry={first+i}") == 0, $"unreferenced country {i} removed");
+            Check(Scalar($"SELECT count(*) FROM countrylinkmovie WHERE idCountry BETWEEN {first} AND {first+5}") == 2, "valid movie links retained");
+            Check(Scalar($"SELECT count(*) FROM countrylinktvshow WHERE idCountry BETWEEN {first} AND {first+5}") == 2, "valid TV links retained");
+            Check(Scalar($"SELECT count(*) FROM countrylinktvshow WHERE idCountry={first+1} AND idShow={show}") == 1, "TV-only country link retained");
+            Check(Scalar(missingTV) == missingBefore, "no new missing TV country references");
+        }
+        using (var command = Master.DB.MyVideosDBConn.CreateCommand())
+        {
+            command.CommandText = "PRAGMA integrity_check";
+            Check(Convert.ToString(command.ExecuteScalar()) == "ok", "database integrity");
+        }
+        Console.WriteLine("Passed {0} targeted country-pruning assertions", checks);
     }
 
     static void VerifyPeople(string recoveryIdsPath)
