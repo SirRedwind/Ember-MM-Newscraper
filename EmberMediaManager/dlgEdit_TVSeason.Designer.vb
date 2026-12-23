@@ -383,7 +383,7 @@ Partial Class dlgEdit_TVSeason
         'dtpAired
         '
         Me.dtpAired.Checked = False
-        Me.dtpAired.CustomFormat = "yyyy-dd-MM"
+        Me.dtpAired.CustomFormat = "yyyy-MM-dd"
         Me.dtpAired.Format = System.Windows.Forms.DateTimePickerFormat.Custom
         Me.dtpAired.Location = New System.Drawing.Point(46, 31)
         Me.dtpAired.Name = "dtpAired"

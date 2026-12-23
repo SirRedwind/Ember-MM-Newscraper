@@ -131,7 +131,7 @@ Friend NotInheritable Class TVSeasonMergePreview
             (Name:="Plot", Stored:=library.Plot, Legacy:=actual.Plot, Read:=CType(Function(s) s.Plot, Func(Of SeasonDetails, String)),
              Requested:=options.bSeasonPlot, Enabled:=settings.TVScraperSeasonPlot, Locked:=settings.TVLockSeasonPlot),
             (Name:="Aired", Stored:=library.Aired, Legacy:=actual.Aired, Read:=CType(Function(s) s.Aired, Func(Of SeasonDetails, String)),
-             Requested:=options.bSeasonAired, Enabled:=settings.TVScraperEpisodeAired, Locked:=settings.TVLockEpisodeAired)
+             Requested:=options.bSeasonAired, Enabled:=settings.TVScraperSeasonAired, Locked:=settings.TVLockEpisodeAired)
         }
         Return fields.Select(
             Function(field)

@@ -143,9 +143,13 @@ Public Class dlgEdit_TVSeason
         'Information part
         With tmpDBElement.TVSeason
             'Aired
-            If .AiredSpecified Then
-                dtpAired.Text = .Aired
+            Dim aired As Date
+            If TryGetAiredDate(.Aired, aired) Then
+                dtpAired.Value = aired
                 dtpAired.Checked = True
+            Else
+                dtpAired.Value = Date.Today
+                dtpAired.Checked = False
             End If
             'Plot
             txtPlot.Text = .Plot
@@ -234,6 +238,12 @@ Public Class dlgEdit_TVSeason
         End If
     End Sub
 
+    Private Function TryGetAiredDate(value As String, ByRef aired As Date) As Boolean
+        Dim valid = Date.TryParseExact(value, "yyyy-MM-dd", Globalization.CultureInfo.InvariantCulture, Globalization.DateTimeStyles.None, aired) OrElse
+            Date.TryParse(value, Globalization.CultureInfo.CurrentCulture, Globalization.DateTimeStyles.None, aired)
+        Return valid AndAlso aired.Date >= dtpAired.MinDate.Date AndAlso aired.Date <= dtpAired.MaxDate.Date
+    End Function
+
     Private Sub Data_Save()
         btnOK.Enabled = False
         btnCancel.Enabled = False
@@ -248,9 +258,10 @@ Public Class dlgEdit_TVSeason
         'Information part
         With tmpDBElement.TVSeason
             'Aired
+            Dim aired As Date
             If dtpAired.Checked Then
-                .Aired = dtpAired.Value.ToString("yyyy-MM-dd")
-            Else
+                .Aired = dtpAired.Value.ToString("yyyy-MM-dd", Globalization.CultureInfo.InvariantCulture)
+            ElseIf Not .AiredSpecified OrElse TryGetAiredDate(.Aired, aired) Then
                 .Aired = String.Empty
             End If
             'Plot
