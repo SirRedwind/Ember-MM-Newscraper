@@ -1216,6 +1216,18 @@ Public Class Database
             Catch ex As SQLiteException
                 logger.Warn("Actor name index could not be created ({0}). The database will use the existing query plan.", ex.ResultCode)
             End Try
+            Try
+                Using transaction As SQLiteTransaction = _myvideosDBConn.BeginTransaction()
+                    Using command As SQLiteCommand = _myvideosDBConn.CreateCommand()
+                        command.CommandText = "CREATE INDEX IF NOT EXISTS ix_episode_show ON episode(idShow);" &
+                                              "CREATE INDEX IF NOT EXISTS ix_episode_file ON episode(idFile);"
+                        command.ExecuteNonQuery()
+                    End Using
+                    transaction.Commit()
+                End Using
+            Catch ex As SQLiteException
+                logger.Warn("Episode lookup indexes could not be created ({0}). The database will use the existing query plan.", ex.ResultCode)
+            End Try
         End If
         Return isNew
     End Function

@@ -235,7 +235,7 @@ static class TVEpisodeFileSave
     static void Main(string[] args)
     {
         bool baseline = args.Contains("--baseline");
-        Check(!Environment.Is64BitProcess, "x86 fixture");
+        Check(Environment.Is64BitProcess == args.Contains("--x64"), "requested fixture architecture");
         string root = Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "runs", Guid.NewGuid().ToString("N"))).FullName;
         Master.SettingsPath = Directory.CreateDirectory(Path.Combine(root, "profile")).FullName;
         string media = Directory.CreateDirectory(Path.Combine(root, "media")).FullName;
