@@ -96,6 +96,115 @@ static class TVSeasonArtworkSave
         Console.WriteLine("Season {0}: {1}/2 identical destinations left untouched.", number, unchanged);
     }
 
+    static void VerifyFailedSeasonArtwork(string media, int number, bool reproduceFailure)
+    {
+        bool all = number == -1;
+        string prefix = all ? "integrity-all" : "integrity-season";
+        string[] types = { "banner", "fanart", "landscape", "poster" };
+        string blue = Path.Combine(media, prefix + "-blue.jpg");
+        string green = Path.Combine(media, prefix + "-green.jpg");
+        MakeImage(blue, Color.Blue);
+        MakeImage(green, Color.Green);
+        var season = new Database.DBElement(Enums.ContentType.TVSeason)
+        {
+            ShowID = 1, ShowPath = media,
+            TVSeason = new SeasonDetails { Season = number, Title = "Artwork integrity fixture" }
+        };
+        Master.eSettings.TVUseFrodo = false;
+        Master.eSettings.TVUseExpert = true;
+        string Name(string type, string suffix) => prefix + "-" + type + "-" + suffix + ".jpg";
+        string[] Paths(string suffix) => types.Select(type => Path.Combine(media, Name(type, suffix))).ToArray();
+        void Configure(string suffix, bool partial = false)
+        {
+            string Target(string type) => suffix == "" ? "" : Name(type, suffix) + (partial ? "," + Name(type, "blocked") : "");
+            if (all)
+            {
+                Master.eSettings.TVAllSeasonsBannerExpert = Target("banner");
+                Master.eSettings.TVAllSeasonsFanartExpert = Target("fanart");
+                Master.eSettings.TVAllSeasonsLandscapeExpert = Target("landscape");
+                Master.eSettings.TVAllSeasonsPosterExpert = Target("poster");
+            }
+            else
+            {
+                Master.eSettings.TVSeasonBannerExpert = Target("banner");
+                Master.eSettings.TVSeasonFanartExpert = Target("fanart");
+                Master.eSettings.TVSeasonLandscapeExpert = Target("landscape");
+                Master.eSettings.TVSeasonPosterExpert = Target("poster");
+            }
+        }
+        void SaveArtwork(string source)
+        {
+            season.ImagesContainer = new ImagesContainer();
+            season.ImagesContainer.Banner.LocalFilePath = source;
+            season.ImagesContainer.Fanart.LocalFilePath = source;
+            season.ImagesContainer.Landscape.LocalFilePath = source;
+            season.ImagesContainer.Poster.LocalFilePath = source;
+            Master.DB.Save_TVSeason(ref season, false, true, false);
+        }
+        bool References(string[] paths) => types.Select(type => Master.DB.Get_ArtForItem(season.ID, "season", type)).SequenceEqual(paths);
+        bool SameBytes(string[] paths, string source) => paths.All(path => File.ReadAllBytes(path).SequenceEqual(File.ReadAllBytes(source)));
+
+        Configure("original");
+        SaveArtwork(blue);
+        Check(season.IDSpecified && References(Paths("original")), "all four original references persisted");
+        long id = season.ID;
+        var blocked = Paths("blocked");
+        foreach (var path in blocked) File.Copy(blue, path);
+        var locks = new System.Collections.Generic.List<FileStream>();
+        try
+        {
+            foreach (var path in blocked) locks.Add(File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read));
+            Configure("blocked");
+            season.ID = -1; // The save must resolve the existing logical season identity.
+            SaveArtwork(green);
+            Check(season.ID == id && SameBytes(blocked, blue) && SameBytes(Paths("original"), blue), "blocked writes preserve logical season ID and file bytes");
+            Check(References(Paths(reproduceFailure ? "blocked" : "original")), "blocked writes retain stored references for the resolved season");
+            if (reproduceFailure) return;
+            Configure("alternate", true);
+            SaveArtwork(green);
+            Check(References(Paths("alternate")) && SameBytes(Paths("alternate"), green) && SameBytes(blocked, blue), "partial success records only confirmed artwork paths");
+        }
+        finally { foreach (var handle in locks) handle.Dispose(); }
+
+        Configure("directory");
+        foreach (var path in Paths("directory")) Directory.CreateDirectory(path);
+        SaveArtwork(blue);
+        Check(References(Paths("alternate")) && Paths("directory").All(Directory.Exists), "directory destinations retain confirmed references");
+        if (!all)
+        {
+            var newSeason = new Database.DBElement(Enums.ContentType.TVSeason)
+            {
+                ID = id, ShowID = 1, ShowPath = media,
+                TVSeason = new SeasonDetails { Season = 3, Title = "New season with stale ID" }
+            };
+            newSeason.ImagesContainer.Banner.LocalFilePath = blue;
+            newSeason.ImagesContainer.Fanart.LocalFilePath = blue;
+            newSeason.ImagesContainer.Landscape.LocalFilePath = blue;
+            newSeason.ImagesContainer.Poster.LocalFilePath = blue;
+            Master.DB.Save_TVSeason(ref newSeason, false, true, false);
+            Check(newSeason.IDSpecified && newSeason.ID != id &&
+                types.All(type => Master.DB.Get_ArtForItem(newSeason.ID, "season", type) == "") && References(Paths("alternate")),
+                "new season with stale incoming ID cannot inherit another season's artwork references");
+        }
+
+        foreach (var path in blocked) File.SetAttributes(path, FileAttributes.ReadOnly);
+        Configure("blocked");
+        try
+        {
+            Configure("blocked");
+            SaveArtwork(green);
+            Check(References(Paths("alternate")) && SameBytes(blocked, blue), "read-only changed destinations preserve references and bytes");
+        }
+        finally { foreach (var path in blocked) File.SetAttributes(path, FileAttributes.Normal); }
+        SaveArtwork(green);
+        Check(References(blocked) && SameBytes(blocked, green), "successful retry updates all four references");
+        Configure("");
+        SaveArtwork(blue);
+        Check(References(types.Select(t => "").ToArray()), "disabled destinations retain prior clear behavior");
+        Check(!Directory.GetFiles(media, "*.tmp").Any(), "staged files cleaned up");
+        Master.eSettings.TVUseFrodo = true;
+    }
+
     [STAThread]
     static void Main(string[] args)
     {
@@ -119,8 +228,20 @@ static class TVSeasonArtworkSave
                 command.Parameters.AddWithValue("@path", media);
                 command.ExecuteNonQuery();
             }
+            if (args.Contains("--season-write-baseline"))
+            {
+                VerifyFailedSeasonArtwork(media, 2, true);
+                VerifyFailedSeasonArtwork(media, -1, true);
+                Console.WriteLine("Baseline reproduced unconfirmed season artwork references ({0} assertions).", checks);
+                return;
+            }
             VerifySeason(media, 1, baseline);
             VerifySeason(media, -1, baseline);
+            if (!baseline)
+            {
+                VerifyFailedSeasonArtwork(media, 2, false);
+                VerifyFailedSeasonArtwork(media, -1, false);
+            }
             using (var command = new SQLiteCommand("PRAGMA quick_check", Master.DB.MyVideosDBConn))
                 Check((string)command.ExecuteScalar() == "ok", "database integrity preserved");
             Console.WriteLine("{0}: passed {1} season artwork save assertions.", baseline ? "Baseline" : "Corrected", checks);

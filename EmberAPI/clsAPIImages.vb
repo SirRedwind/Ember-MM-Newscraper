@@ -617,6 +617,16 @@ Public Class Images
             End If
         End Try
     End Function
+
+    Private Sub SaveConfirmedArtworkFiles(paths As IEnumerable(Of String), ByRef savedPath As String, ByRef writeFailed As Boolean)
+        For Each path In paths
+            If ArtworkFileMatches(path) OrElse TrySaveArtworkFile(path) Then
+                savedPath = path
+            Else
+                writeFailed = True
+            End If
+        Next
+    End Sub
     ''' <summary>
     ''' Save the image as a MovieSet image
     ''' </summary>
@@ -689,7 +699,13 @@ Public Class Images
     ''' <returns><c>String</c> path to the saved image</returns>
     ''' <remarks></remarks>
     Public Function Save_TVAllSeasons(ByVal tDBElement As Database.DBElement, ByVal tImageType As Enums.ModifierType) As String
+        Dim writeFailed As Boolean
+        Return Save_TVAllSeasons(tDBElement, tImageType, writeFailed)
+    End Function
+
+    Friend Function Save_TVAllSeasons(ByVal tDBElement As Database.DBElement, ByVal tImageType As Enums.ModifierType, ByRef writeFailed As Boolean) As String
         Dim strReturn As String = String.Empty
+        writeFailed = False
 
         Dim doResize As Boolean = False
         Dim bResizeEnabled As Boolean = False
@@ -729,11 +745,9 @@ Public Class Images
                 UpdateMSfromImg(_image, intQuality)
             End If
 
-            For Each a In FileUtils.GetFilenameList.TVShow(tDBElement, tImageType)
-                SaveArtworkFileIfChanged(a)
-                strReturn = a
-            Next
+            SaveConfirmedArtworkFiles(FileUtils.GetFilenameList.TVShow(tDBElement, tImageType), strReturn, writeFailed)
         Catch ex As Exception
+            writeFailed = True
             logger.Error(ex, New StackFrame().GetMethod().Name)
         End Try
 
@@ -789,13 +803,7 @@ Public Class Images
                 UpdateMSfromImg(_image, intQuality)
             End If
 
-            For Each a In FileUtils.GetFilenameList.TVEpisode(tDBElement, tImageType)
-                If ArtworkFileMatches(a) OrElse TrySaveArtworkFile(a) Then
-                    strReturn = a
-                Else
-                    writeFailed = True
-                End If
-            Next
+            SaveConfirmedArtworkFiles(FileUtils.GetFilenameList.TVEpisode(tDBElement, tImageType), strReturn, writeFailed)
         Catch ex As Exception
             writeFailed = True
             logger.Error(ex, New StackFrame().GetMethod().Name)
@@ -812,7 +820,13 @@ Public Class Images
     ''' <returns><c>String</c> path to the saved image</returns>
     ''' <remarks></remarks>
     Public Function Save_TVSeason(ByVal tDBElement As Database.DBElement, ByVal tImageType As Enums.ModifierType) As String
+        Dim writeFailed As Boolean
+        Return Save_TVSeason(tDBElement, tImageType, writeFailed)
+    End Function
+
+    Friend Function Save_TVSeason(ByVal tDBElement As Database.DBElement, ByVal tImageType As Enums.ModifierType, ByRef writeFailed As Boolean) As String
         Dim strReturn As String = String.Empty
+        writeFailed = False
 
         Dim doResize As Boolean = False
         Dim bResizeEnabled As Boolean = False
@@ -852,11 +866,9 @@ Public Class Images
                 UpdateMSfromImg(_image, intQuality)
             End If
 
-            For Each a In FileUtils.GetFilenameList.TVSeason(tDBElement, tImageType)
-                SaveArtworkFileIfChanged(a)
-                strReturn = a
-            Next
+            SaveConfirmedArtworkFiles(FileUtils.GetFilenameList.TVSeason(tDBElement, tImageType), strReturn, writeFailed)
         Catch ex As Exception
+            writeFailed = True
             logger.Error(ex, New StackFrame().GetMethod().Name)
         End Try
 

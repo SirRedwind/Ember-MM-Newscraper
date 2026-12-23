@@ -3781,7 +3781,24 @@ Namespace MediaContainers
             Return savedPath
         End Function
 
+        Private Shared Function SaveSeasonArtwork(dbElement As Database.DBElement, artwork As Image,
+                                                  seasonType As Enums.ModifierType, allSeasonsType As Enums.ModifierType,
+                                                  artType As String, existingSeasonID As Long) As String
+            Dim writeFailed As Boolean
+            Dim savedPath = If(dbElement.TVSeason.IsAllSeasons,
+                               artwork.ImageOriginal.Save_TVAllSeasons(dbElement, allSeasonsType, writeFailed),
+                               artwork.ImageOriginal.Save_TVSeason(dbElement, seasonType, writeFailed))
+            If writeFailed AndAlso String.IsNullOrEmpty(savedPath) AndAlso existingSeasonID >= 0 Then
+                Return Master.DB.Get_ArtForItem(existingSeasonID, "season", artType)
+            End If
+            Return savedPath
+        End Function
+
         Public Sub SaveAllImages(ByRef DBElement As Database.DBElement, ByVal ForceFileCleanup As Boolean)
+            SaveAllImages(DBElement, ForceFileCleanup, DBElement.ID)
+        End Sub
+
+        Friend Sub SaveAllImages(ByRef DBElement As Database.DBElement, ByVal ForceFileCleanup As Boolean, ByVal existingSeasonID As Long)
             If Not DBElement.FilenameSpecified AndAlso (DBElement.ContentType = Enums.ContentType.Movie OrElse DBElement.ContentType = Enums.ContentType.TVEpisode) Then Return
 
             Dim tContentType As Enums.ContentType = DBElement.ContentType
@@ -3975,11 +3992,7 @@ Namespace MediaContainers
 
                     'Season Banner
                     If Banner.LoadAndCache(tContentType, True) Then
-                        If DBElement.TVSeason.IsAllSeasons Then
-                            Banner.LocalFilePath = Banner.ImageOriginal.Save_TVAllSeasons(DBElement, Enums.ModifierType.AllSeasonsBanner)
-                        Else
-                            Banner.LocalFilePath = Banner.ImageOriginal.Save_TVSeason(DBElement, Enums.ModifierType.SeasonBanner)
-                        End If
+                        Banner.LocalFilePath = SaveSeasonArtwork(DBElement, Banner, Enums.ModifierType.SeasonBanner, Enums.ModifierType.AllSeasonsBanner, "banner", existingSeasonID)
                     Else
                         If DBElement.TVSeason.IsAllSeasons Then
                             Images.Delete_TVAllSeasons(DBElement, Enums.ModifierType.AllSeasonsBanner)
@@ -3992,11 +4005,7 @@ Namespace MediaContainers
 
                     'Season Fanart
                     If Fanart.LoadAndCache(tContentType, True) Then
-                        If DBElement.TVSeason.IsAllSeasons Then
-                            Fanart.LocalFilePath = Fanart.ImageOriginal.Save_TVAllSeasons(DBElement, Enums.ModifierType.AllSeasonsFanart)
-                        Else
-                            Fanart.LocalFilePath = Fanart.ImageOriginal.Save_TVSeason(DBElement, Enums.ModifierType.SeasonFanart)
-                        End If
+                        Fanart.LocalFilePath = SaveSeasonArtwork(DBElement, Fanart, Enums.ModifierType.SeasonFanart, Enums.ModifierType.AllSeasonsFanart, "fanart", existingSeasonID)
                     Else
                         If DBElement.TVSeason.IsAllSeasons Then
                             Images.Delete_TVAllSeasons(DBElement, Enums.ModifierType.AllSeasonsFanart)
@@ -4009,11 +4018,7 @@ Namespace MediaContainers
 
                     'Season Landscape
                     If Landscape.LoadAndCache(tContentType, True) Then
-                        If DBElement.TVSeason.IsAllSeasons Then
-                            Landscape.LocalFilePath = Landscape.ImageOriginal.Save_TVAllSeasons(DBElement, Enums.ModifierType.AllSeasonsLandscape)
-                        Else
-                            Landscape.LocalFilePath = Landscape.ImageOriginal.Save_TVSeason(DBElement, Enums.ModifierType.SeasonLandscape)
-                        End If
+                        Landscape.LocalFilePath = SaveSeasonArtwork(DBElement, Landscape, Enums.ModifierType.SeasonLandscape, Enums.ModifierType.AllSeasonsLandscape, "landscape", existingSeasonID)
                     Else
                         If DBElement.TVSeason.IsAllSeasons Then
                             Images.Delete_TVAllSeasons(DBElement, Enums.ModifierType.AllSeasonsLandscape)
@@ -4026,11 +4031,7 @@ Namespace MediaContainers
 
                     'Season Poster
                     If Poster.LoadAndCache(tContentType, True) Then
-                        If DBElement.TVSeason.IsAllSeasons Then
-                            Poster.LocalFilePath = Poster.ImageOriginal.Save_TVAllSeasons(DBElement, Enums.ModifierType.AllSeasonsPoster)
-                        Else
-                            Poster.LocalFilePath = Poster.ImageOriginal.Save_TVSeason(DBElement, Enums.ModifierType.SeasonPoster)
-                        End If
+                        Poster.LocalFilePath = SaveSeasonArtwork(DBElement, Poster, Enums.ModifierType.SeasonPoster, Enums.ModifierType.AllSeasonsPoster, "poster", existingSeasonID)
                     Else
                         If DBElement.TVSeason.IsAllSeasons Then
                             Images.Delete_TVAllSeasons(DBElement, Enums.ModifierType.AllSeasonsPoster)
