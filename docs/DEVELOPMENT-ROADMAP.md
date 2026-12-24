@@ -77,7 +77,7 @@ The current release line is **1.12.1 x64 and x86 / .NET Framework 4.8**. The [de
 
 ## Action plan (2026-12-24)
 
-1. **1.12.6, 1.12.7 and 1.12.9 accepted (2026-12-24).** Next, about two weeks of normal use followed by a repeated read-only library comparison.
+1. **1.12.6, 1.12.7 and 1.12.9 accepted (2026-12-24).** 1.12.10 (language codes) awaits acceptance. Next, about two weeks of normal use followed by a repeated read-only library comparison.
 2. **Safety net:** done. Database backup and restore in 1.12.7; contained module loading and on-screen messages for kept artwork in 1.12.9.
 3. **Known faults:** Tag Manager, Scrape Movies menu, Change Episode running on the interface thread, episode files without season and episode numbers reported instead of silently skipped. **Status:** the Tag Manager, Scrape menu, Change Episode and unnumbered episode files are done in 1.12.9.
 4. **Kodi 22:** keep NFO tags Ember does not know, one NFO per episode for files with several episodes, original language, movie set NFO. Requires a database change, so the backup comes first.

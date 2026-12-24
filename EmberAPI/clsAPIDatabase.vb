@@ -2561,6 +2561,7 @@ Public Class Database
                     If Not DBNull.Value.Equals(SQLreader("Video_AspectDisplayRatio")) Then video.Aspect = SQLreader("Video_AspectDisplayRatio").ToString
                     If Not DBNull.Value.Equals(SQLreader("Video_Language")) Then video.Language = SQLreader("Video_Language").ToString
                     If Not DBNull.Value.Equals(SQLreader("Video_LongLanguage")) Then video.LongLanguage = SQLreader("Video_LongLanguage").ToString
+                    If String.IsNullOrEmpty(video.Language) Then video.Language = If(Localization.Languages.Get_Alpha3_T_By_Name(video.LongLanguage), String.Empty)
                     If Not DBNull.Value.Equals(SQLreader("Video_Bitrate")) Then video.Bitrate = SQLreader("Video_Bitrate").ToString
                     If Not DBNull.Value.Equals(SQLreader("Video_MultiViewCount")) Then video.MultiViewCount = SQLreader("Video_MultiViewCount").ToString
                     If Not DBNull.Value.Equals(SQLreader("Video_FileSize")) Then video.Filesize = Convert.ToInt64(SQLreader("Video_FileSize"))
@@ -2580,6 +2581,7 @@ Public Class Database
                     audio = New MediaContainers.Audio
                     If Not DBNull.Value.Equals(SQLreader("Audio_Language")) Then audio.Language = SQLreader("Audio_Language").ToString
                     If Not DBNull.Value.Equals(SQLreader("Audio_LongLanguage")) Then audio.LongLanguage = SQLreader("Audio_LongLanguage").ToString
+                    If String.IsNullOrEmpty(audio.Language) Then audio.Language = If(Localization.Languages.Get_Alpha3_T_By_Name(audio.LongLanguage), String.Empty)
                     If Not DBNull.Value.Equals(SQLreader("Audio_Codec")) Then audio.Codec = SQLreader("Audio_Codec").ToString
                     If Not DBNull.Value.Equals(SQLreader("Audio_Channel")) Then audio.Channels = SQLreader("Audio_Channel").ToString
                     If Not DBNull.Value.Equals(SQLreader("Audio_Bitrate")) Then audio.Bitrate = SQLreader("Audio_Bitrate").ToString
@@ -2597,6 +2599,7 @@ Public Class Database
                     subtitle = New MediaContainers.Subtitle
                     If Not DBNull.Value.Equals(SQLreader("Subs_Language")) Then subtitle.Language = SQLreader("Subs_Language").ToString
                     If Not DBNull.Value.Equals(SQLreader("Subs_LongLanguage")) Then subtitle.LongLanguage = SQLreader("Subs_LongLanguage").ToString
+                    If String.IsNullOrEmpty(subtitle.Language) Then subtitle.Language = If(Localization.Languages.Get_Alpha3_T_By_Name(subtitle.LongLanguage), String.Empty)
                     If Not DBNull.Value.Equals(SQLreader("Subs_Type")) Then subtitle.Type = SQLreader("Subs_Type").ToString
                     If Not DBNull.Value.Equals(SQLreader("Subs_Path")) Then subtitle.Path = SQLreader("Subs_Path").ToString
                     subtitle.Forced = Convert.ToBoolean(SQLreader("Subs_Forced"))
@@ -2614,6 +2617,7 @@ Public Class Database
                     subtitle = New MediaContainers.Subtitle
                     If Not DBNull.Value.Equals(SQLreader("Subs_Language")) Then subtitle.Language = SQLreader("Subs_Language").ToString
                     If Not DBNull.Value.Equals(SQLreader("Subs_LongLanguage")) Then subtitle.LongLanguage = SQLreader("Subs_LongLanguage").ToString
+                    If String.IsNullOrEmpty(subtitle.Language) Then subtitle.Language = If(Localization.Languages.Get_Alpha3_T_By_Name(subtitle.LongLanguage), String.Empty)
                     If Not DBNull.Value.Equals(SQLreader("Subs_Type")) Then subtitle.Type = SQLreader("Subs_Type").ToString
                     If Not DBNull.Value.Equals(SQLreader("Subs_Path")) Then subtitle.Path = SQLreader("Subs_Path").ToString
                     subtitle.Forced = Convert.ToBoolean(SQLreader("Subs_Forced"))
@@ -3001,6 +3005,7 @@ Public Class Database
                     If Not DBNull.Value.Equals(SQLreader("Video_AspectDisplayRatio")) Then video.Aspect = SQLreader("Video_AspectDisplayRatio").ToString
                     If Not DBNull.Value.Equals(SQLreader("Video_Language")) Then video.Language = SQLreader("Video_Language").ToString
                     If Not DBNull.Value.Equals(SQLreader("Video_LongLanguage")) Then video.LongLanguage = SQLreader("Video_LongLanguage").ToString
+                    If String.IsNullOrEmpty(video.Language) Then video.Language = If(Localization.Languages.Get_Alpha3_T_By_Name(video.LongLanguage), String.Empty)
                     If Not DBNull.Value.Equals(SQLreader("Video_Bitrate")) Then video.Bitrate = SQLreader("Video_Bitrate").ToString
                     If Not DBNull.Value.Equals(SQLreader("Video_MultiViewCount")) Then video.MultiViewCount = SQLreader("Video_MultiViewCount").ToString
                     If Not DBNull.Value.Equals(SQLreader("Video_FileSize")) Then video.Filesize = Convert.ToInt64(SQLreader("Video_FileSize"))
@@ -3020,6 +3025,7 @@ Public Class Database
                     audio = New MediaContainers.Audio
                     If Not DBNull.Value.Equals(SQLreader("Audio_Language")) Then audio.Language = SQLreader("Audio_Language").ToString
                     If Not DBNull.Value.Equals(SQLreader("Audio_LongLanguage")) Then audio.LongLanguage = SQLreader("Audio_LongLanguage").ToString
+                    If String.IsNullOrEmpty(audio.Language) Then audio.Language = If(Localization.Languages.Get_Alpha3_T_By_Name(audio.LongLanguage), String.Empty)
                     If Not DBNull.Value.Equals(SQLreader("Audio_Codec")) Then audio.Codec = SQLreader("Audio_Codec").ToString
                     If Not DBNull.Value.Equals(SQLreader("Audio_Channel")) Then audio.Channels = SQLreader("Audio_Channel").ToString
                     If Not DBNull.Value.Equals(SQLreader("Audio_Bitrate")) Then audio.Bitrate = SQLreader("Audio_Bitrate").ToString
@@ -3037,6 +3043,7 @@ Public Class Database
                     subtitle = New MediaContainers.Subtitle
                     If Not DBNull.Value.Equals(SQLreader("Subs_Language")) Then subtitle.Language = SQLreader("Subs_Language").ToString
                     If Not DBNull.Value.Equals(SQLreader("Subs_LongLanguage")) Then subtitle.LongLanguage = SQLreader("Subs_LongLanguage").ToString
+                    If String.IsNullOrEmpty(subtitle.Language) Then subtitle.Language = If(Localization.Languages.Get_Alpha3_T_By_Name(subtitle.LongLanguage), String.Empty)
                     If Not DBNull.Value.Equals(SQLreader("Subs_Type")) Then subtitle.Type = SQLreader("Subs_Type").ToString
                     If Not DBNull.Value.Equals(SQLreader("Subs_Path")) Then subtitle.Path = SQLreader("Subs_Path").ToString
                     subtitle.Forced = Convert.ToBoolean(SQLreader("Subs_Forced"))
@@ -3054,6 +3061,7 @@ Public Class Database
                     subtitle = New MediaContainers.Subtitle
                     If Not DBNull.Value.Equals(SQLreader("Subs_Language")) Then subtitle.Language = SQLreader("Subs_Language").ToString
                     If Not DBNull.Value.Equals(SQLreader("Subs_LongLanguage")) Then subtitle.LongLanguage = SQLreader("Subs_LongLanguage").ToString
+                    If String.IsNullOrEmpty(subtitle.Language) Then subtitle.Language = If(Localization.Languages.Get_Alpha3_T_By_Name(subtitle.LongLanguage), String.Empty)
                     If Not DBNull.Value.Equals(SQLreader("Subs_Type")) Then subtitle.Type = SQLreader("Subs_Type").ToString
                     If Not DBNull.Value.Equals(SQLreader("Subs_Path")) Then subtitle.Path = SQLreader("Subs_Path").ToString
                     subtitle.Forced = Convert.ToBoolean(SQLreader("Subs_Forced"))

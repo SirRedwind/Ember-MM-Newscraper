@@ -4,6 +4,12 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Language codes and flags (1.12.10, 2026-12-24, awaiting acceptance)
+
+- A language chosen in the metadata editor, or reported by MediaInfo with a 2-letter code such as `en`, was saved with its name but without its 3-letter code for every language that has only one 3-letter code (7994 of the 8014 in the list, English included). The flag and the language in the NFO were therefore missing. The lookup now uses the one code there is. FumbDuck reported the missing flag on the Kodi forum.
+- Video, audio and subtitle streams already stored without a code get it when the item is loaded, so the flag appears at once and the NFO receives it at the next save.
+- New [language code fixture](../EmberAPI_Test/Fixtures/LanguageCodes/LanguageCodes.cs) with 14 assertions, six of which fail on 1.12.9. Both Release builds have zero errors and both architectures passed 554 assertions.
+
 ## Change Episode and replacing an image work again (1.12.9, 2026-12-24)
 
 - **Change Episode** did nothing. The scraper methods return True if they were cancelled, and the condition was reversed in `d08f4dae` (2022-11-27), so the window opened only after a failed scrape. Fernando found it while testing 1.12.8. The same commit reversed 29 of 30 conditions for replacing an image with a double right-click in the main window; these are corrected too. The nagten, dyster and heyman forks had corrected both.

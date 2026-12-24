@@ -556,21 +556,19 @@ Public Class Localization
         Public Function Get_Alpha3_T_By_Alpha2(ByVal alpha2Code As String) As String
             If String.IsNullOrEmpty(alpha2Code) Then Return Nothing
             Dim result = (From x In Items Where (x.Alpha2 = alpha2Code))(0)
-            If result IsNot Nothing AndAlso Not String.IsNullOrEmpty(result.Alpha3_T) Then
-                Return result.Alpha3_T
-            Else
-                Return Nothing
-            End If
+            If result Is Nothing Then Return Nothing
+            'the terminology code is only listed where it differs from the bibliographic code
+            If Not String.IsNullOrEmpty(result.Alpha3_T) Then Return result.Alpha3_T
+            Return If(String.IsNullOrEmpty(result.Alpha3_B), Nothing, result.Alpha3_B)
         End Function
 
         Public Function Get_Alpha3_T_By_Name(ByVal shortName As String) As String
             If String.IsNullOrEmpty(shortName) Then Return Nothing
             Dim result = (From x In Items Where (x.Name = shortName))(0)
-            If result IsNot Nothing AndAlso Not String.IsNullOrEmpty(result.Alpha3_T) Then
-                Return result.Alpha3_T
-            Else
-                Return Nothing
-            End If
+            If result Is Nothing Then Return Nothing
+            'the terminology code is only listed where it differs from the bibliographic code
+            If Not String.IsNullOrEmpty(result.Alpha3_T) Then Return result.Alpha3_T
+            Return If(String.IsNullOrEmpty(result.Alpha3_B), Nothing, result.Alpha3_B)
         End Function
 
         Public Function Get_Languages_List() As List(Of String)
