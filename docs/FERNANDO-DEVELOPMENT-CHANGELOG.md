@@ -11,7 +11,7 @@ The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c
 - **File renamer** renamed every file that starts with the old name, so renaming `Rocky` also renamed `Rocky 2`. It now moves only the files of the chosen video, including its other parts, trailer and known subtitles. Name conflicts are checked first, and all files and folders get their old names back if a step fails. An empty new name is refused.
 - **All Seasons** fanart and poster size limits were ignored because the season image types were checked. Reproduced and corrected.
 - New [rename and clean fixture](../EmberAPI_Test/Fixtures/RenameAndClean/RenameAndClean.cs) with 27 assertions, 16 of which fail on 1.12.5. The LibraryScan fixture no longer needs a prepared database and covers offline and unreadable folders. The YouTubeResolver fixture must be compiled with the assembly name `EmberAPI_Test`. It was not outdated.
-- Both 1.12.6 Release builds have zero errors and both architectures passed 469 assertions. The two new messages have not been seen on screen yet. Manifests are in `.tmp/rename-clean-scan`. The candidate awaits x64 acceptance.
+- Both 1.12.6 Release builds have zero errors and both architectures passed 469 assertions. The two new messages have not been seen on screen yet. Manifests are in `.tmp/rename-clean-scan`. Fernando accepted the x64 build on 2026-12-24 as `fernando-1.12.6-x64-library-protection`; the installed files match the manifest.
 
 ## Leave NFO files unchanged when they cannot be read (2026-12-24)
 

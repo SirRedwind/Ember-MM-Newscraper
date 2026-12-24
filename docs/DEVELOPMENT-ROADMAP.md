@@ -28,7 +28,7 @@ The current release line is **1.12.1 x64 and x86 / .NET Framework 4.8**. The [de
 
 **Current handoff (2026-12-23):** Recovery checkpoint 70 (`fernando-1.12.1-x64-movie-full-artwork-integrity`) records Fernando's confirmation of the requested ordinary movie artwork test. The x64 1.12.1 session loaded local artwork and closed normally without errors or warnings. Both architectures passed 184 persistence assertions each. All 1,832 x64 files match the standard, deployed and profile-free recovery copies; the x86 candidate remains fixture-verified. Next priority after the requested pause: auxiliary movie and movie-set artwork persistence or measured performance/reliability work.
 
-**Current handoff (2026-12-24):** Checkpoint `fernando-1.12.5-x64-nfo-reading` is accepted; 1.12.4 was accepted for movie sets and 1.12.2 for movies and TV shows. A read-only comparison of the production database with the library found every referenced video and NFO; the only missing references are 6 artwork entries, 5 of them left over from removed storage. Fernando wants proven reliability before any further Kodi integration (movie set folder on the NAS, Kodi settings). The 1.12.6 candidate protects the library during cleaning, library updates and renaming, and awaits x64 acceptance. The next steps are in the action plan below.
+**Current handoff (2026-12-24):** Checkpoint `fernando-1.12.6-x64-library-protection` is accepted. 1.12.5 was accepted for NFO reading, 1.12.4 for movie sets and 1.12.2 for movies and TV shows. A read-only comparison of the production database with the library found every referenced video and NFO; the only missing references are 6 artwork entries, 5 of them left over from removed storage. Fernando wants proven reliability before any further Kodi integration (movie set folder on the NAS, Kodi settings). 1.12.6 protects the library during cleaning, library updates and renaming. x64 is now the only production installation; the x86 installation was retired and x86 remains fixture-verified. The next steps are in the action plan below.
 
 ## Completed
 
@@ -80,7 +80,7 @@ The current release line is **1.12.1 x64 and x86 / .NET Framework 4.8**. The [de
 
 ## Action plan (2026-12-24)
 
-1. **Accept 1.12.6**, then about two weeks of normal use followed by a repeated read-only library comparison.
+1. **1.12.6 accepted (2026-12-24).** Next, about two weeks of normal use followed by a repeated read-only library comparison.
 2. **Safety net:** daily database backup, plus one before cleaning and database upgrades, keeping the last few copies; restore from the menu; contained module loading with a message; artwork that was kept after a failure shown on screen instead of only in the log.
 3. **Known faults:** Tag Manager, Scrape Movies menu, Change Episode running on the interface thread, episode files without season and episode numbers reported instead of silently skipped.
 4. **Kodi 22:** keep NFO tags Ember does not know, one NFO per episode for files with several episodes, original language, movie set NFO. Requires a database change, so the backup comes first.
