@@ -4,13 +4,13 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
-## Extrafanarts for current Kodi versions (1.13.4, 2026-12-24, awaiting acceptance)
+## Extrafanarts for current Kodi versions (1.13.4, 2026-12-24)
 
 - Ember always saved extrafanarts in the folder `extrafanart`. Current Kodi versions only read numbered files beside the media. This was reported by bobrap in the Kodi forum.
 - New option *Extrafanarts as fanart1.jpg, fanart2.jpg, ...* in *File Naming > Kodi*, separately for movies and TV shows and off by default. Movies get `<movie>-fanart1.jpg`, TV shows and disc folders get `fanart1.jpg`. Movies that share a folder can have extrafanarts this way too.
 - Images in the previous folder are still found and are written as numbered files with the next save. The previous folder is only removed when all extrafanarts are removed.
 - Only files with the exact name and a number are replaced, renamed or deleted, because the folder is shared with other movies. A failed download or a file in use keeps the existing images.
-- A new fixture with 30 assertions covers this. Both Release builds have zero errors and both architectures passed 650 assertions.
+- A new fixture with 30 assertions covers this. Both Release builds have zero errors and both architectures passed 650 assertions. Accepted after a test with one TV show and Kodi 22 RC2. Tag: `fernando-1.13.4-x64-numbered-extrafanart`.
 
 ## Missing episode NFOs for Kodi 22 (1.13.3, 2026-12-24)
 
