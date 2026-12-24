@@ -952,6 +952,7 @@ Public Class frmMain
         mnuMainToolsRewriteContentMovieNFO.Text = strNFOOnly
         mnuMainToolsRewriteContentMovieSetNFO.Text = strNFOOnly
         mnuMainToolsRewriteContentTVShowNFO.Text = strNFOOnly
+        mnuMainToolsRewriteContentTVShowEpisodeNFOs.Text = Master.eLang.GetString(99999, "Missing NFOs of Files with Several Episodes (Kodi 22)")
 
         'Open Containing Folder
         Dim strOpenContainingFolder = Master.eLang.GetString(33, "Open Containing Folder")
@@ -14710,31 +14711,48 @@ Public Class frmMain
 
     Private Sub RewriteContent_All_TVShow(ByVal rewriteAll As Boolean)
         If dtTVShows.Rows.Count > 0 Then
-            SetControlsEnabled(False)
-            tspbLoading.Style = ProgressBarStyle.Continuous
-            Filter_Enable_Movie(False)
-            Filter_Enable_Movieset(False)
-            Filter_Enable_TVShow(False)
-
-            btnCancel.Text = Master.eLang.GetString(1299, "Cancel Rewriting")
-            lblCanceling.Text = Master.eLang.GetString(1300, "Canceling Rewriting...")
-            btnCancel.Visible = True
-            lblCanceling.Visible = False
-            prbCanceling.Visible = False
-            pnlCancel.Visible = True
-
-            tspbLoading.Maximum = dtTVShows.Rows.Count + 1
-            tspbLoading.Value = 0
-            tslLoading.Text = Master.eLang.GetString(1297, "Rewriting Media:")
-            tspbLoading.Visible = True
-            tslLoading.Visible = True
-            Application.DoEvents()
-            bwRewriteContent.WorkerReportsProgress = True
-            bwRewriteContent.WorkerSupportsCancellation = True
+            RewriteContent_Prepare(dtTVShows.Rows.Count)
             bwRewriteContent.RunWorkerAsync(New Arguments With {.ContentType = Enums.ContentType.TV, .Trigger = rewriteAll})
         Else
             SetControlsEnabled(True)
         End If
+    End Sub
+
+    ''' <summary>
+    ''' Creates the NFOs that Kodi 22 needs for each episode of a file with several episodes, only where they are missing
+    ''' </summary>
+    Private Sub RewriteContent_MissingEpisodeNfos()
+        If Not NFO.UsesEpisodeNfos Then
+            MessageBox.Show(Master.eLang.GetString(99999, "Ember does not write Kodi NFO files for episodes. Turn on NFO for episodes under Settings > TV Shows > Files and Sources > File Naming first."),
+                            mnuMainToolsRewriteContentTVShowEpisodeNFOs.Text, MessageBoxButtons.OK, MessageBoxIcon.Information)
+            Return
+        End If
+        RewriteContent_Prepare(NFO.GetFilesWithSeveralEpisodes().Count)
+        bwRewriteContent.RunWorkerAsync(New Arguments With {.ContentType = Enums.ContentType.TVEpisode})
+    End Sub
+
+    Private Sub RewriteContent_Prepare(ByVal itemCount As Integer)
+        SetControlsEnabled(False)
+        tspbLoading.Style = ProgressBarStyle.Continuous
+        Filter_Enable_Movie(False)
+        Filter_Enable_Movieset(False)
+        Filter_Enable_TVShow(False)
+
+        btnCancel.Text = Master.eLang.GetString(1299, "Cancel Rewriting")
+        lblCanceling.Text = Master.eLang.GetString(1300, "Canceling Rewriting...")
+        btnCancel.Visible = True
+        lblCanceling.Visible = False
+        prbCanceling.Visible = False
+        pnlCancel.Visible = True
+
+        tspbLoading.Maximum = itemCount + 1
+        tspbLoading.Value = 0
+        tslLoading.Text = Master.eLang.GetString(1297, "Rewriting Media:")
+        tspbLoading.Visible = True
+        tslLoading.Visible = True
+        Application.DoEvents()
+        bwRewriteContent.WorkerReportsProgress = True
+        bwRewriteContent.WorkerSupportsCancellation = True
     End Sub
 
     Private Sub RewriteContent_DoWork(ByVal sender As Object, ByVal e As System.ComponentModel.DoWorkEventArgs) Handles bwRewriteContent.DoWork
@@ -14785,6 +14803,18 @@ Public Class frmMain
                     Next
                     SQLtransaction.Commit()
                 End Using
+            Case Enums.ContentType.TVEpisode
+                Dim files = NFO.GetFilesWithSeveralEpisodes()
+                Dim result As New EpisodeNfoResult With {.Total = files.Count}
+                e.Result = result
+                For Each item In files
+                    If bwRewriteContent.CancellationPending Then Return
+                    bwRewriteContent.ReportProgress(iCount, Path.GetFileName(item.Value))
+                    Dim created = NFO.AddMissingEpisodeNfos(item.Key)
+                    If created < 0 Then result.Failed.Add(item.Value) Else result.Created += created
+                    iCount += 1
+                    result.Checked = iCount
+                Next
         End Select
     End Sub
 
@@ -14803,7 +14833,33 @@ Public Class frmMain
         pnlCancel.Visible = False
 
         DataGridView_FillList_Main(True, True, True)
+
+        Dim episodeNfos = If(e.Error Is Nothing, TryCast(e.Result, EpisodeNfoResult), Nothing)
+        If episodeNfos IsNot Nothing Then RewriteContent_ShowEpisodeNfoResult(episodeNfos)
     End Sub
+
+    Private Sub RewriteContent_ShowEpisodeNfoResult(ByVal result As EpisodeNfoResult)
+        Dim summary = String.Format(Master.eLang.GetString(99999, "{0} new NFO files. {1} of {2} videos with several episodes checked."), result.Created, result.Checked, result.Total)
+        logger.Info(summary)
+        SetStatus(summary)
+        If result.Failed.Count = 0 Then Return
+
+        Dim names = String.Join(Environment.NewLine, result.Failed.Take(10).Select(Function(f) Path.GetFileName(f)))
+        If result.Failed.Count > 10 Then names = String.Concat(names, Environment.NewLine, "...")
+        MessageBox.Show(String.Concat(summary, Environment.NewLine, Environment.NewLine,
+                                      String.Format(Master.eLang.GetString(99999, "{0} videos could not be reached or their files could not be written:"), result.Failed.Count), Environment.NewLine,
+                                      names, Environment.NewLine, Environment.NewLine,
+                                      Master.eLang.GetString(99999, "Check that the drive is connected, then run this again. Details are in the log.")),
+                        mnuMainToolsRewriteContentTVShowEpisodeNFOs.Text, MessageBoxButtons.OK, MessageBoxIcon.Warning)
+    End Sub
+
+    Private NotInheritable Class EpisodeNfoResult
+        Public Property Total As Integer
+        Public Property Checked As Integer
+        Public Property Created As Integer
+        Public ReadOnly Property Failed As New List(Of String)
+    End Class
+
     ''' <summary>
     ''' Load existing movie content and save it again with all selected filenames
     ''' </summary>
@@ -17937,6 +17993,10 @@ Public Class frmMain
 
     Private Sub mnuMainToolsRewriteContentTVShowNFO_Click(ByVal sender As Object, ByVal e As EventArgs) Handles mnuMainToolsRewriteContentTVShowNFO.Click
         RewriteContent_All_TVShow(False)
+    End Sub
+
+    Private Sub mnuMainToolsRewriteContentTVShowEpisodeNFOs_Click(ByVal sender As Object, ByVal e As EventArgs) Handles mnuMainToolsRewriteContentTVShowEpisodeNFOs.Click
+        RewriteContent_MissingEpisodeNfos()
     End Sub
 
     Private Sub mnuTagsAdd_Click(ByVal sender As Object, ByVal e As EventArgs) Handles mnuTagsAdd.Click

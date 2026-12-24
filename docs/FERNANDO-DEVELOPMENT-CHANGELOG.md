@@ -4,6 +4,13 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Missing episode NFOs for Kodi 22 (1.13.3, 2026-12-24, awaiting acceptance)
+
+- Kodi 22 RC2 was checked against the library. A video with several episodes and the NFOs from 1.13.0 has the right title and plot for each episode. With only the common NFO the examined videos had the details of the first episode twice.
+- New menu item *Tools > Rewrite TV Show Content > Missing NFOs of Files with Several Episodes (Kodi 22)*. It creates the missing NFO of each episode and nothing else: existing files, other videos and the database are not changed, so a second run creates nothing. *NFO Only* would have saved every episode of the library.
+- The status bar shows the number of new files. Videos that are not available are listed in a message.
+- The Kodi NFO fixture covers this with 7 more assertions. The library scan fixture failed in about one of ten runs under load because it did not wait for messages that follow the end of a scan; it now receives them on one thread like Ember. Both Release builds have zero errors and both architectures passed 620 assertions.
+
 ## TVDB search by show name (1.13.2, 2026-12-24)
 
 - TheTVDB's old interfaces no longer return any result for a search by name, not even for *Game of Thrones*. Show details, episodes, artwork and the lookup by IMDb ID still work. A new show without a TVDB or IMDb ID therefore opened an empty search window or was skipped by TVDB in automatic scrapes.

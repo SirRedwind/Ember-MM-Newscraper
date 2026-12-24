@@ -80,6 +80,7 @@ Partial Class frmMain
         Me.mnuMainToolsRewriteContentTVShow = New System.Windows.Forms.ToolStripMenuItem()
         Me.mnuMainToolsRewriteContentTVShowAll = New System.Windows.Forms.ToolStripMenuItem()
         Me.mnuMainToolsRewriteContentTVShowNFO = New System.Windows.Forms.ToolStripMenuItem()
+        Me.mnuMainToolsRewriteContentTVShowEpisodeNFOs = New System.Windows.Forms.ToolStripMenuItem()
         Me.mnuMainToolsSeparator2 = New System.Windows.Forms.ToolStripSeparator()
         Me.mnuMainToolsExport = New System.Windows.Forms.ToolStripMenuItem()
         Me.mnuMainToolsExportMovies = New System.Windows.Forms.ToolStripMenuItem()
@@ -1477,7 +1478,7 @@ Partial Class frmMain
         '
         'mnuMainToolsRewriteContentTVShow
         '
-        Me.mnuMainToolsRewriteContentTVShow.DropDownItems.AddRange(New System.Windows.Forms.ToolStripItem() {Me.mnuMainToolsRewriteContentTVShowAll, Me.mnuMainToolsRewriteContentTVShowNFO})
+        Me.mnuMainToolsRewriteContentTVShow.DropDownItems.AddRange(New System.Windows.Forms.ToolStripItem() {Me.mnuMainToolsRewriteContentTVShowAll, Me.mnuMainToolsRewriteContentTVShowNFO, Me.mnuMainToolsRewriteContentTVShowEpisodeNFOs})
         Me.mnuMainToolsRewriteContentTVShow.Image = CType(resources.GetObject("mnuMainToolsRewriteContentTVShow.Image"), System.Drawing.Image)
         Me.mnuMainToolsRewriteContentTVShow.Name = "mnuMainToolsRewriteContentTVShow"
         Me.mnuMainToolsRewriteContentTVShow.Size = New System.Drawing.Size(286, 22)
@@ -1495,6 +1496,13 @@ Partial Class frmMain
         Me.mnuMainToolsRewriteContentTVShowNFO.Name = "mnuMainToolsRewriteContentTVShowNFO"
         Me.mnuMainToolsRewriteContentTVShowNFO.Size = New System.Drawing.Size(124, 22)
         Me.mnuMainToolsRewriteContentTVShowNFO.Text = "NFO Only"
+        '
+        'mnuMainToolsRewriteContentTVShowEpisodeNFOs
+        '
+        Me.mnuMainToolsRewriteContentTVShowEpisodeNFOs.Image = Global.Ember_Media_Manager.My.Resources.Resources.hasNfo
+        Me.mnuMainToolsRewriteContentTVShowEpisodeNFOs.Name = "mnuMainToolsRewriteContentTVShowEpisodeNFOs"
+        Me.mnuMainToolsRewriteContentTVShowEpisodeNFOs.Size = New System.Drawing.Size(124, 22)
+        Me.mnuMainToolsRewriteContentTVShowEpisodeNFOs.Text = "Missing NFOs of Files with Several Episodes (Kodi 22)"
         '
         'mnuMainToolsSeparator2
         '
@@ -11293,6 +11301,7 @@ Partial Class frmMain
     Friend WithEvents mnuMainToolsRewriteContentMovieSetNFO As ToolStripMenuItem
     Friend WithEvents mnuMainToolsRewriteContentTVShowAll As ToolStripMenuItem
     Friend WithEvents mnuMainToolsRewriteContentTVShowNFO As ToolStripMenuItem
+    Friend WithEvents mnuMainToolsRewriteContentTVShowEpisodeNFOs As ToolStripMenuItem
     Friend WithEvents pbVideoChannels As PictureBox
     Friend WithEvents ToolStripSeparator1 As ToolStripSeparator
     Friend WithEvents mnuMainHelpBugTracker As ToolStripMenuItem

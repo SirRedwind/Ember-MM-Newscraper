@@ -117,6 +117,39 @@ static class KodiNfo
         Check(Value(first, "title") == "Alone" && Value(nfo, "title") == "Alone", "an NFO that remains is updated for a single episode");
     }
 
+    static void Missing()
+    {
+        string folder = Folder("Missing"), name = Path.Combine(folder, "Old S01E01E02"), lost = Path.Combine(folder, "Lost S01E05E06.mkv");
+        File.WriteAllText(name + ".mkv", "video");
+        File.WriteAllText(lost, "video");
+        var show = new Database.DBElement(Enums.ContentType.TVShow) { ShowPath = folder, TVShow = new TVShow { Title = "Missing" } };
+        show = Master.DB.Save_TVShow(ref show, false, false, false, false);
+        Action<string, int> add = (video, number) => Master.DB.Save_TVEpisode(new Database.DBElement(Enums.ContentType.TVEpisode) { Filename = video, ShowID = show.ID, ShowPath = folder, TVEpisode = new EpisodeDetails { Season = 1, Episode = number, Title = "Title" + number, Plot = "Plot" + number } }, false, true, false, false, false, false);
+        foreach (int number in new[] { 1, 2 }) add(name + ".mkv", number);
+        foreach (int number in new[] { 5, 6 }) add(lost, number);
+        string single = Path.Combine(folder, "Single S01E03.mkv");
+        File.WriteAllText(single, "video");
+        add(single, 3);
+
+        string first = name + "-S01E01.nfo", second = name + "-S01E02.nfo", expected = File.ReadAllText(second);
+        File.WriteAllText(first, "<episodedetails><title>Mine</title></episodedetails>");
+        File.Delete(second);
+        File.Delete(lost);
+        foreach (string file in Directory.GetFiles(folder, "Lost*-S*.nfo")) File.Delete(file);
+        string common = File.ReadAllText(name + ".nfo"), names = Names(folder);
+        Func<string> rows = () => { using (var command = new SQLiteCommand("SELECT group_concat(idEpisode || Title || ifnull(NfoPath,'') || ifnull(DateAdded,'')) FROM episode", Master.DB.MyVideosDBConn)) return command.ExecuteScalar().ToString(); };
+        string before = rows();
+
+        var files = NFO.GetFilesWithSeveralEpisodes().Where(f => f.Value.StartsWith(folder)).ToList();
+        Check(NFO.UsesEpisodeNfos && files.Count == 2, "only videos with several episodes are listed: " + files.Count);
+        Check(NFO.AddMissingEpisodeNfos(files.Single(f => f.Value.Contains("Old")).Key) == 1, "one missing NFO is created");
+        Check(File.ReadAllText(second) == expected, "it equals the NFO of a normal save");
+        Check(Value(first, "title") == "Mine" && File.ReadAllText(name + ".nfo") == common, "existing NFOs are not changed");
+        Check(NFO.AddMissingEpisodeNfos(files.Single(f => f.Value.Contains("Old")).Key) == 0, "the second run creates nothing");
+        Check(NFO.AddMissingEpisodeNfos(files.Single(f => f.Value.Contains("Lost")).Key) == -1 && Names(folder).Split(' ').Length == names.Split(' ').Length + 2, "a video that is not available gets no NFO");
+        Check(rows() == before, "the database is not changed");
+    }
+
     static void Scan()
     {
         string folder = Folder("Kodi"), name = Path.Combine(folder, "Kodi S02E03E04");
@@ -167,7 +200,7 @@ static class KodiNfo
         Master.eSettings.SetDefaultsForLists(Enums.DefaultType.All, true);
         AdvancedSettings.Start();
         Check(Master.DB.Connect_MyVideos(), "isolated database opened");
-        try { Movies(); Shows(); Episodes(); Scan(); Sets(); }
+        try { Movies(); Shows(); Episodes(); Missing(); Scan(); Sets(); }
         catch (Exception ex) { failed++; Console.WriteLine("FAILED " + ex); }
         finally { Master.DB.Close_MyVideos(); }
         Console.WriteLine("{0} Kodi NFO assertions, {1} failed", checks, failed);

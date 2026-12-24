@@ -2343,6 +2343,61 @@ Public Class NFO
         End Try
     End Sub
 
+    ''' <summary>
+    ''' True if each episode of a file with several episodes gets its own NFO as well
+    ''' </summary>
+    Public Shared ReadOnly Property UsesEpisodeNfos As Boolean
+        Get
+            Return Master.eSettings.TVUseFrodo AndAlso Master.eSettings.TVEpisodeNFOFrodo
+        End Get
+    End Property
+
+    ''' <summary>
+    ''' The video files with several episodes, each with the ID of one of its episodes
+    ''' </summary>
+    Public Shared Function GetFilesWithSeveralEpisodes() As List(Of KeyValuePair(Of Long, String))
+        Dim files As New List(Of KeyValuePair(Of Long, String))
+        Using command As SQLite.SQLiteCommand = Master.DB.MyVideosDBConn.CreateCommand()
+            command.CommandText = "SELECT MIN(episode.idEpisode), files.strFilename FROM episode INNER JOIN files ON files.idFile = episode.idFile GROUP BY episode.idFile HAVING COUNT(DISTINCT episode.Season || 'x' || episode.Episode) > 1 ORDER BY files.strFilename"
+            Using reader As SQLite.SQLiteDataReader = command.ExecuteReader()
+                While reader.Read()
+                    files.Add(New KeyValuePair(Of Long, String)(reader.GetInt64(0), reader.GetString(1)))
+                End While
+            End Using
+        End Using
+        Return files
+    End Function
+
+    ''' <summary>
+    ''' Creates the missing NFOs of single episodes for a file with several episodes. Existing files and the database are not changed.
+    ''' </summary>
+    ''' <returns>The number of new files, or -1 if the video is not available or a file could not be created</returns>
+    Public Shared Function AddMissingEpisodeNfos(ByVal idEpisode As Long) As Integer
+        Dim videoPath = String.Empty
+        Try
+            Dim dbElement = Master.DB.Load_TVEpisode(idEpisode, False)
+            videoPath = dbElement.Filename
+            If Not File.Exists(videoPath) Then
+                logger.Warn("[NFO] No episode NFOs for ""{0}"", the video is not available", videoPath)
+                Return -1
+            End If
+
+            Dim count = 0
+            For Each group In BuildEpisodeNfos(dbElement, Nothing).GroupBy(Function(f) NfoExtras.GetEpisodeNfoPath(videoPath, f.Season, f.Episode)).Where(Function(f) f.Key.Length > 0)
+                If File.Exists(group.Key) Then Continue For
+                Dim payload = CombineEpisodeNfos(group.Take(1).ToList, Nothing)
+                Using target As New FileStream(group.Key, FileMode.CreateNew, FileAccess.Write)
+                    target.Write(payload, 0, payload.Length)
+                End Using
+                count += 1
+            Next
+            Return count
+        Catch ex As Exception
+            logger.Error(ex, String.Format("[NFO] The episode NFOs of ""{0}"" could not be created", videoPath))
+            Return -1
+        End Try
+    End Function
+
     Private Shared Function BuildEpisodeNfos(tDBElement As Database.DBElement, timings As Database.EpisodeSaveTimings) As List(Of (Season As Integer, Episode As Integer, Text As String))
         Dim episodes As New List(Of MediaContainers.EpisodeDetails)
         Dim lookupStart = If(timings Is Nothing, 0L, Stopwatch.GetTimestamp())

@@ -147,6 +147,9 @@ static class LibraryScan
         Action<int, string> movie = (id, path) => Execute("INSERT OR REPLACE INTO movie(idMovie,idSource,MoviePath,Type,Title) VALUES(" + id + ",90001,?,1,'Fixture')", path);
         movie(26197, known);
         movie(26198, missing);
+        // As in Ember, all messages of a scan arrive on this thread. Otherwise the ones that follow ScannerEnded can come too late.
+        WindowsFormsSynchronizationContext.AutoInstall = false;
+        SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
         var scan = new Scanner();
         bool ended = false;
         string unreachable = null, unnumbered = null;
