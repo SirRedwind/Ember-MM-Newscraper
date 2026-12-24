@@ -1903,6 +1903,18 @@ Public Class Database
         Return String.Empty
     End Function
 
+    Friend Function Get_MediaFilePath(ByVal dbElement As DBElement, ByVal type As Enums.ModifierType) As String
+        If Not dbElement.IDSpecified Then Return String.Empty
+        Dim column = If(type = Enums.ModifierType.MainTheme, "ThemePath", "TrailerPath")
+        Using sqlCommand As SQLiteCommand = _myvideosDBConn.CreateCommand()
+            sqlCommand.CommandText = If(dbElement.ContentType = Enums.ContentType.Movie,
+                String.Format("SELECT {0} FROM movie WHERE idMovie=?;", column),
+                String.Format("SELECT {0} FROM tvshow WHERE idShow=?;", column))
+            sqlCommand.Parameters.AddWithValue("id", dbElement.ID)
+            Return Convert.ToString(sqlCommand.ExecuteScalar())
+        End Using
+    End Function
+
     Public Function Get_EpisodeSorting_TVShow(ByVal showID As Long) As Enums.EpisodeSorting
         Dim sEpisodeSorting As Enums.EpisodeSorting = Enums.EpisodeSorting.Episode
         Using SQLcommand As SQLiteCommand = _myvideosDBConn.CreateCommand()

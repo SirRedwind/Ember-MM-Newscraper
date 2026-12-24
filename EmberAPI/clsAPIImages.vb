@@ -171,6 +171,7 @@ Public Class Images
     ''' <remarks></remarks>
     Public Shared Sub Delete_MovieSet(ByVal DBMovieSet As Database.DBElement, ByVal ImageType As Enums.ModifierType, Optional ByVal bForceOldTitle As Boolean = False)
         If String.IsNullOrEmpty(DBMovieSet.MovieSet.Title) Then Return
+        If bForceOldTitle AndAlso String.IsNullOrEmpty(DBMovieSet.MovieSet.OldTitle) Then Return 'a new movieset has no files from a previous title
 
         Try
             For Each a In FileUtils.GetFilenameList.MovieSet(DBMovieSet, ImageType, bForceOldTitle)
@@ -467,26 +468,6 @@ Public Class Images
         End If
     End Sub
 
-    Private Sub SaveArtworkFileIfChanged(ByVal path As String)
-        If Not ArtworkFileMatches(path) Then SaveToFile(path)
-    End Sub
-
-    Private Function ArtworkFileMatches(ByVal path As String) As Boolean
-        If HasMemoryStream Then
-            Try
-                'Check length and compare bytes using the same open file handle.
-                Using reader As New BinaryReader(File.OpenRead(path))
-                    If reader.BaseStream.Length = _ms.Length AndAlso
-                        reader.ReadBytes(CInt(_ms.Length)).SequenceEqual(_ms.ToArray()) AndAlso
-                        reader.BaseStream.ReadByte() = -1 Then Return True
-                End Using
-            Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse
-                TypeOf ex Is ArgumentException OrElse TypeOf ex Is NotSupportedException OrElse TypeOf ex Is System.Security.SecurityException
-                'An unavailable comparison retains the normal save path and its error handling.
-            End Try
-        End If
-        Return False
-    End Function
     ''' <summary>
     ''' Save the image as a Movie image
     ''' </summary>
@@ -591,48 +572,9 @@ Public Class Images
         Return strReturn
     End Function
 
-    Private Function TrySaveArtworkFile(ByVal destination As String) As Boolean
-        Dim temporaryPath As String = Nothing
-        Dim ownsTemporaryFile As Boolean = False
-        Try
-            If _ms.Length = 0 OrElse destination.Length > 260 Then
-                logger.Warn("[Artwork] Artwork write skipped (empty image or excessive path length).")
-                Return False
-            End If
-
-            Dim directoryPath = Path.GetDirectoryName(destination)
-            Directory.CreateDirectory(directoryPath)
-            temporaryPath = Path.Combine(directoryPath, Path.GetRandomFileName() & ".tmp")
-            Using output As New FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None)
-                ownsTemporaryFile = True
-                _ms.WriteTo(output)
-                output.Flush()
-            End Using
-
-            If File.Exists(destination) Then
-                File.Replace(temporaryPath, destination, Nothing)
-            Else
-                File.Move(temporaryPath, destination)
-            End If
-            ownsTemporaryFile = False
-            Return True
-        Catch ex As Exception
-            logger.Warn("[Artwork] Artwork write failed ({0}).", ex.GetBaseException().GetType().Name)
-            Return False
-        Finally
-            If ownsTemporaryFile Then
-                Try
-                    File.Delete(temporaryPath)
-                Catch ex As Exception
-                    logger.Warn("[Artwork] Temporary artwork cleanup failed ({0}).", ex.GetBaseException().GetType().Name)
-                End Try
-            End If
-        End Try
-    End Function
-
     Private Sub SaveConfirmedArtworkFiles(paths As IEnumerable(Of String), ByRef savedPath As String, ByRef writeFailed As Boolean)
         For Each path In paths
-            If ArtworkFileMatches(path) OrElse TrySaveArtworkFile(path) Then
+            If ConfirmedFiles.Matches(path, _ms) OrElse ConfirmedFiles.TrySave(path, _ms) Then
                 savedPath = path
             Else
                 writeFailed = True
@@ -647,7 +589,13 @@ Public Class Images
     ''' <returns><c>String</c> path to the saved image</returns>
     ''' <remarks></remarks>
     Public Function Save_MovieSet(ByVal tDBElement As Database.DBElement, ByVal tImageType As Enums.ModifierType) As String
+        Dim writeFailed As Boolean
+        Return Save_MovieSet(tDBElement, tImageType, writeFailed)
+    End Function
+
+    Friend Function Save_MovieSet(ByVal tDBElement As Database.DBElement, ByVal tImageType As Enums.ModifierType, ByRef writeFailed As Boolean) As String
         Dim strReturn As String = String.Empty
+        writeFailed = False
 
         Dim doResize As Boolean = False
         Dim bResizeEnabled As Boolean = False
@@ -692,11 +640,18 @@ Public Class Images
                 UpdateMSfromImg(_image, intQuality)
             End If
 
-            For Each a In FileUtils.GetFilenameList.MovieSet(tDBElement, tImageType)
-                SaveToFile(a)
-                strReturn = a
-            Next
+            Dim destinations = FileUtils.GetFilenameList.MovieSet(tDBElement, tImageType)
+            SaveConfirmedArtworkFiles(destinations, strReturn, writeFailed)
+
+            'Artwork named after the previous title is obsolete once the new files are in place
+            If tDBElement.MovieSet.TitleHasChanged AndAlso Not String.IsNullOrEmpty(tDBElement.MovieSet.OldTitle) AndAlso Not writeFailed Then
+                Dim active As New HashSet(Of String)(destinations.Select(Function(p) Path.GetFullPath(p)), StringComparer.OrdinalIgnoreCase)
+                For Each obsolete In FileUtils.GetFilenameList.MovieSet(tDBElement, tImageType, True)
+                    If Not active.Contains(Path.GetFullPath(obsolete)) AndAlso File.Exists(obsolete) Then Delete(obsolete)
+                Next
+            End If
         Catch ex As Exception
+            writeFailed = True
             logger.Error(ex, New StackFrame().GetMethod().Name)
         End Try
 
@@ -962,337 +917,191 @@ Public Class Images
     End Function
 
     Public Shared Sub SaveMovieActorThumbs(ByVal mMovie As Database.DBElement)
-        'First, (Down)Load all actor thumbs from LocalFilePath or URL
-        For Each tActor As MediaContainers.Person In mMovie.Movie.Actors
-            tActor.Thumb.LoadAndCache(mMovie.ContentType, True)
-        Next
-
-        'Second, remove the old ones
-        Delete_Movie(mMovie, Enums.ModifierType.MainActorThumbs, False)
-
-        'Thirdly, save all actor thumbs
-        For Each tActor As MediaContainers.Person In mMovie.Movie.Actors
-            If tActor.Thumb.LoadAndCache(mMovie.ContentType, True) Then
-                tActor.Thumb.LocalFilePath = tActor.Thumb.ImageOriginal.SaveAsMovieActorThumb(mMovie, tActor)
-            End If
-        Next
+        SaveActorThumbs(mMovie.Movie.Actors, mMovie.ContentType,
+                        FileUtils.GetFilenameList.Movie(mMovie, Enums.ModifierType.MainActorThumbs), True)
     End Sub
-    ''' <summary>
-    ''' Save the image as an actor thumbnail
-    ''' </summary>
-    ''' <param name="aMovie"><c>Database.DBElement</c> representing the movie being referred to</param>
-    ''' <param name="actor"><c>MediaContainers.Person</c> representing the actor</param>
-    ''' <returns><c>String</c> path to the saved image</returns>
-    ''' <remarks></remarks>
-    Public Function SaveAsMovieActorThumb(ByVal aMovie As Database.DBElement, ByVal actor As MediaContainers.Person) As String
-        Dim tPath As String = String.Empty
-
-        For Each a In FileUtils.GetFilenameList.Movie(aMovie, Enums.ModifierType.MainActorThumbs)
-            tPath = a.Replace("<placeholder>", actor.Name.Replace(" ", "_"))
-            SaveToFile(tPath)
-        Next
-
-        Clear() 'Dispose to save memory
-        Return tPath
-    End Function
-    ''' <summary>
-    ''' Save all movie Extrafanarts
-    ''' </summary>
-    ''' <param name="mMovie"><c>Database.DBElement</c> representing the movie being referred to</param>
-    ''' <returns><c>String</c> path to the saved image</returns>
-    ''' <remarks></remarks>
-    Public Shared Function SaveMovieExtrafanarts(ByVal mMovie As Database.DBElement) As String
-        Dim efPath As String = String.Empty
-
-        'First, (Down)Load all Extrafanarts from LocalFilePath or URL
-        For Each eImg As MediaContainers.Image In mMovie.ImagesContainer.Extrafanarts
-            eImg.LoadAndCache(mMovie.ContentType, True)
-        Next
-
-        'Second, remove the old ones
-        Delete_Movie(mMovie, Enums.ModifierType.MainExtrafanarts, False)
-
-        'Thirdly, save all Extrafanarts
-        For Each eImg As MediaContainers.Image In mMovie.ImagesContainer.Extrafanarts
-            If eImg.LoadAndCache(mMovie.ContentType, True) Then
-                efPath = eImg.ImageOriginal.SaveAsMovieExtrafanart(mMovie, If(Not String.IsNullOrEmpty(eImg.URLOriginal), Path.GetFileName(eImg.URLOriginal), Path.GetFileName(eImg.LocalFilePath)))
-            End If
-        Next
-
-        'If efPath is empty (i.e. expert setting enabled but expert extrafanart scraping disabled) it will cause Ember to crash, therefore do check first
-        If Not String.IsNullOrEmpty(efPath) Then
-            Return Directory.GetParent(efPath).FullName
-        Else
-            Return String.Empty
-        End If
-    End Function
-    ''' <summary>
-    ''' Save the image as a movie's extrafanart
-    ''' </summary>
-    ''' <param name="mMovie"><c>Structures.DBMovie</c> representing the movie being referred to</param>
-    ''' <returns><c>String</c> path to the saved image</returns>
-    ''' <remarks></remarks>
-    Public Function SaveAsMovieExtrafanart(ByVal mMovie As Database.DBElement, ByVal sName As String) As String
-        Dim efPath As String = String.Empty
-        Dim iMod As Integer = 0
-        Dim iVal As Integer = 1
-
-        If String.IsNullOrEmpty(mMovie.Filename) Then Return efPath
-
-        Dim doResize As Boolean = False
-        If Master.eSettings.MovieExtrafanartsResize Then
-            If _image Is Nothing Then LoadFromMemoryStream()
-            doResize = _image.Width > Master.eSettings.MovieExtrafanartsWidth OrElse _image.Height > Master.eSettings.MovieExtrafanartsHeight
-        End If
-
-        Try
-            If doResize Then
-                ImageUtils.ResizeImage(_image, Master.eSettings.MovieExtrafanartsWidth, Master.eSettings.MovieExtrafanartsHeight)
-                'need to align _immage and _ms
-                UpdateMSfromImg(_image)
-            End If
-
-            For Each a In FileUtils.GetFilenameList.Movie(mMovie, Enums.ModifierType.MainExtrafanarts)
-                If Not String.IsNullOrEmpty(a) Then
-                    If Not Directory.Exists(a) Then
-                        Directory.CreateDirectory(a)
-                    End If
-                    If String.IsNullOrEmpty(sName) Then
-                        iMod = Functions.GetExtrafanartsModifier(a)
-                        iVal = iMod + 1
-                        sName = Path.Combine(a, String.Concat("extrafanart", iVal, ".jpg"))
-                    End If
-                    efPath = Path.Combine(a, sName)
-                    SaveToFile(efPath)
-                End If
-            Next
-        Catch ex As Exception
-            logger.Error(ex, New StackFrame().GetMethod().Name)
-        End Try
-
-        Clear() 'Dispose to save memory
-        Return efPath
-    End Function
-    ''' <summary>
-    ''' Save all movie Extrathumbs
-    ''' </summary>
-    ''' <param name="mMovie"><c>Database.DBElement</c> representing the movie being referred to</param>
-    ''' <returns><c>String</c> path to the saved image</returns>
-    ''' <remarks></remarks>
-    Public Shared Function SaveMovieExtrathumbs(ByVal mMovie As Database.DBElement) As String
-        Dim etPath As String = String.Empty
-
-        'First, (Down)Load all Extrathumbs from LocalFilePath or URL
-        For Each eImg As MediaContainers.Image In mMovie.ImagesContainer.Extrathumbs
-            eImg.LoadAndCache(mMovie.ContentType, True)
-        Next
-
-        'Secound, remove the old ones
-        Delete_Movie(mMovie, Enums.ModifierType.MainExtrathumbs, False)
-
-        'Thirdly, save all Extrathumbs
-        For Each eImg As MediaContainers.Image In mMovie.ImagesContainer.Extrathumbs.OrderBy(Function(f) f.Index)
-            If eImg.LoadAndCache(mMovie.ContentType, True) Then
-                etPath = eImg.ImageOriginal.SaveAsMovieExtrathumb(mMovie)
-            End If
-        Next
-
-        'If etPath is empty (i.e. expert setting enabled but expert extrathumb scraping disabled) it will cause Ember to crash, therefore do check first
-        If Not String.IsNullOrEmpty(etPath) Then
-            Return Directory.GetParent(etPath).FullName
-        Else
-            Return String.Empty
-        End If
-    End Function
-    ''' <summary>
-    ''' Save the image as a movie's extrathumb
-    ''' </summary>
-    ''' <param name="mMovie"><c>Database.DBElement</c> representing the movie being referred to</param>
-    ''' <returns><c>String</c> path to the saved image</returns>
-    ''' <remarks></remarks>
-    Public Function SaveAsMovieExtrathumb(ByVal mMovie As Database.DBElement) As String
-        Dim etPath As String = String.Empty
-        Dim iMod As Integer = 0
-        Dim iVal As Integer = 1
-
-        If String.IsNullOrEmpty(mMovie.Filename) Then Return etPath
-
-        Dim doResize As Boolean = False
-        If Master.eSettings.MovieExtrathumbsResize Then
-            If _image Is Nothing Then LoadFromMemoryStream()
-            doResize = _image.Width > Master.eSettings.MovieExtrathumbsWidth OrElse _image.Height > Master.eSettings.MovieExtrathumbsHeight
-        End If
-
-        Try
-            If doResize Then
-                ImageUtils.ResizeImage(_image, Master.eSettings.MovieExtrathumbsWidth, Master.eSettings.MovieExtrathumbsHeight)
-                'need to align _immage and _ms
-                UpdateMSfromImg(_image)
-            End If
-
-            For Each a In FileUtils.GetFilenameList.Movie(mMovie, Enums.ModifierType.MainExtrathumbs)
-                If Not String.IsNullOrEmpty(a) Then
-                    If Not Directory.Exists(a) Then
-                        Directory.CreateDirectory(a)
-                    End If
-                    iMod = Functions.GetExtrathumbsModifier(a)
-                    iVal = iMod + 1
-                    etPath = Path.Combine(a, String.Concat("thumb", iVal, ".jpg"))
-                    SaveToFile(etPath)
-                End If
-            Next
-        Catch ex As Exception
-            logger.Error(ex, New StackFrame().GetMethod().Name)
-        End Try
-
-        Clear() 'Dispose to save memory
-        Return etPath
-    End Function
 
     Public Shared Sub SaveTVEpisodeActorThumbs(ByVal mEpisode As Database.DBElement)
-        'First, (Down)Load all actor thumbs from LocalFilePath or URL
-        For Each tActor As MediaContainers.Person In mEpisode.TVEpisode.Actors
-            tActor.Thumb.LoadAndCache(mEpisode.ContentType, True)
-        Next
-
-        'Secound, remove the old ones
-        'Images.Delete_TVEpisode(mEpisode, Enums.ModifierType.EpisodeActorThumbs) 'TODO: find a way to only remove actor thumbs that not needed in other episodes with same actor thumbs path
-
-        'Thirdly, save all actor thumbs
-        For Each tActor As MediaContainers.Person In mEpisode.TVEpisode.Actors
-            If tActor.Thumb.LoadAndCache(mEpisode.ContentType, True) Then
-                tActor.Thumb.LocalFilePath = tActor.Thumb.ImageOriginal.SaveAsTVEpisodeActorThumb(mEpisode, tActor)
-            End If
-        Next
+        'TODO: find a way to only remove actor thumbs that not needed in other episodes with same actor thumbs path
+        SaveActorThumbs(mEpisode.TVEpisode.Actors, mEpisode.ContentType,
+                        FileUtils.GetFilenameList.TVEpisode(mEpisode, Enums.ModifierType.EpisodeActorThumbs), False)
     End Sub
-    ''' <summary>
-    ''' Save the image as an actor thumbnail
-    ''' </summary>
-    ''' <param name="mEpisode"><c>Database.DBElement</c> representing the episode being referred to</param>
-    ''' <param name="actor"><c>MediaContainers.Person</c> representing the actor</param>
-    ''' <returns><c>String</c> path to the saved image</returns>
-    ''' <remarks></remarks>
-    Public Function SaveAsTVEpisodeActorThumb(ByVal mEpisode As Database.DBElement, ByVal actor As MediaContainers.Person) As String
-        Dim tPath As String = String.Empty
-
-        For Each a In FileUtils.GetFilenameList.TVEpisode(mEpisode, Enums.ModifierType.EpisodeActorThumbs)
-            tPath = a.Replace("<placeholder>", actor.Name.Replace(" ", "_"))
-            SaveArtworkFileIfChanged(tPath)
-        Next
-
-        Clear() 'Dispose to save memory
-        Return tPath
-    End Function
 
     Public Shared Sub SaveTVShowActorThumbs(ByVal mShow As Database.DBElement)
-        'First, (Down)Load all actor thumbs from LocalFilePath or URL
-        For Each tActor As MediaContainers.Person In mShow.TVShow.Actors
-            tActor.Thumb.LoadAndCache(mShow.ContentType, True)
-        Next
-
-        'Secound, remove the old ones
-        Images.Delete_TVShow(mShow, Enums.ModifierType.MainActorThumbs)
-
-        'Thirdly, save all actor thumbs
-        For Each tActor As MediaContainers.Person In mShow.TVShow.Actors
-            If tActor.Thumb.LoadAndCache(mShow.ContentType, True) Then
-                tActor.Thumb.LocalFilePath = tActor.Thumb.ImageOriginal.SaveAsTVShowActorThumb(mShow, tActor)
-            End If
-        Next
+        SaveActorThumbs(mShow.TVShow.Actors, mShow.ContentType,
+                        FileUtils.GetFilenameList.TVShow(mShow, Enums.ModifierType.MainActorThumbs), True)
     End Sub
     ''' <summary>
-    ''' Save the image as an actor thumbnail
+    ''' Save all actor thumbs. An existing thumb stays in place if its replacement can not be loaded or written.
     ''' </summary>
-    ''' <param name="mShow"><c>Database.DBElement</c> representing the show being referred to</param>
-    ''' <param name="actor"><c>MediaContainers.Person</c> representing the actor</param>
-    ''' <returns><c>String</c> path to the saved image</returns>
-    ''' <remarks></remarks>
-    Public Function SaveAsTVShowActorThumb(ByVal mShow As Database.DBElement, ByVal actor As MediaContainers.Person) As String
-        Dim tPath As String = String.Empty
-
-        For Each a In FileUtils.GetFilenameList.TVShow(mShow, Enums.ModifierType.MainActorThumbs)
-            tPath = a.Replace("<placeholder>", actor.Name.Replace(" ", "_"))
-            SaveToFile(tPath)
+    ''' <param name="destinations">Path templates containing the actor name placeholder</param>
+    ''' <param name="removeObsolete">Remove thumbs of actors that are no longer listed</param>
+    Private Shared Sub SaveActorThumbs(ByVal actors As List(Of MediaContainers.Person), ByVal contentType As Enums.ContentType,
+                                       ByVal destinations As List(Of String), ByVal removeObsolete As Boolean)
+        'Load everything first, a thumb of one actor could be the source for another one
+        For Each tActor In actors
+            tActor.Thumb.LoadAndCache(contentType, True)
         Next
 
-        Clear() 'Dispose to save memory
-        Return tPath
+        Dim current As New List(Of String)
+        For Each tActor In actors
+            If Not tActor.Thumb.SourceSpecified Then Continue For
+            Dim strName As String = tActor.Name.Replace(" ", "_")
+            Dim loaded As Boolean = tActor.Thumb.ImageOriginal.HasMemoryStream
+            Dim savedPath As String = String.Empty
+            current.Add(strName)
+            For Each destination In destinations
+                Dim tPath As String = destination.Replace("<placeholder>", strName)
+                If loaded AndAlso (ConfirmedFiles.Matches(tPath, tActor.Thumb.ImageOriginal._ms) OrElse
+                    ConfirmedFiles.TrySave(tPath, tActor.Thumb.ImageOriginal._ms)) OrElse File.Exists(tPath) Then savedPath = tPath
+            Next
+            If loaded OrElse Not String.IsNullOrEmpty(savedPath) Then tActor.Thumb.LocalFilePath = savedPath
+            If loaded Then tActor.Thumb.ImageOriginal.Clear() 'Dispose to save memory
+        Next
+
+        If removeObsolete Then
+            For Each destination In destinations
+                Dim samplePath As String = destination.Replace("<placeholder>", "dummy")
+                Dim extension As String = Path.GetExtension(samplePath)
+                ConfirmedFiles.DeleteImagesExcept(Path.GetDirectoryName(samplePath), current.Select(Function(name) name & extension))
+            Next
+        End If
+    End Sub
+
+    Public Shared Function SaveMovieExtrafanarts(ByVal mMovie As Database.DBElement) As String
+        If mMovie.ImagesContainer.Extrafanarts.Count = 0 Then
+            Delete_Movie(mMovie, Enums.ModifierType.MainExtrafanarts, False)
+            Return String.Empty
+        End If
+        Return SaveExtraImages(mMovie.ImagesContainer.Extrafanarts, mMovie.ContentType,
+                               FileUtils.GetFilenameList.Movie(mMovie, Enums.ModifierType.MainExtrafanarts), mMovie.ExtrafanartsPath, False,
+                               Master.eSettings.MovieExtrafanartsResize, Master.eSettings.MovieExtrafanartsWidth, Master.eSettings.MovieExtrafanartsHeight)
+    End Function
+
+    Public Shared Function SaveMovieExtrathumbs(ByVal mMovie As Database.DBElement) As String
+        If mMovie.ImagesContainer.Extrathumbs.Count = 0 Then
+            Delete_Movie(mMovie, Enums.ModifierType.MainExtrathumbs, False)
+            Return String.Empty
+        End If
+        Return SaveExtraImages(mMovie.ImagesContainer.Extrathumbs.OrderBy(Function(f) f.Index).ToList(), mMovie.ContentType,
+                               FileUtils.GetFilenameList.Movie(mMovie, Enums.ModifierType.MainExtrathumbs), mMovie.ExtrathumbsPath, True,
+                               Master.eSettings.MovieExtrathumbsResize, Master.eSettings.MovieExtrathumbsWidth, Master.eSettings.MovieExtrathumbsHeight)
     End Function
 
     Public Shared Function SaveTVShowExtrafanarts(ByVal mShow As Database.DBElement) As String
-        Dim efPath As String = String.Empty
-        Dim iMod As Integer = 0
-        Dim iVal As Integer = 1
-
-        'First, (Down)Load all Extrafanarts from LocalFilePath or URL
-        For Each eImg As MediaContainers.Image In mShow.ImagesContainer.Extrafanarts
-            eImg.LoadAndCache(mShow.ContentType, True)
-        Next
-
-        'Secound, remove the old ones
-        Images.Delete_TVShow(mShow, Enums.ModifierType.MainExtrafanarts)
-
-        'Thirdly, save all Extrafanarts
-        For Each eImg As MediaContainers.Image In mShow.ImagesContainer.Extrafanarts
-            If eImg.LoadAndCache(mShow.ContentType, True) Then
-                efPath = eImg.ImageOriginal.SaveAsTVShowExtrafanart(mShow, If(Not String.IsNullOrEmpty(eImg.URLOriginal), Path.GetFileName(eImg.URLOriginal), Path.GetFileName(eImg.LocalFilePath)))
-            End If
-        Next
-
-        'If efPath is empty (i.e. expert setting enabled but expert extrafanart scraping disabled) it will cause Ember to crash, therefore do check first
-        If Not String.IsNullOrEmpty(efPath) Then
-            Return Directory.GetParent(efPath).FullName
-        Else
+        If mShow.ImagesContainer.Extrafanarts.Count = 0 Then
+            Delete_TVShow(mShow, Enums.ModifierType.MainExtrafanarts)
             Return String.Empty
         End If
+        Return SaveExtraImages(mShow.ImagesContainer.Extrafanarts, mShow.ContentType,
+                               FileUtils.GetFilenameList.TVShow(mShow, Enums.ModifierType.MainExtrafanarts), mShow.ExtrafanartsPath, False,
+                               Master.eSettings.TVShowExtrafanartsResize, Master.eSettings.TVShowExtrafanartsWidth, Master.eSettings.TVShowExtrafanartsHeight)
     End Function
     ''' <summary>
-    ''' Save the image as a tv show's extrafanart
+    ''' Save all extrafanarts or extrathumbs. The existing images are only removed if every selected image has been loaded and written.
     ''' </summary>
-    ''' <param name="mShow"><c>Database.DBElement</c> representing the TV Show being referred to</param>
-    ''' <returns><c>String</c> path to the saved image</returns>
-    ''' <remarks></remarks>
-    Public Function SaveAsTVShowExtrafanart(ByVal mShow As Database.DBElement, ByVal sName As String) As String
-        Dim efPath As String = String.Empty
-        Dim iMod As Integer = 0
-        Dim iVal As Integer = 1
+    ''' <param name="currentPath">Folder that is currently stored in the database</param>
+    ''' <param name="numbered">Name the images thumb1.jpg, thumb2.jpg, ... instead of using the source name</param>
+    ''' <returns>Folder that contains the images</returns>
+    Private Shared Function SaveExtraImages(ByVal selected As List(Of MediaContainers.Image), ByVal contentType As Enums.ContentType,
+                                            ByVal folders As List(Of String), ByVal currentPath As String, ByVal numbered As Boolean,
+                                            ByVal resize As Boolean, ByVal width As Integer, ByVal height As Integer) As String
+        folders = folders.Where(Function(f) Not String.IsNullOrEmpty(f)).ToList()
+        If folders.Count = 0 Then Return String.Empty
 
-        If String.IsNullOrEmpty(mShow.ShowPath) Then Return efPath
-
-        Dim doResize As Boolean = False
-        If Master.eSettings.TVShowExtrafanartsResize Then
-            If _image Is Nothing Then LoadFromMemoryStream()
-            doResize = _image.Width > Master.eSettings.TVShowExtrafanartsWidth OrElse _image.Height > Master.eSettings.TVShowExtrafanartsHeight
-        End If
-
-        Try
-            If doResize Then
-                ImageUtils.ResizeImage(_image, Master.eSettings.TVShowExtrafanartsWidth, Master.eSettings.TVShowExtrafanartsHeight)
-                'need to align _immage and _ms
-                UpdateMSfromImg(_image)
+        Dim loaded As New List(Of MediaContainers.Image)
+        Dim incomplete As Boolean = False
+        For Each eImg In selected.Distinct()
+            If eImg.LoadAndCache(contentType, True) Then
+                loaded.Add(eImg)
+            ElseIf eImg.SourceIsUnavailable Then
+                incomplete = True
             End If
+        Next
+        If incomplete Then logger.Warn("[Artwork] {0} of {1} extra images could not be loaded, existing images are kept.", selected.Count - loaded.Count, selected.Count)
 
-            For Each a In FileUtils.GetFilenameList.TVShow(mShow, Enums.ModifierType.MainExtrafanarts)
-                If Not String.IsNullOrEmpty(a) Then
-                    If Not Directory.Exists(a) Then
-                        Directory.CreateDirectory(a)
-                    End If
-                    If String.IsNullOrEmpty(sName) Then
-                        iMod = Functions.GetExtrafanartsModifier(a)
-                        iVal = iMod + 1
-                        sName = Path.Combine(a, String.Concat("extrafanart", iVal, ".jpg"))
-                    End If
-                    efPath = Path.Combine(a, sName)
-                    SaveToFile(efPath)
+        Dim savedPath As String = String.Empty
+        Dim savedNames As New Dictionary(Of MediaContainers.Image, String)
+        If loaded.Count > 0 Then
+            If resize Then
+                For Each eImg In loaded
+                    eImg.ImageOriginal.ResizeToFit(width, height)
+                Next
+            End If
+            For Each folder In folders
+                Dim names = GetExtraImageNames(loaded, folder, numbered, incomplete)
+                Dim contents = names.ToDictionary(Function(n) n.Value, Function(n) n.Key.ImageOriginal._ms, StringComparer.OrdinalIgnoreCase)
+                If ConfirmedFiles.TrySaveImageSet(folder, contents, Not incomplete) Then
+                    savedPath = folder
+                    For Each entry In names
+                        savedNames(entry.Key) = Path.Combine(folder, entry.Value)
+                    Next
                 End If
             Next
-        Catch ex As Exception
-            logger.Error(ex, New StackFrame().GetMethod().Name)
-        End Try
+            For Each eImg In loaded
+                If savedNames.ContainsKey(eImg) Then eImg.LocalFilePath = savedNames(eImg)
+                eImg.ImageOriginal.Clear() 'Dispose to save memory
+            Next
+        End If
 
-        Clear() 'Dispose to save memory
-        Return efPath
+        If String.IsNullOrEmpty(savedPath) Then
+            savedPath = folders.FirstOrDefault(Function(f) Directory.Exists(f) AndAlso Directory.EnumerateFiles(f).Any())
+            If savedPath Is Nothing Then savedPath = ConfirmedFiles.RetainedPath(currentPath)
+        End If
+        Return savedPath
     End Function
+
+    Private Shared Function GetExtraImageNames(ByVal images As List(Of MediaContainers.Image), ByVal folder As String,
+                                               ByVal numbered As Boolean, ByVal keepExisting As Boolean) As Dictionary(Of MediaContainers.Image, String)
+        Dim names As New Dictionary(Of MediaContainers.Image, String)
+        Dim used As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        Dim number As Integer = If(numbered AndAlso keepExisting, Functions.GetExtrathumbsModifier(folder), 0)
+        For Each eImg In images
+            Dim name As String
+            If numbered Then
+                'Images that are already in the folder keep their number if the folder is not completely replaced
+                If keepExisting AndAlso IsInFolder(eImg.LocalFilePath, folder) Then Continue For
+                number += 1
+                name = String.Concat("thumb", number, ".jpg")
+            Else
+                name = GetSourceFileName(If(Not String.IsNullOrEmpty(eImg.URLOriginal), eImg.URLOriginal, eImg.LocalFilePath))
+                If String.IsNullOrEmpty(name) Then name = "extrafanart.jpg"
+                Dim baseName As String = Path.GetFileNameWithoutExtension(name)
+                Dim extension As String = Path.GetExtension(name)
+                Dim suffix As Integer = 1
+                While used.Contains(name)
+                    suffix += 1
+                    name = String.Concat(baseName, "-", suffix, extension)
+                End While
+            End If
+            used.Add(name)
+            names.Add(eImg, name)
+        Next
+        Return names
+    End Function
+
+    Private Shared Function GetSourceFileName(ByVal source As String) As String
+        If source.Contains("://") Then source = source.Split("?"c)(0)
+        Dim name As String = source.Substring(source.LastIndexOfAny({"/"c, "\"c}) + 1)
+        For Each invalid In Path.GetInvalidFileNameChars()
+            name = name.Replace(invalid, "_"c)
+        Next
+        Return name
+    End Function
+
+    Private Shared Function IsInFolder(ByVal filePath As String, ByVal folder As String) As Boolean
+        Return Not String.IsNullOrEmpty(filePath) AndAlso File.Exists(filePath) AndAlso
+            String.Equals(Path.GetDirectoryName(Path.GetFullPath(filePath)), Path.GetFullPath(folder).TrimEnd("\"c), StringComparison.OrdinalIgnoreCase)
+    End Function
+
+    Private Sub ResizeToFit(ByVal width As Integer, ByVal height As Integer)
+        If _image Is Nothing Then LoadFromMemoryStream()
+        If _image IsNot Nothing AndAlso (_image.Width > width OrElse _image.Height > height) Then
+            ImageUtils.ResizeImage(_image, width, height)
+            'need to align _immage and _ms
+            UpdateMSfromImg(_image)
+        End If
+    End Sub
 
     Public Shared Function GetPreferredImagesContainer(ByVal DBElement As Database.DBElement,
                                             ByVal SearchResultsContainer As MediaContainers.SearchResultsContainer,

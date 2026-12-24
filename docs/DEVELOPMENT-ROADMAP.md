@@ -28,6 +28,8 @@ The current release line is **1.12.1 x64 and x86 / .NET Framework 4.8**. The [de
 
 **Current handoff (2026-12-23):** Recovery checkpoint 70 (`fernando-1.12.1-x64-movie-full-artwork-integrity`) records Fernando's confirmation of the requested ordinary movie artwork test. The x64 1.12.1 session loaded local artwork and closed normally without errors or warnings. Both architectures passed 184 persistence assertions each. All 1,832 x64 files match the standard, deployed and profile-free recovery copies; the x86 candidate remains fixture-verified. Next priority after the requested pause: auxiliary movie and movie-set artwork persistence or measured performance/reliability work.
 
+**Current handoff (2026-12-23):** The 1.12.2 candidate keeps existing artwork, actor photos, themes and trailers when a download or write fails, for movies, movie sets and TV. It passed 288 assertions per architecture and awaits Fernando's x64 test. Details are in the [changelog](FERNANDO-DEVELOPMENT-CHANGELOG.md).
+
 ## Completed
 
 - Restored a reproducible build and reduced legacy build warnings. Checkpointed compatibility fixes, provider failure containment, MediaInfo process isolation, MediaFileManager move safety, and rating handling.
@@ -72,6 +74,21 @@ The current release line is **1.12.1 x64 and x86 / .NET Framework 4.8**. The [de
 - YouTube browser playback and direct downloads remain unverified in production. The isolated live test verified link-only search results, and fixtures covered NFO link selection, selected-stream handling, and cancellation.
 - Production accepted the retirement of Apple, Dave's Trailer Page, and VideobusterDE. The twenty-eighth checkpoint, `fernando-1.11.2-x86-trailer-provider-retirement`, preserves the verified release. Stale module rejection and configuration retention passed x86 fixtures.
 - Production accepted TelevisionTunes TV theme discovery, alternate-title matching, and cache reuse. The twenty-seventh checkpoint, `fernando-1.11.2-x86-televisiontunes`, preserves that build. Both MP3 paths passed isolated live tests. Production file saving, playback, and movie-theme retrieval remain unverified.
+- `Save_TVAllSeasons` checks the season image types instead of the All Seasons types for fanart and poster, so those two resize settings appear to be ignored. Found by reading; not yet reproduced.
+- The YouTubeResolver and LibraryScan fixtures are out of date and need repair.
+
+## Candidates from other forks (reviewed 2026-12-23)
+
+The review covers commit histories and messages. The code has not been tested here. Decide with Fernando before porting, and keep attribution.
+
+| Fork | Recent work | Worth evaluating |
+| --- | --- | --- |
+| [Heyman1Niceshot](https://github.com/Heyman1Niceshot/Ember-MM-Newscraper) | Very active, builds on nagten and already ports work from this fork | Keep unreadable NFOs instead of renaming them to `.info` (this fork still renames); keep unknown NFO tags; Kodi 22 episode NFOs and original language; one broken module no longer disables the others; TVDB API v4 and TVmaze; YouTube through yt-dlp; Trakt sign-in with the user's own app; MediaInfo in a separate process |
+| [adultmm](https://github.com/adultmm/Ember-MM-Newscraper/tree/1.9.x-DEV) | Active on `1.9.x-DEV` | Long path detection, scraper cancellation and multi-movie single-field scraping |
+| [nagten](https://github.com/nagten/Ember-MM-Newscraper) | IMDb scraper through a browser driver, TMDbLib and NLog updates | IMDb parsing changes |
+| [dyster](https://github.com/dyster/Ember-MM-Newscraper) | Crash fixes until May 2025; unfinished .NET 8 and Entity Framework branch | Its open crash reports as test cases |
+
+The Worldgate reference clone contains the same 2025 .NET 8 work as dyster. DanCooper's repository has no activity after June 2024.
 
 ## Planned enhancements
 

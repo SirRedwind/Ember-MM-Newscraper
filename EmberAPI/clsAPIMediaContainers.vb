@@ -710,6 +710,16 @@ Namespace MediaContainers
 
         Public Property Title As String = String.Empty
         ''' <summary>
+        ''' False if no media file is selected, which is the only case where a save removes the existing file
+        ''' </summary>
+        <XmlIgnore()>
+        Public ReadOnly Property SourceSpecified() As Boolean
+            Get
+                Return LocalFilePathSpecified OrElse UrlVideoStreamSpecified OrElse UrlAudioStreamSpecified OrElse
+                    UrlWebsiteSpecified OrElse UrlForNfoSpecified OrElse StreamsSpecified
+            End Get
+        End Property
+        ''' <summary>
         ''' URL that has to be used for NFO trailer links
         ''' </summary>
         ''' <returns></returns>
@@ -783,43 +793,40 @@ Namespace MediaContainers
         End Function
 
         Public Sub Save(ByRef dbElement As Database.DBElement, ByVal type As Enums.ModifierType, ByVal forceFileCleanup As Boolean)
-            Dim tContentType As Enums.ContentType = dbElement.ContentType
+            Dim element As Database.DBElement = dbElement
+            Dim isTheme As Boolean = type = Enums.ModifierType.MainTheme
+            If Not isTheme AndAlso Not (type = Enums.ModifierType.MainTrailer AndAlso element.ContentType = Enums.ContentType.Movie) Then Return
+            If element.ContentType <> Enums.ContentType.Movie AndAlso element.ContentType <> Enums.ContentType.TVShow Then Return
 
-            With dbElement
-                Select Case tContentType
-                    Case Enums.ContentType.Movie
-                        Select Case type
-                            Case Enums.ModifierType.MainTheme
-                                If .Theme.LoadAndCache() Then
-                                    MediaFiles.Delete_Movie(dbElement, Enums.ModifierType.MainTheme, forceFileCleanup)
-                                    .Theme.LocalFilePath = .Theme.FileOriginal.Save_Movie(dbElement, Enums.ModifierType.MainTheme)
-                                Else
-                                    MediaFiles.Delete_Movie(dbElement, Enums.ModifierType.MainTheme, forceFileCleanup)
-                                    .Theme = New MediaFile
-                                End If
+            Dim current As MediaFile = If(isTheme, element.Theme, element.Trailer)
+            Dim isMovie As Boolean = element.ContentType = Enums.ContentType.Movie
+            Dim storedPath As String = Master.DB.Get_MediaFilePath(element, type)
+            Dim result As MediaFile = current
 
-                            Case Enums.ModifierType.MainTrailer
-                                If .Trailer.LoadAndCache() Then
-                                    MediaFiles.Delete_Movie(dbElement, Enums.ModifierType.MainTrailer, forceFileCleanup)
-                                    .Trailer.LocalFilePath = .Trailer.FileOriginal.Save_Movie(dbElement, Enums.ModifierType.MainTrailer)
-                                Else
-                                    MediaFiles.Delete_Movie(dbElement, Enums.ModifierType.MainTrailer, forceFileCleanup)
-                                    .Trailer = New MediaFile
-                                End If
-                        End Select
-                    Case Enums.ContentType.TVShow
-                        Select Case type
-                            Case Enums.ModifierType.MainTheme
-                                If .Theme.LoadAndCache() Then
-                                    MediaFiles.Delete_TVShow(dbElement, Enums.ModifierType.MainTheme) ', ForceFileCleanup)
-                                    .Theme.LocalFilePath = .Theme.FileOriginal.Save_TVShow(dbElement, Enums.ModifierType.MainTheme)
-                                Else
-                                    MediaFiles.Delete_TVShow(dbElement, Enums.ModifierType.MainTheme) ', ForceFileCleanup)
-                                    .Theme = New MediaFile
-                                End If
-                        End Select
-                End Select
-            End With
+            If current.LoadAndCache() Then
+                Dim writeFailed As Boolean
+                Dim savedPath = If(isMovie,
+                                   current.FileOriginal.Save_Movie(element, type, forceFileCleanup, writeFailed),
+                                   current.FileOriginal.Save_TVShow(element, type, writeFailed))
+                If writeFailed AndAlso String.IsNullOrEmpty(savedPath) Then savedPath = ConfirmedFiles.RetainedPath(storedPath)
+                current.LocalFilePath = savedPath
+            ElseIf current.SourceSpecified Then
+                'The selected file could not be loaded, this is not a request to remove the existing one
+                result = New MediaFile With {.LocalFilePath = ConfirmedFiles.RetainedPath(storedPath)}
+            Else
+                If isMovie Then
+                    MediaFiles.Delete_Movie(element, type, forceFileCleanup)
+                Else
+                    MediaFiles.Delete_TVShow(element, type)
+                End If
+                result = New MediaFile
+            End If
+
+            If isTheme Then
+                element.Theme = result
+            Else
+                element.Trailer = result
+            End If
         End Sub
 
         Public Function SetFirstVariantWithVideoStreamResolution(ByVal resolution As Enums.VideoResolution) As Boolean
@@ -3457,6 +3464,25 @@ Namespace MediaContainers
         Public Property URLOriginal As String = String.Empty
 
         Public Property URLThumb As String = String.Empty
+        ''' <summary>
+        ''' False if no image is selected, which is the only case where a save removes existing artwork
+        ''' </summary>
+        <XmlIgnore()>
+        Public ReadOnly Property SourceSpecified() As Boolean
+            Get
+                Return Not String.IsNullOrEmpty(LocalFilePath) OrElse Not String.IsNullOrEmpty(URLOriginal) OrElse Not String.IsNullOrEmpty(URLThumb)
+            End Get
+        End Property
+        ''' <summary>
+        ''' False if the only source is a local file that no longer exists in a reachable folder
+        ''' </summary>
+        <XmlIgnore()>
+        Friend ReadOnly Property SourceIsUnavailable() As Boolean
+            Get
+                Return Not String.IsNullOrEmpty(URLOriginal) OrElse Not String.IsNullOrEmpty(URLThumb) OrElse
+                    Not String.IsNullOrEmpty(ConfirmedFiles.RetainedPath(LocalFilePath))
+            End Get
+        End Property
 
         Public Property VoteAverage As String = String.Empty
 
@@ -3688,6 +3714,8 @@ Namespace MediaContainers
     <Serializable()>
     Public Class ImagesContainer
 
+        Private Shared ReadOnly CacheLogger As Logger = LogManager.GetCurrentClassLogger()
+
 #Region "Properties"
 
         Public Property Banner As New Image
@@ -3771,43 +3799,71 @@ Namespace MediaContainers
             End If
         End Sub
 
-        Private Shared Function SaveFullMovieArtwork(dbElement As Database.DBElement, artwork As Image,
-                                                     imageType As Enums.ModifierType, artType As String, forceFileCleanup As Boolean) As String
-            Dim writeFailed As Boolean
-            Dim savedPath = artwork.ImageOriginal.Save_Movie(dbElement, imageType, forceFileCleanup, writeFailed)
-            Return ConfirmedArtworkReference(savedPath, writeFailed, dbElement.ID, "movie", artType)
+        Private Delegate Function ArtworkWriter(ByRef writeFailed As Boolean) As String
+
+        Private Shared Function SaveMovieArtwork(dbElement As Database.DBElement, artwork As Image, imageType As Enums.ModifierType,
+                                                 artType As String, forceFileCleanup As Boolean) As Image
+            Return SaveArtwork(dbElement, artwork, dbElement.ID, "movie", artType,
+                               Function(ByRef writeFailed) artwork.ImageOriginal.Save_Movie(dbElement, imageType, forceFileCleanup, writeFailed),
+                               Sub() Images.Delete_Movie(dbElement, imageType, forceFileCleanup))
         End Function
 
-        Private Shared Function SaveEpisodeArtwork(dbElement As Database.DBElement, artwork As Image,
-                                                   imageType As Enums.ModifierType, artType As String) As String
-            Dim writeFailed As Boolean
-            Dim savedPath = artwork.ImageOriginal.Save_TVEpisode(dbElement, imageType, writeFailed)
-            Return ConfirmedArtworkReference(savedPath, writeFailed, dbElement.ID, "episode", artType)
+        Private Shared Function SaveMovieSetArtwork(dbElement As Database.DBElement, artwork As Image, imageType As Enums.ModifierType,
+                                                    artType As String) As Image
+            Return SaveArtwork(dbElement, artwork, dbElement.ID, "set", artType,
+                               Function(ByRef writeFailed) artwork.ImageOriginal.Save_MovieSet(dbElement, imageType, writeFailed),
+                               Sub() Images.Delete_MovieSet(dbElement, imageType, dbElement.MovieSet.TitleHasChanged))
         End Function
 
-        Private Shared Function SaveSeasonArtwork(dbElement As Database.DBElement, artwork As Image,
-                                                  seasonType As Enums.ModifierType, allSeasonsType As Enums.ModifierType,
-                                                  artType As String, existingSeasonID As Long) As String
-            Dim writeFailed As Boolean
-            Dim savedPath = If(dbElement.TVSeason.IsAllSeasons,
-                               artwork.ImageOriginal.Save_TVAllSeasons(dbElement, allSeasonsType, writeFailed),
-                               artwork.ImageOriginal.Save_TVSeason(dbElement, seasonType, writeFailed))
-            Return ConfirmedArtworkReference(savedPath, writeFailed, existingSeasonID, "season", artType)
+        Private Shared Function SaveEpisodeArtwork(dbElement As Database.DBElement, artwork As Image, imageType As Enums.ModifierType,
+                                                   artType As String) As Image
+            Return SaveArtwork(dbElement, artwork, dbElement.ID, "episode", artType,
+                               Function(ByRef writeFailed) artwork.ImageOriginal.Save_TVEpisode(dbElement, imageType, writeFailed),
+                               Sub() Images.Delete_TVEpisode(dbElement, imageType))
         End Function
 
-        Private Shared Function SaveShowArtwork(dbElement As Database.DBElement, artwork As Image,
-                                                 imageType As Enums.ModifierType, artType As String) As String
-            Dim writeFailed As Boolean
-            Dim savedPath = artwork.ImageOriginal.Save_TVShow(dbElement, imageType, writeFailed)
-            Return ConfirmedArtworkReference(savedPath, writeFailed, dbElement.ID, "tvshow", artType)
-        End Function
-
-        Private Shared Function ConfirmedArtworkReference(savedPath As String, writeFailed As Boolean, existingID As Long,
-                                                          mediaType As String, artType As String) As String
-            If writeFailed AndAlso String.IsNullOrEmpty(savedPath) AndAlso existingID <> -1 Then
-                Return Master.DB.Get_ArtForItem(existingID, mediaType, artType)
+        Private Shared Function SaveSeasonArtwork(dbElement As Database.DBElement, artwork As Image, seasonType As Enums.ModifierType,
+                                                  allSeasonsType As Enums.ModifierType, artType As String, existingSeasonID As Long) As Image
+            If dbElement.TVSeason.IsAllSeasons Then
+                Return SaveArtwork(dbElement, artwork, existingSeasonID, "season", artType,
+                                   Function(ByRef writeFailed) artwork.ImageOriginal.Save_TVAllSeasons(dbElement, allSeasonsType, writeFailed),
+                                   Sub() Images.Delete_TVAllSeasons(dbElement, allSeasonsType))
             End If
-            Return savedPath
+            Return SaveArtwork(dbElement, artwork, existingSeasonID, "season", artType,
+                               Function(ByRef writeFailed) artwork.ImageOriginal.Save_TVSeason(dbElement, seasonType, writeFailed),
+                               Sub() Images.Delete_TVSeason(dbElement, seasonType))
+        End Function
+
+        Private Shared Function SaveShowArtwork(dbElement As Database.DBElement, artwork As Image, imageType As Enums.ModifierType,
+                                                artType As String) As Image
+            Return SaveArtwork(dbElement, artwork, dbElement.ID, "tvshow", artType,
+                               Function(ByRef writeFailed) artwork.ImageOriginal.Save_TVShow(dbElement, imageType, writeFailed),
+                               Sub() Images.Delete_TVShow(dbElement, imageType))
+        End Function
+        ''' <summary>
+        ''' Saves one image. Existing files are only removed if no image is selected, never because the selected image could not be loaded or written.
+        ''' </summary>
+        ''' <returns>The image that is in place after saving</returns>
+        Private Shared Function SaveArtwork(dbElement As Database.DBElement, artwork As Image, existingID As Long, mediaType As String,
+                                            artType As String, write As ArtworkWriter, removeExisting As Action) As Image
+            If artwork.LoadAndCache(dbElement.ContentType, True) Then
+                Dim writeFailed As Boolean
+                Dim savedPath = write(writeFailed)
+                If writeFailed AndAlso String.IsNullOrEmpty(savedPath) AndAlso existingID <> -1 Then
+                    savedPath = Master.DB.Get_ArtForItem(existingID, mediaType, artType)
+                End If
+                artwork.LocalFilePath = savedPath
+                Return artwork
+            End If
+
+            If Not artwork.SourceSpecified Then
+                removeExisting()
+                Return New Image
+            End If
+
+            If artwork.SourceIsUnavailable Then CacheLogger.Warn("[Artwork] Selected {0} {1} could not be loaded, existing artwork is kept.", mediaType, artType)
+            If existingID = -1 Then Return New Image
+            Return New Image With {.LocalFilePath = ConfirmedFiles.RetainedPath(Master.DB.Get_ArtForItem(existingID, mediaType, artType))}
         End Function
 
         Public Sub SaveAllImages(ByRef DBElement As Database.DBElement, ByVal ForceFileCleanup As Boolean)
@@ -3817,312 +3873,68 @@ Namespace MediaContainers
         Friend Sub SaveAllImages(ByRef DBElement As Database.DBElement, ByVal ForceFileCleanup As Boolean, ByVal existingSeasonID As Long)
             If Not DBElement.FilenameSpecified AndAlso (DBElement.ContentType = Enums.ContentType.Movie OrElse DBElement.ContentType = Enums.ContentType.TVEpisode) Then Return
 
-            Dim tContentType As Enums.ContentType = DBElement.ContentType
+            Dim element As Database.DBElement = DBElement
 
-            Select Case tContentType
+            Select Case element.ContentType
                 Case Enums.ContentType.Movie
+                    Banner = SaveMovieArtwork(element, Banner, Enums.ModifierType.MainBanner, "banner", ForceFileCleanup)
+                    ClearArt = SaveMovieArtwork(element, ClearArt, Enums.ModifierType.MainClearArt, "clearart", ForceFileCleanup)
+                    ClearLogo = SaveMovieArtwork(element, ClearLogo, Enums.ModifierType.MainClearLogo, "clearlogo", ForceFileCleanup)
+                    DiscArt = SaveMovieArtwork(element, DiscArt, Enums.ModifierType.MainDiscArt, "discart", ForceFileCleanup)
+                    Fanart = SaveMovieArtwork(element, Fanart, Enums.ModifierType.MainFanart, "fanart", ForceFileCleanup)
+                    Keyart = SaveMovieArtwork(element, Keyart, Enums.ModifierType.MainKeyart, "keyart", ForceFileCleanup)
+                    Landscape = SaveMovieArtwork(element, Landscape, Enums.ModifierType.MainLandscape, "landscape", ForceFileCleanup)
+                    Poster = SaveMovieArtwork(element, Poster, Enums.ModifierType.MainPoster, "poster", ForceFileCleanup)
 
-                    'Movie Banner
-                    If Banner.LoadAndCache(tContentType, True) Then
-                        Banner.LocalFilePath = SaveFullMovieArtwork(DBElement, Banner, Enums.ModifierType.MainBanner, "banner", ForceFileCleanup)
-                    Else
-                        Images.Delete_Movie(DBElement, Enums.ModifierType.MainBanner, ForceFileCleanup)
-                        Banner = New Image
-                    End If
-
-                    'Movie ClearArt
-                    If ClearArt.LoadAndCache(tContentType, True) Then
-                        ClearArt.LocalFilePath = SaveFullMovieArtwork(DBElement, ClearArt, Enums.ModifierType.MainClearArt, "clearart", ForceFileCleanup)
-                    Else
-                        Images.Delete_Movie(DBElement, Enums.ModifierType.MainClearArt, ForceFileCleanup)
-                        ClearArt = New Image
-                    End If
-
-                    'Movie ClearLogo
-                    If ClearLogo.LoadAndCache(tContentType, True) Then
-                        ClearLogo.LocalFilePath = SaveFullMovieArtwork(DBElement, ClearLogo, Enums.ModifierType.MainClearLogo, "clearlogo", ForceFileCleanup)
-                    Else
-                        Images.Delete_Movie(DBElement, Enums.ModifierType.MainClearLogo, ForceFileCleanup)
-                        ClearLogo = New Image
-                    End If
-
-                    'Movie DiscArt
-                    If DiscArt.LoadAndCache(tContentType, True) Then
-                        DiscArt.LocalFilePath = SaveFullMovieArtwork(DBElement, DiscArt, Enums.ModifierType.MainDiscArt, "discart", ForceFileCleanup)
-                    Else
-                        Images.Delete_Movie(DBElement, Enums.ModifierType.MainDiscArt, ForceFileCleanup)
-                        DiscArt = New Image
-                    End If
-
-                    'Movie Extrafanarts
                     If Extrafanarts.Count > 0 Then
-                        DBElement.ExtrafanartsPath = Images.SaveMovieExtrafanarts(DBElement)
+                        element.ExtrafanartsPath = Images.SaveMovieExtrafanarts(element)
                     Else
-                        Images.Delete_Movie(DBElement, Enums.ModifierType.MainExtrafanarts, ForceFileCleanup)
-                        Extrafanarts = New List(Of Image)
-                        DBElement.ExtrafanartsPath = String.Empty
+                        Images.Delete_Movie(element, Enums.ModifierType.MainExtrafanarts, ForceFileCleanup)
+                        element.ExtrafanartsPath = String.Empty
                     End If
 
-                    'Movie Extrathumbs
                     If Extrathumbs.Count > 0 Then
-                        DBElement.ExtrathumbsPath = Images.SaveMovieExtrathumbs(DBElement)
+                        element.ExtrathumbsPath = Images.SaveMovieExtrathumbs(element)
                     Else
-                        Images.Delete_Movie(DBElement, Enums.ModifierType.MainExtrathumbs, ForceFileCleanup)
-                        Extrathumbs = New List(Of Image)
-                        DBElement.ExtrathumbsPath = String.Empty
-                    End If
-
-                    'Movie Fanart
-                    If Fanart.LoadAndCache(tContentType, True) Then
-                        Fanart.LocalFilePath = SaveFullMovieArtwork(DBElement, Fanart, Enums.ModifierType.MainFanart, "fanart", ForceFileCleanup)
-                    Else
-                        Images.Delete_Movie(DBElement, Enums.ModifierType.MainFanart, ForceFileCleanup)
-                        Fanart = New Image
-                    End If
-
-                    'Movie Keyart
-                    If Keyart.LoadAndCache(tContentType, True) Then
-                        Keyart.LocalFilePath = SaveFullMovieArtwork(DBElement, Keyart, Enums.ModifierType.MainKeyart, "keyart", ForceFileCleanup)
-                    Else
-                        Images.Delete_Movie(DBElement, Enums.ModifierType.MainKeyart, ForceFileCleanup)
-                        Keyart = New Image
-                    End If
-
-                    'Movie Landscape
-                    If Landscape.LoadAndCache(tContentType, True) Then
-                        Landscape.LocalFilePath = SaveFullMovieArtwork(DBElement, Landscape, Enums.ModifierType.MainLandscape, "landscape", ForceFileCleanup)
-                    Else
-                        Images.Delete_Movie(DBElement, Enums.ModifierType.MainLandscape, ForceFileCleanup)
-                        Landscape = New Image
-                    End If
-
-                    'Movie Poster
-                    If Poster.LoadAndCache(tContentType, True) Then
-                        Poster.LocalFilePath = SaveFullMovieArtwork(DBElement, Poster, Enums.ModifierType.MainPoster, "poster", ForceFileCleanup)
-                    Else
-                        Images.Delete_Movie(DBElement, Enums.ModifierType.MainPoster, ForceFileCleanup)
-                        Poster = New Image
+                        Images.Delete_Movie(element, Enums.ModifierType.MainExtrathumbs, ForceFileCleanup)
+                        element.ExtrathumbsPath = String.Empty
                     End If
 
                 Case Enums.ContentType.MovieSet
-
-                    'MovieSet Banner
-                    If Banner.LoadAndCache(tContentType, True) Then
-                        If DBElement.MovieSet.TitleHasChanged Then Images.Delete_MovieSet(DBElement, Enums.ModifierType.MainBanner, True)
-                        Banner.LocalFilePath = Banner.ImageOriginal.Save_MovieSet(DBElement, Enums.ModifierType.MainBanner)
-                    Else
-                        Images.Delete_MovieSet(DBElement, Enums.ModifierType.MainBanner, DBElement.MovieSet.TitleHasChanged)
-                        Banner = New Image
-                    End If
-
-                    'MovieSet ClearArt
-                    If ClearArt.LoadAndCache(tContentType, True) Then
-                        If DBElement.MovieSet.TitleHasChanged Then Images.Delete_MovieSet(DBElement, Enums.ModifierType.MainClearArt, True)
-                        ClearArt.LocalFilePath = ClearArt.ImageOriginal.Save_MovieSet(DBElement, Enums.ModifierType.MainClearArt)
-                    Else
-                        Images.Delete_MovieSet(DBElement, Enums.ModifierType.MainClearArt, DBElement.MovieSet.TitleHasChanged)
-                        ClearArt = New Image
-                    End If
-
-                    'MovieSet ClearLogo
-                    If ClearLogo.LoadAndCache(tContentType, True) Then
-                        If DBElement.MovieSet.TitleHasChanged Then Images.Delete_MovieSet(DBElement, Enums.ModifierType.MainClearLogo, True)
-                        ClearLogo.LocalFilePath = ClearLogo.ImageOriginal.Save_MovieSet(DBElement, Enums.ModifierType.MainClearLogo)
-                    Else
-                        Images.Delete_MovieSet(DBElement, Enums.ModifierType.MainClearLogo, DBElement.MovieSet.TitleHasChanged)
-                        ClearLogo = New Image
-                    End If
-
-                    'MovieSet DiscArt
-                    If DiscArt.LoadAndCache(tContentType, True) Then
-                        If DBElement.MovieSet.TitleHasChanged Then Images.Delete_MovieSet(DBElement, Enums.ModifierType.MainDiscArt, True)
-                        DiscArt.LocalFilePath = DiscArt.ImageOriginal.Save_MovieSet(DBElement, Enums.ModifierType.MainDiscArt)
-                    Else
-                        Images.Delete_MovieSet(DBElement, Enums.ModifierType.MainDiscArt, DBElement.MovieSet.TitleHasChanged)
-                        DiscArt = New Image
-                    End If
-
-                    'MovieSet Fanart
-                    If Fanart.LoadAndCache(tContentType, True) Then
-                        If DBElement.MovieSet.TitleHasChanged Then Images.Delete_MovieSet(DBElement, Enums.ModifierType.MainFanart, True)
-                        Fanart.LocalFilePath = Fanart.ImageOriginal.Save_MovieSet(DBElement, Enums.ModifierType.MainFanart)
-                    Else
-                        Images.Delete_MovieSet(DBElement, Enums.ModifierType.MainFanart, DBElement.MovieSet.TitleHasChanged)
-                        Fanart = New Image
-                    End If
-
-                    'MovieSet Keyart
-                    If Keyart.LoadAndCache(tContentType, True) Then
-                        If DBElement.MovieSet.TitleHasChanged Then Images.Delete_MovieSet(DBElement, Enums.ModifierType.MainKeyart, True)
-                        Keyart.LocalFilePath = Keyart.ImageOriginal.Save_MovieSet(DBElement, Enums.ModifierType.MainKeyart)
-                    Else
-                        Images.Delete_MovieSet(DBElement, Enums.ModifierType.MainKeyart, DBElement.MovieSet.TitleHasChanged)
-                        Keyart = New Image
-                    End If
-
-                    'MovieSet Landscape
-                    If Landscape.LoadAndCache(tContentType, True) Then
-                        If DBElement.MovieSet.TitleHasChanged Then Images.Delete_MovieSet(DBElement, Enums.ModifierType.MainLandscape, True)
-                        Landscape.LocalFilePath = Landscape.ImageOriginal.Save_MovieSet(DBElement, Enums.ModifierType.MainLandscape)
-                    Else
-                        Images.Delete_MovieSet(DBElement, Enums.ModifierType.MainLandscape, DBElement.MovieSet.TitleHasChanged)
-                        Landscape = New Image
-                    End If
-
-                    'MovieSet Poster
-                    If Poster.LoadAndCache(tContentType, True) Then
-                        If DBElement.MovieSet.TitleHasChanged Then Images.Delete_MovieSet(DBElement, Enums.ModifierType.MainPoster, True)
-                        Poster.LocalFilePath = Poster.ImageOriginal.Save_MovieSet(DBElement, Enums.ModifierType.MainPoster)
-                    Else
-                        Images.Delete_MovieSet(DBElement, Enums.ModifierType.MainPoster, DBElement.MovieSet.TitleHasChanged)
-                        Poster = New Image
-                    End If
+                    Banner = SaveMovieSetArtwork(element, Banner, Enums.ModifierType.MainBanner, "banner")
+                    ClearArt = SaveMovieSetArtwork(element, ClearArt, Enums.ModifierType.MainClearArt, "clearart")
+                    ClearLogo = SaveMovieSetArtwork(element, ClearLogo, Enums.ModifierType.MainClearLogo, "clearlogo")
+                    DiscArt = SaveMovieSetArtwork(element, DiscArt, Enums.ModifierType.MainDiscArt, "discart")
+                    Fanart = SaveMovieSetArtwork(element, Fanart, Enums.ModifierType.MainFanart, "fanart")
+                    Keyart = SaveMovieSetArtwork(element, Keyart, Enums.ModifierType.MainKeyart, "keyart")
+                    Landscape = SaveMovieSetArtwork(element, Landscape, Enums.ModifierType.MainLandscape, "landscape")
+                    Poster = SaveMovieSetArtwork(element, Poster, Enums.ModifierType.MainPoster, "poster")
 
                 Case Enums.ContentType.TVEpisode
-
-                    'Episode Fanart
-                    If Fanart.LoadAndCache(tContentType, True) Then
-                        Fanart.LocalFilePath = SaveEpisodeArtwork(DBElement, Fanart, Enums.ModifierType.EpisodeFanart, "fanart")
-                    Else
-                        Images.Delete_TVEpisode(DBElement, Enums.ModifierType.EpisodeFanart)
-                        Fanart = New Image
-                    End If
-
-                    'Episode Poster
-                    If Poster.LoadAndCache(tContentType, True) Then
-                        Poster.LocalFilePath = SaveEpisodeArtwork(DBElement, Poster, Enums.ModifierType.EpisodePoster, "thumb")
-                    Else
-                        Images.Delete_TVEpisode(DBElement, Enums.ModifierType.EpisodePoster)
-                        Poster = New Image
-                    End If
+                    Fanart = SaveEpisodeArtwork(element, Fanart, Enums.ModifierType.EpisodeFanart, "fanart")
+                    Poster = SaveEpisodeArtwork(element, Poster, Enums.ModifierType.EpisodePoster, "thumb")
 
                 Case Enums.ContentType.TVSeason
-
-                    'Season Banner
-                    If Banner.LoadAndCache(tContentType, True) Then
-                        Banner.LocalFilePath = SaveSeasonArtwork(DBElement, Banner, Enums.ModifierType.SeasonBanner, Enums.ModifierType.AllSeasonsBanner, "banner", existingSeasonID)
-                    Else
-                        If DBElement.TVSeason.IsAllSeasons Then
-                            Images.Delete_TVAllSeasons(DBElement, Enums.ModifierType.AllSeasonsBanner)
-                            Banner = New Image
-                        Else
-                            Images.Delete_TVSeason(DBElement, Enums.ModifierType.SeasonBanner)
-                            Banner = New Image
-                        End If
-                    End If
-
-                    'Season Fanart
-                    If Fanart.LoadAndCache(tContentType, True) Then
-                        Fanart.LocalFilePath = SaveSeasonArtwork(DBElement, Fanart, Enums.ModifierType.SeasonFanart, Enums.ModifierType.AllSeasonsFanart, "fanart", existingSeasonID)
-                    Else
-                        If DBElement.TVSeason.IsAllSeasons Then
-                            Images.Delete_TVAllSeasons(DBElement, Enums.ModifierType.AllSeasonsFanart)
-                            Fanart = New Image
-                        Else
-                            Images.Delete_TVSeason(DBElement, Enums.ModifierType.SeasonFanart)
-                            Fanart = New Image
-                        End If
-                    End If
-
-                    'Season Landscape
-                    If Landscape.LoadAndCache(tContentType, True) Then
-                        Landscape.LocalFilePath = SaveSeasonArtwork(DBElement, Landscape, Enums.ModifierType.SeasonLandscape, Enums.ModifierType.AllSeasonsLandscape, "landscape", existingSeasonID)
-                    Else
-                        If DBElement.TVSeason.IsAllSeasons Then
-                            Images.Delete_TVAllSeasons(DBElement, Enums.ModifierType.AllSeasonsLandscape)
-                            Landscape = New Image
-                        Else
-                            Images.Delete_TVSeason(DBElement, Enums.ModifierType.SeasonLandscape)
-                            Landscape = New Image
-                        End If
-                    End If
-
-                    'Season Poster
-                    If Poster.LoadAndCache(tContentType, True) Then
-                        Poster.LocalFilePath = SaveSeasonArtwork(DBElement, Poster, Enums.ModifierType.SeasonPoster, Enums.ModifierType.AllSeasonsPoster, "poster", existingSeasonID)
-                    Else
-                        If DBElement.TVSeason.IsAllSeasons Then
-                            Images.Delete_TVAllSeasons(DBElement, Enums.ModifierType.AllSeasonsPoster)
-                            Poster = New Image
-                        Else
-                            Images.Delete_TVSeason(DBElement, Enums.ModifierType.SeasonPoster)
-                            Poster = New Image
-                        End If
-                    End If
+                    Banner = SaveSeasonArtwork(element, Banner, Enums.ModifierType.SeasonBanner, Enums.ModifierType.AllSeasonsBanner, "banner", existingSeasonID)
+                    Fanart = SaveSeasonArtwork(element, Fanart, Enums.ModifierType.SeasonFanart, Enums.ModifierType.AllSeasonsFanart, "fanart", existingSeasonID)
+                    Landscape = SaveSeasonArtwork(element, Landscape, Enums.ModifierType.SeasonLandscape, Enums.ModifierType.AllSeasonsLandscape, "landscape", existingSeasonID)
+                    Poster = SaveSeasonArtwork(element, Poster, Enums.ModifierType.SeasonPoster, Enums.ModifierType.AllSeasonsPoster, "poster", existingSeasonID)
 
                 Case Enums.ContentType.TVShow
+                    Banner = SaveShowArtwork(element, Banner, Enums.ModifierType.MainBanner, "banner")
+                    CharacterArt = SaveShowArtwork(element, CharacterArt, Enums.ModifierType.MainCharacterArt, "characterart")
+                    ClearArt = SaveShowArtwork(element, ClearArt, Enums.ModifierType.MainClearArt, "clearart")
+                    ClearLogo = SaveShowArtwork(element, ClearLogo, Enums.ModifierType.MainClearLogo, "clearlogo")
+                    Fanart = SaveShowArtwork(element, Fanart, Enums.ModifierType.MainFanart, "fanart")
+                    Keyart = SaveShowArtwork(element, Keyart, Enums.ModifierType.MainKeyart, "keyart")
+                    Landscape = SaveShowArtwork(element, Landscape, Enums.ModifierType.MainLandscape, "landscape")
+                    Poster = SaveShowArtwork(element, Poster, Enums.ModifierType.MainPoster, "poster")
 
-                    'Show Banner
-                    If Banner.LoadAndCache(tContentType, True) Then
-                        Banner.LocalFilePath = SaveShowArtwork(DBElement, Banner, Enums.ModifierType.MainBanner, "banner")
-                    Else
-                        Images.Delete_TVShow(DBElement, Enums.ModifierType.MainBanner)
-                        Banner = New Image
-                    End If
-
-                    'Show CharacterArt
-                    If CharacterArt.LoadAndCache(tContentType, True) Then
-                        CharacterArt.LocalFilePath = SaveShowArtwork(DBElement, CharacterArt, Enums.ModifierType.MainCharacterArt, "characterart")
-                    Else
-                        Images.Delete_TVShow(DBElement, Enums.ModifierType.MainCharacterArt)
-                        CharacterArt = New Image
-                    End If
-
-                    'Show ClearArt
-                    If ClearArt.LoadAndCache(tContentType, True) Then
-                        ClearArt.LocalFilePath = SaveShowArtwork(DBElement, ClearArt, Enums.ModifierType.MainClearArt, "clearart")
-                    Else
-                        Images.Delete_TVShow(DBElement, Enums.ModifierType.MainClearArt)
-                        ClearArt = New Image
-                    End If
-
-                    'Show ClearLogo
-                    If ClearLogo.LoadAndCache(tContentType, True) Then
-                        ClearLogo.LocalFilePath = SaveShowArtwork(DBElement, ClearLogo, Enums.ModifierType.MainClearLogo, "clearlogo")
-                    Else
-                        Images.Delete_TVShow(DBElement, Enums.ModifierType.MainClearLogo)
-                        ClearLogo = New Image
-                    End If
-
-                    'Show Extrafanarts
                     If Extrafanarts.Count > 0 Then
-                        DBElement.ExtrafanartsPath = Images.SaveTVShowExtrafanarts(DBElement)
+                        element.ExtrafanartsPath = Images.SaveTVShowExtrafanarts(element)
                     Else
-                        Images.Delete_TVShow(DBElement, Enums.ModifierType.MainExtrafanarts)
-                        Extrafanarts = New List(Of Image)
-                        DBElement.ExtrafanartsPath = String.Empty
-                    End If
-
-                    'Show Fanart
-                    If Fanart.LoadAndCache(tContentType, True) Then
-                        Fanart.LocalFilePath = SaveShowArtwork(DBElement, Fanart, Enums.ModifierType.MainFanart, "fanart")
-                    Else
-                        Images.Delete_TVShow(DBElement, Enums.ModifierType.MainFanart)
-                        Fanart = New Image
-                    End If
-
-                    'Show Keyart
-                    If Keyart.LoadAndCache(tContentType, True) Then
-                        Keyart.LocalFilePath = SaveShowArtwork(DBElement, Keyart, Enums.ModifierType.MainKeyart, "keyart")
-                    Else
-                        Images.Delete_TVShow(DBElement, Enums.ModifierType.MainKeyart)
-                        Keyart = New Image
-                    End If
-
-                    'Show Landscape
-                    If Landscape.LoadAndCache(tContentType, True) Then
-                        Landscape.LocalFilePath = SaveShowArtwork(DBElement, Landscape, Enums.ModifierType.MainLandscape, "landscape")
-                    Else
-                        Images.Delete_TVShow(DBElement, Enums.ModifierType.MainLandscape)
-                        Landscape = New Image
-                    End If
-
-                    'Show Poster
-                    If Poster.LoadAndCache(tContentType, True) Then
-                        Poster.LocalFilePath = SaveShowArtwork(DBElement, Poster, Enums.ModifierType.MainPoster, "poster")
-                    Else
-                        Images.Delete_TVShow(DBElement, Enums.ModifierType.MainPoster)
-                        Poster = New Image
+                        Images.Delete_TVShow(element, Enums.ModifierType.MainExtrafanarts)
+                        element.ExtrafanartsPath = String.Empty
                     End If
             End Select
         End Sub

@@ -515,40 +515,55 @@ Public Class MediaFiles
     End Sub
 
     Public Function Save_Movie(ByVal tDBElement As Database.DBElement, ByVal type As Enums.ModifierType) As String
-        Select Case type
-            Case Enums.ModifierType.MainTheme
-                If Not tDBElement.Theme.FileOriginal.HasMemoryStream Then Return String.Empty
-            Case Enums.ModifierType.MainTrailer
-                If Not tDBElement.Trailer.FileOriginal.HasMemoryStream Then Return String.Empty
-        End Select
-        Dim strReturn As String = String.Empty
-        Try
-            For Each a In FileUtils.GetFilenameList.Movie(tDBElement, type)
-                SaveToFile(String.Concat(a, _Ext))
-                strReturn = (String.Concat(a, _Ext))
-            Next
-        Catch ex As Exception
-            _Logger.Error(ex, New StackFrame().GetMethod().Name)
-        End Try
+        Dim writeFailed As Boolean
+        Return Save_Movie(tDBElement, type, False, writeFailed)
+    End Function
 
-        Clear() 'Dispose to save memory
-        Return strReturn
+    Friend Function Save_Movie(ByVal tDBElement As Database.DBElement, ByVal type As Enums.ModifierType,
+                               ByVal forceFileCleanup As Boolean, ByRef writeFailed As Boolean) As String
+        Return SaveConfirmed(FileUtils.GetFilenameList.Movie(tDBElement, type),
+                             Function() FileUtils.GetFilenameList.Movie(tDBElement, type, forceFileCleanup), type, writeFailed)
     End Function
 
     Public Function Save_TVShow(ByVal tDBElement As Database.DBElement, ByVal type As Enums.ModifierType) As String
-        Select Case type
-            Case Enums.ModifierType.MainTheme
-                If Not tDBElement.Theme.FileOriginal.HasMemoryStream Then Return String.Empty
-            Case Enums.ModifierType.MainTrailer
-                If Not tDBElement.Trailer.FileOriginal.HasMemoryStream Then Return String.Empty
-        End Select
+        Dim writeFailed As Boolean
+        Return Save_TVShow(tDBElement, type, writeFailed)
+    End Function
+
+    Friend Function Save_TVShow(ByVal tDBElement As Database.DBElement, ByVal type As Enums.ModifierType, ByRef writeFailed As Boolean) As String
+        Return SaveConfirmed(FileUtils.GetFilenameList.TVShow(tDBElement, type),
+                             Function() FileUtils.GetFilenameList.TVShow(tDBElement, type), type, writeFailed)
+    End Function
+    ''' <summary>
+    ''' Writes the file to all destinations and removes previous versions only after every write succeeded
+    ''' </summary>
+    Private Function SaveConfirmed(ByVal destinations As List(Of String), ByVal previousDestinations As Func(Of List(Of String)),
+                                   ByVal type As Enums.ModifierType, ByRef writeFailed As Boolean) As String
         Dim strReturn As String = String.Empty
+        writeFailed = False
+        If Not HasMemoryStream Then Return strReturn
         Try
-            For Each a In FileUtils.GetFilenameList.TVShow(tDBElement, type)
-                SaveToFile(String.Concat(a, _Ext))
-                strReturn = (String.Concat(a, _Ext))
+            Dim written As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+            For Each a In destinations
+                Dim destination = String.Concat(a, _Ext)
+                If ConfirmedFiles.Matches(destination, _MS) OrElse ConfirmedFiles.TrySave(destination, _MS) Then
+                    written.Add(Path.GetFullPath(destination))
+                    strReturn = destination
+                Else
+                    writeFailed = True
+                End If
             Next
+            If Not writeFailed Then
+                Dim extensions = If(type = Enums.ModifierType.MainTheme, Master.eSettings.FileSystemValidThemeExts, Master.eSettings.FileSystemValidExts)
+                For Each a In previousDestinations()
+                    For Each previousExtension In extensions
+                        Dim previous = String.Concat(a, previousExtension)
+                        If File.Exists(previous) AndAlso Not written.Contains(Path.GetFullPath(previous)) Then Delete(previous)
+                    Next
+                Next
+            End If
         Catch ex As Exception
+            writeFailed = True
             _Logger.Error(ex, New StackFrame().GetMethod().Name)
         End Try
 

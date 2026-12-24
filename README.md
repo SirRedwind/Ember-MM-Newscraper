@@ -58,7 +58,9 @@ We acknowledge the following projects as important parts of Ember's history or u
 | [vbnet-benchmark/Ember-MM-Newscraper](https://github.com/vbnet-benchmark/Ember-MM-Newscraper) | An additional repository snapshot for comparison. |
 | [justme75ac/Ember-MM-Newscraper_old](https://github.com/justme75ac/Ember-MM-Newscraper_old) | Historical development snapshot and reference for changes beyond the original default branch. |
 | [DanCooper/Ember-MM-New](https://github.com/DanCooper/Ember-MM-New) | Archived earlier development of Ember Media Manager. |
-| [bodrick/Ember-MM](https://github.com/bodrick/Ember-MM) | Earlier Ember source and development history. |
+| [Heyman1Niceshot/Ember-MM-Newscraper](https://github.com/Heyman1Niceshot/Ember-MM-Newscraper) | Active development with Kodi 22, TVmaze, TVDB v4 and yt-dlp work. |
+| [adultmm/Ember-MM-Newscraper](https://github.com/adultmm/Ember-MM-Newscraper/tree/1.9.x-DEV) | Active development on its `1.9.x-DEV` branch. |
+| [dyster/Ember-MM-Newscraper](https://github.com/dyster/Ember-MM-Newscraper) | Crash fixes from 2025 and an unfinished .NET 8 conversion. |
 
 These links are research references, not a claim that all their changes have been merged into this project. Proposed changes are reviewed individually and tested before integration.
 

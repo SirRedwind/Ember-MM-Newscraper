@@ -4,6 +4,15 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Keep existing files when a download or write fails (2026-12-23)
+
+- A failed image download was treated as a request to remove the image. The [artwork source failure fixture](../EmberAPI_Test/Fixtures/ArtworkSourceFailure/ArtworkSourceFailure.cs) reproduced lost files or references on checkpoint 70 for movies, movie sets, TV shows, seasons, All Seasons, episodes, extrafanarts, extrathumbs, actor photos, themes and trailers: 33 failures on each architecture. A new movie set could also delete unrelated files named like `-poster.jpg` in the shared set folder.
+- Existing files are now removed only if nothing is selected for that item. If the selected source cannot be loaded or written, the file and its stored reference stay. A reference is cleared only if its folder is reachable and the file is gone. Extra image folders are replaced as a complete set or restored. Renamed movie sets keep the old files until the new ones are in place. Themes and trailers use the same staged write. The shared writer is `EmberAPI/clsAPIConfirmedFiles.vb`; unused legacy save methods were removed.
+- Kept artwork is recorded as a warning in the log. There is no on-screen message yet.
+- Application and API versions are `1.12.2.0`, so this build can be told apart from the published 1.12.1.
+- Both Release builds have zero errors and seven existing Kodi warnings. Both architectures passed 68 source failure, 19 full movie, 15 standalone movie, 15 show, 45 season, 56 episode, 34 background save and 36 season air-date assertions (288 per architecture). The x86-only TelevisionTunes fixture passed 39 on the preceding candidate, before the version change. The YouTubeResolver fixture no longer compiles and LibraryScan stops at an assertion; both do the same on checkpoint 70. EpisodeLookupIndexes needs a prepared database and was not run.
+- Manifests for the 1,832-file standard folders are in `.tmp/artwork-source-failure`. Production is untouched. The candidate awaits x64 acceptance.
+
 ## Protect primary artwork in ordinary movie saves and forced cleanup (2026-12-23)
 
 - The published 1.12.1 x64 build reproduced stale database references for all eight primary movie artwork types and premature deletion of a standard poster before a failed forced-cleanup replacement. The [full movie artwork fixture](../EmberAPI_Test/Fixtures/MovieFullArtworkPersistence/MovieFullArtworkPersistence.cs) passed eight baseline assertions establishing both failures on disposable media.
