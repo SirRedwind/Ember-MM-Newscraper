@@ -4,6 +4,12 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Make the movie set folder setting take effect (2026-12-24)
+
+- Fernando reached the correct settings page through the 1.12.3 message but could not tell where to set the folder. A folder chosen without ticking Enabled was also saved without any effect.
+- Choosing or typing a folder for the Matrix, Kodi Interface or Movie Set Artwork Automator scheme now enables that scheme and its image types. The folder fields are always available, and opening the settings does not enable anything. The message names the tab, group and button.
+- Both 1.12.4 Release builds have zero errors. Both architectures passed 338 assertions; the movie set folder fixture now has 17. Manifests are in `.tmp/movie-set-folder-choice`. The candidate awaits x64 acceptance.
+
 ## Explain and correct movie set artwork without a folder (2026-12-23)
 
 - Fernando scraped two movie sets on x64 and saw no images and no error. The log shows TMDb returned both collections. His profile has no folder or naming enabled for movie set images, so the image step was skipped without a message. Titles and plots were saved; none of the 452 sets in the library has artwork.

@@ -2515,7 +2515,6 @@ Public Class dlgSettings
     Private Sub chkMovieSetUseExtended_CheckedChanged(ByVal sender As Object, ByVal e As EventArgs) Handles chkMovieSetUseExtended.CheckedChanged
         SetApplyButton(True)
 
-        btnMovieSetPathExtendedBrowse.Enabled = chkMovieSetUseExtended.Checked
         chkMovieSetBannerExtended.Enabled = chkMovieSetUseExtended.Checked
         chkMovieSetClearArtExtended.Enabled = chkMovieSetUseExtended.Checked
         chkMovieSetClearLogoExtended.Enabled = chkMovieSetUseExtended.Checked
@@ -2524,7 +2523,6 @@ Public Class dlgSettings
         chkMovieSetKeyartExtended.Enabled = chkMovieSetUseExtended.Checked
         chkMovieSetLandscapeExtended.Enabled = chkMovieSetUseExtended.Checked
         chkMovieSetPosterExtended.Enabled = chkMovieSetUseExtended.Checked
-        txtMovieSetPathExtended.Enabled = chkMovieSetUseExtended.Checked
 
         If Not chkMovieSetUseExtended.Checked Then
             chkMovieSetBannerExtended.Checked = False
@@ -2550,7 +2548,6 @@ Public Class dlgSettings
     Private Sub chkMovieSetUseMatrix_CheckedChanged(ByVal sender As Object, ByVal e As EventArgs) Handles chkMovieSetUseMatrix.CheckedChanged
         SetApplyButton(True)
 
-        btnMovieSetPathMatrixBrowse.Enabled = chkMovieSetUseMatrix.Checked
         chkMovieSetBannerMatrix.Enabled = chkMovieSetUseMatrix.Checked
         chkMovieSetClearArtMatrix.Enabled = chkMovieSetUseMatrix.Checked
         chkMovieSetClearLogoMatrix.Enabled = chkMovieSetUseMatrix.Checked
@@ -2559,7 +2556,6 @@ Public Class dlgSettings
         chkMovieSetKeyartMatrix.Enabled = chkMovieSetUseMatrix.Checked
         chkMovieSetLandscapeMatrix.Enabled = chkMovieSetUseMatrix.Checked
         chkMovieSetPosterMatrix.Enabled = chkMovieSetUseMatrix.Checked
-        txtMovieSetPathMatrix.Enabled = chkMovieSetUseMatrix.Checked
 
         If Not chkMovieSetUseMatrix.Checked Then
             chkMovieSetBannerMatrix.Checked = False
@@ -2585,14 +2581,12 @@ Public Class dlgSettings
     Private Sub chkMovieSetUseMSAA_CheckedChanged(ByVal sender As Object, ByVal e As EventArgs) Handles chkMovieSetUseMSAA.CheckedChanged
         SetApplyButton(True)
 
-        btnMovieSetPathMSAABrowse.Enabled = chkMovieSetUseMSAA.Checked
         chkMovieSetBannerMSAA.Enabled = chkMovieSetUseMSAA.Checked
         chkMovieSetClearArtMSAA.Enabled = chkMovieSetUseMSAA.Checked
         chkMovieSetClearLogoMSAA.Enabled = chkMovieSetUseMSAA.Checked
         chkMovieSetFanartMSAA.Enabled = chkMovieSetUseMSAA.Checked
         chkMovieSetLandscapeMSAA.Enabled = chkMovieSetUseMSAA.Checked
         chkMovieSetPosterMSAA.Enabled = chkMovieSetUseMSAA.Checked
-        txtMovieSetPathMSAA.Enabled = chkMovieSetUseMSAA.Checked
 
         If Not chkMovieSetUseMSAA.Checked Then
             chkMovieSetBannerMSAA.Checked = False
@@ -7224,6 +7218,18 @@ Public Class dlgSettings
             Return String.Compare(CType(x, ListViewItem).SubItems(col).Text, CType(y, ListViewItem).SubItems(col).Text)
         End Function
     End Class
+
+    ''' <summary>
+    ''' A folder has no effect unless its naming scheme is enabled, so choosing one enables it
+    ''' </summary>
+    Private Sub txtMovieSetPath_TextChanged(sender As Object, e As EventArgs) Handles txtMovieSetPathExtended.TextChanged, txtMovieSetPathMatrix.TextChanged, txtMovieSetPathMSAA.TextChanged
+        If NoUpdate Then Return
+        SetApplyButton(True)
+        If String.IsNullOrWhiteSpace(DirectCast(sender, TextBox).Text) Then Return
+        If sender Is txtMovieSetPathExtended Then chkMovieSetUseExtended.Checked = True
+        If sender Is txtMovieSetPathMatrix Then chkMovieSetUseMatrix.Checked = True
+        If sender Is txtMovieSetPathMSAA Then chkMovieSetUseMSAA.Checked = True
+    End Sub
 
     Private Sub btnMovieSetPathExtendedBrowse_Click(sender As Object, e As EventArgs) Handles btnMovieSetPathExtendedBrowse.Click
         Try

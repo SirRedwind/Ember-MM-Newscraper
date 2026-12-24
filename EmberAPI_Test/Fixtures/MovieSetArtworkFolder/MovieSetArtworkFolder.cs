@@ -58,6 +58,7 @@ static class MovieSetArtworkFolder
             }
             s.MovieSetUseMatrix = s.MovieSetPosterMatrix = true;
             s.MovieSetPathMatrix = Directory.CreateDirectory("sets").FullName;
+            s.MovieSetPathExtended = s.MovieSetPathMatrix;
             using (var dialog = Edit())
             {
                 var hidden = typeof(Control).GetMethod("GetState", Any);
@@ -70,10 +71,22 @@ static class MovieSetArtworkFolder
                 var tree = Get<TreeView>(settings, "tvSettingsList");
                 GC.KeepAlive(tree.Handle);
                 Call(settings, "frmSettings_Load", settings, EventArgs.Empty);
+                Check(!Get<CheckBox>(settings, "chkMovieSetUseExtended").Checked, "opening the settings does not enable a disabled scheme");
                 Check(tree.SelectedNode != null && tree.SelectedNode.Name == "pnlMovieSetSources", "settings open on the movie set folder page");
                 Check(Get<Label>(settings, "lblSettingsCurrent").Text == "MovieSets - Files and Sources", "settings page title");
                 var page = Get<Panel>(settings, "pnlMovieSetSources");
                 Check(page.Controls.Find("txtMovieSetPathMatrix", true).Length == 1, "settings page contains the Kodi folder");
+                foreach (string kind in new[] { "Matrix", "Extended", "MSAA" })
+                {
+                    var enabled = Get<CheckBox>(settings, "chkMovieSetUse" + kind);
+                    var folder = Get<TextBox>(settings, "txtMovieSetPath" + kind);
+                    enabled.Checked = false;
+                    Check(folder.Enabled && Get<Button>(settings, "btnMovieSetPath" + kind + "Browse").Enabled, kind + " folder can be chosen before the scheme is enabled");
+                    folder.Text = "";
+                    Check(!enabled.Checked, kind + " stays disabled without a folder");
+                    folder.Text = Path.GetTempPath();
+                    Check(enabled.Checked && Get<CheckBox>(settings, "chkMovieSetPoster" + kind).Checked, kind + " is enabled by choosing a folder");
+                }
                 if (args.Contains("--labels")) Print(Get<Control>(settings, "tpMovieSetFileNamingKodi"), 0);
             }
             Console.WriteLine("Passed {0} movie set artwork folder assertions.", checks);

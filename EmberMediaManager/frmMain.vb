@@ -14952,7 +14952,7 @@ Public Class frmMain
 
     Friend Shared ReadOnly Property MovieSetArtworkFolderMissingText As String
         Get
-            Return String.Format(Master.eLang.GetString(99999, "Ember has no folder for movie set images yet, so it can only save the title and plot.{0}{0}Choose the folder in Settings > MovieSets > Files and Sources."), Environment.NewLine)
+            Return String.Format(Master.eLang.GetString(99999, "Ember has no folder for movie set images yet, so it can only save the title and plot.{0}{0}To choose one: Settings > MovieSets > Files and Sources > Kodi tab, then click ""..."" next to Path under Defaults."), Environment.NewLine)
         End Get
     End Property
     ''' <summary>
