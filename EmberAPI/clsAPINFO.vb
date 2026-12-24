@@ -1800,32 +1800,53 @@ Public Class NFO
         Return resOut
     End Function
 
-    Public Shared Function IsConformingNFO_Movie(ByVal sPath As String) As Boolean
-        Dim testSer As XmlSerializer = Nothing
-
+    ''' <summary>
+    ''' Deserializes NFO text. Kodi ignores empty tags, but the serializer rejects the whole file when a numeric tag is
+    ''' empty (as written by Media Companion), so a file that fails is tried once more without its empty tags.
+    ''' </summary>
+    Private Shared Function DeserializeNfo(Of T)(ByVal text As String) As T
+        Dim serializer As New XmlSerializer(GetType(T))
         Try
-            If (Path.GetExtension(sPath) = ".nfo" OrElse Path.GetExtension(sPath) = ".info") AndAlso File.Exists(sPath) Then
-                Using testSR As StreamReader = New StreamReader(sPath)
-                    testSer = New XmlSerializer(GetType(MediaContainers.Movie))
-                    Dim testMovie As MediaContainers.Movie = DirectCast(testSer.Deserialize(testSR), MediaContainers.Movie)
-                    testMovie = Nothing
-                    testSer = Nothing
-                End Using
+            Using reader As New StringReader(text)
+                Return DirectCast(serializer.Deserialize(reader), T)
+            End Using
+        Catch ex As InvalidOperationException
+            Dim withoutEmptyTags = RemoveEmptyTags(text)
+            If withoutEmptyTags = text Then Throw
+            Using reader As New StringReader(withoutEmptyTags)
+                Return DirectCast(serializer.Deserialize(reader), T)
+            End Using
+        End Try
+    End Function
+
+    Private Shared Function RemoveEmptyTags(ByVal text As String) As String
+        Dim previous As String
+        Do
+            previous = text
+            text = Regex.Replace(text, "<([A-Za-z_][\w\-.]*)(\s[^<>]*)?(/>|(?<!/)>\s*</\1\s*>)", String.Empty)
+        Loop While text <> previous
+        Return text
+    End Function
+
+    Private Shared Function IsNfoExtension(ByVal filePath As String) As Boolean
+        Dim extension = Path.GetExtension(filePath)
+        Return extension.Equals(".nfo", StringComparison.OrdinalIgnoreCase) OrElse extension.Equals(".info", StringComparison.OrdinalIgnoreCase)
+    End Function
+
+    Public Shared Function IsConformingNFO_Movie(ByVal sPath As String) As Boolean
+        Try
+            If IsNfoExtension(sPath) AndAlso File.Exists(sPath) Then
+                DeserializeNfo(Of MediaContainers.Movie)(File.ReadAllText(sPath))
                 Return True
-            Else
-                Return False
             End If
         Catch
-            If testSer IsNot Nothing Then
-                testSer = Nothing
-            End If
-            Return False
         End Try
+        Return False
     End Function
 
     Public Shared Function IsConformingNFO_TVEpisode(ByVal sPath As String) As Boolean
         Try
-            If IsEpisodeNfoExtension(sPath) AndAlso File.Exists(sPath) Then
+            If IsNfoExtension(sPath) AndAlso File.Exists(sPath) Then
                 Using xmlSR As StreamReader = New StreamReader(sPath)
                     Return IsConformingEpisodeNfoContent(xmlSR.ReadToEnd())
                 End Using
@@ -1835,19 +1856,12 @@ Public Class NFO
         Return False
     End Function
 
-    Private Shared Function IsEpisodeNfoExtension(filePath As String) As Boolean
-        Return Path.GetExtension(filePath) = ".nfo" OrElse Path.GetExtension(filePath) = ".info"
-    End Function
-
     Private Shared Function IsConformingEpisodeNfoContent(xml As String) As Boolean
         Try
             Dim matches = Regex.Matches(xml, "<episodedetails.*?>.*?</episodedetails>", RegexOptions.IgnoreCase Or RegexOptions.Singleline Or RegexOptions.IgnorePatternWhitespace)
             If matches.Count = 0 Then Return False
-            Dim serializer As New XmlSerializer(GetType(MediaContainers.EpisodeDetails))
             For Each entry As Match In matches
-                Using reader As New StringReader(entry.Value)
-                    serializer.Deserialize(reader)
-                End Using
+                DeserializeNfo(Of MediaContainers.EpisodeDetails)(entry.Value)
             Next
             Return True
         Catch
@@ -1856,39 +1870,24 @@ Public Class NFO
     End Function
 
     Public Shared Function IsConformingNFO_TVShow(ByVal sPath As String) As Boolean
-        Dim testSer As XmlSerializer = Nothing
-
         Try
-            If (Path.GetExtension(sPath) = ".nfo" OrElse Path.GetExtension(sPath) = ".info") AndAlso File.Exists(sPath) Then
-                Using testSR As StreamReader = New StreamReader(sPath)
-                    testSer = New XmlSerializer(GetType(MediaContainers.TVShow))
-                    Dim testShow As MediaContainers.TVShow = DirectCast(testSer.Deserialize(testSR), MediaContainers.TVShow)
-                    testShow = Nothing
-                    testSer = Nothing
-                End Using
+            If IsNfoExtension(sPath) AndAlso File.Exists(sPath) Then
+                DeserializeNfo(Of MediaContainers.TVShow)(File.ReadAllText(sPath))
                 Return True
-            Else
-                Return False
             End If
         Catch
-            If testSer IsNot Nothing Then
-                testSer = Nothing
-            End If
-
-            Return False
         End Try
+        Return False
     End Function
 
     Public Shared Function LoadFromNFO_Movie(ByVal sPath As String, ByVal isSingle As Boolean) As MediaContainers.Movie
-        Dim xmlSer As XmlSerializer = Nothing
         Dim xmlMov As New MediaContainers.Movie
 
         If Not String.IsNullOrEmpty(sPath) Then
             Try
                 If File.Exists(sPath) AndAlso Path.GetExtension(sPath).ToLower = ".nfo" Then
                     Using xmlSR As StreamReader = New StreamReader(sPath)
-                        xmlSer = New XmlSerializer(GetType(MediaContainers.Movie))
-                        xmlMov = DirectCast(xmlSer.Deserialize(xmlSR), MediaContainers.Movie)
+                        xmlMov = DeserializeNfo(Of MediaContainers.Movie)(xmlSR.ReadToEnd)
                         xmlMov = CleanNFO_Movies(xmlMov)
                     End Using
                 Else
@@ -1898,12 +1897,9 @@ Public Class NFO
                         xmlMov.UniqueIDs.IMDbId = sReturn.IMDBID
                         Try
                             If Not String.IsNullOrEmpty(sReturn.Text) Then
-                                Using xmlSTR As StringReader = New StringReader(sReturn.Text)
-                                    xmlSer = New XmlSerializer(GetType(MediaContainers.Movie))
-                                    xmlMov = DirectCast(xmlSer.Deserialize(xmlSTR), MediaContainers.Movie)
-                                    xmlMov.UniqueIDs.IMDbId = sReturn.IMDBID
-                                    xmlMov = CleanNFO_Movies(xmlMov)
-                                End Using
+                                xmlMov = DeserializeNfo(Of MediaContainers.Movie)(sReturn.Text)
+                                xmlMov.UniqueIDs.IMDbId = sReturn.IMDBID
+                                xmlMov = CleanNFO_Movies(xmlMov)
                             End If
                         Catch
                         End Try
@@ -1911,70 +1907,46 @@ Public Class NFO
                 End If
 
             Catch ex As Exception
-                logger.Error(ex, New StackFrame().GetMethod().Name)
-
+                LogUnreadableNfo(ex, sPath)
                 xmlMov = New MediaContainers.Movie
-                If Not String.IsNullOrEmpty(sPath) Then
-
-                    'go ahead and rename it now, will still be picked up in getimdbfromnonconf
-                    If Not Master.eSettings.GeneralOverwriteNfo Then
-                        RenameNonConfNFO_Movie(sPath, True)
-                    End If
-
-                    Dim sReturn As New NonConf
-                    sReturn = GetIMDBFromNonConf(sPath, isSingle)
+                Try
+                    Dim sReturn = GetIMDBFromNonConf(sPath, isSingle)
                     xmlMov.UniqueIDs.IMDbId = sReturn.IMDBID
-                    Try
-                        If Not String.IsNullOrEmpty(sReturn.Text) Then
-                            Using xmlSTR As StringReader = New StringReader(sReturn.Text)
-                                xmlSer = New XmlSerializer(GetType(MediaContainers.Movie))
-                                xmlMov = DirectCast(xmlSer.Deserialize(xmlSTR), MediaContainers.Movie)
-                                xmlMov.UniqueIDs.IMDbId = sReturn.IMDBID
-                                xmlMov = CleanNFO_Movies(xmlMov)
-                            End Using
-                        End If
-                    Catch
-                    End Try
-                End If
+                    If Not String.IsNullOrEmpty(sReturn.Text) Then
+                        xmlMov = DeserializeNfo(Of MediaContainers.Movie)(sReturn.Text)
+                        xmlMov.UniqueIDs.IMDbId = sReturn.IMDBID
+                        xmlMov = CleanNFO_Movies(xmlMov)
+                    End If
+                Catch
+                End Try
             End Try
-
-            If xmlSer IsNot Nothing Then
-                xmlSer = Nothing
-            End If
         End If
 
         Return xmlMov
     End Function
 
     Public Shared Function LoadFromNFO_MovieSet(ByVal sPath As String) As MediaContainers.Movieset
-        Dim xmlSer As XmlSerializer = Nothing
         Dim xmlMovSet As New MediaContainers.Movieset
 
         If Not String.IsNullOrEmpty(sPath) Then
             Try
                 If File.Exists(sPath) AndAlso Path.GetExtension(sPath).ToLower = ".nfo" Then
                     Using xmlSR As StreamReader = New StreamReader(sPath)
-                        xmlSer = New XmlSerializer(GetType(MediaContainers.Movieset))
-                        xmlMovSet = DirectCast(xmlSer.Deserialize(xmlSR), MediaContainers.Movieset)
+                        xmlMovSet = DeserializeNfo(Of MediaContainers.Movieset)(xmlSR.ReadToEnd)
                         xmlMovSet.Plot = xmlMovSet.Plot.Replace(vbCrLf, vbLf).Replace(vbLf, vbCrLf)
                     End Using
                 End If
 
             Catch ex As Exception
-                logger.Error(ex, New StackFrame().GetMethod().Name)
+                LogUnreadableNfo(ex, sPath)
                 xmlMovSet = New MediaContainers.Movieset
             End Try
-
-            If xmlSer IsNot Nothing Then
-                xmlSer = Nothing
-            End If
         End If
 
         Return xmlMovSet
     End Function
 
     Public Shared Function LoadFromNFO_TVEpisode(ByVal sPath As String, ByVal SeasonNumber As Integer, ByVal EpisodeNumber As Integer) As MediaContainers.EpisodeDetails
-        Dim xmlSer As XmlSerializer = New XmlSerializer(GetType(MediaContainers.EpisodeDetails))
         Dim xmlEp As New MediaContainers.EpisodeDetails
 
         If Not String.IsNullOrEmpty(sPath) AndAlso SeasonNumber >= -1 Then
@@ -1986,52 +1958,35 @@ Public Class NFO
                         Dim rMatches As MatchCollection = Regex.Matches(xmlStr, "<episodedetails.*?>.*?</episodedetails>", RegexOptions.IgnoreCase Or RegexOptions.Singleline Or RegexOptions.IgnorePatternWhitespace)
                         If rMatches.Count = 1 Then
                             'only one episodedetail... assume it's the proper one
-                            Using xmlRead As StringReader = New StringReader(rMatches(0).Value)
-                                xmlEp = DirectCast(xmlSer.Deserialize(xmlRead), MediaContainers.EpisodeDetails)
-                                xmlEp = CleanNFO_TVEpisodes(xmlEp)
-                                xmlSer = Nothing
-                                If xmlEp.FileInfoSpecified Then
-                                    If xmlEp.FileInfo.StreamDetails.AudioSpecified Then
-                                        For Each aStream In xmlEp.FileInfo.StreamDetails.Audio.Where(Function(f) f.LanguageSpecified AndAlso Not f.LongLanguageSpecified)
-                                            aStream.LongLanguage = Localization.Languages.Get_Name_By_Alpha3(aStream.Language)
-                                        Next
-                                    End If
-                                    If xmlEp.FileInfo.StreamDetails.SubtitleSpecified Then
-                                        For Each sStream In xmlEp.FileInfo.StreamDetails.Subtitle.Where(Function(f) f.LanguageSpecified AndAlso Not f.LongLanguageSpecified)
-                                            sStream.LongLanguage = Localization.Languages.Get_Name_By_Alpha3(sStream.Language)
-                                        Next
-                                    End If
+                            xmlEp = DeserializeNfo(Of MediaContainers.EpisodeDetails)(rMatches(0).Value)
+                            xmlEp = CleanNFO_TVEpisodes(xmlEp)
+                            If xmlEp.FileInfoSpecified Then
+                                If xmlEp.FileInfo.StreamDetails.AudioSpecified Then
+                                    For Each aStream In xmlEp.FileInfo.StreamDetails.Audio.Where(Function(f) f.LanguageSpecified AndAlso Not f.LongLanguageSpecified)
+                                        aStream.LongLanguage = Localization.Languages.Get_Name_By_Alpha3(aStream.Language)
+                                    Next
                                 End If
-                                Return xmlEp
-                            End Using
+                                If xmlEp.FileInfo.StreamDetails.SubtitleSpecified Then
+                                    For Each sStream In xmlEp.FileInfo.StreamDetails.Subtitle.Where(Function(f) f.LanguageSpecified AndAlso Not f.LongLanguageSpecified)
+                                        sStream.LongLanguage = Localization.Languages.Get_Name_By_Alpha3(sStream.Language)
+                                    Next
+                                End If
+                            End If
+                            Return xmlEp
                         ElseIf rMatches.Count > 1 Then
                             For Each xmlReg As Match In rMatches
-                                Using xmlRead As StringReader = New StringReader(xmlReg.Value)
-                                    xmlEp = DirectCast(xmlSer.Deserialize(xmlRead), MediaContainers.EpisodeDetails)
-                                    xmlEp = CleanNFO_TVEpisodes(xmlEp)
-                                    If xmlEp.Episode = EpisodeNumber AndAlso xmlEp.Season = SeasonNumber Then
-                                        xmlSer = Nothing
-                                        Return xmlEp
-                                    End If
-                                End Using
+                                xmlEp = DeserializeNfo(Of MediaContainers.EpisodeDetails)(xmlReg.Value)
+                                xmlEp = CleanNFO_TVEpisodes(xmlEp)
+                                If xmlEp.Episode = EpisodeNumber AndAlso xmlEp.Season = SeasonNumber Then
+                                    Return xmlEp
+                                End If
                             Next
                         End If
                     End Using
-
-                Else
-                    'not really anything else to do with non-conforming nfos aside from rename them
-                    If Not Master.eSettings.GeneralOverwriteNfo Then
-                        RenameNonConfNFO_TVEpisode(sPath, True)
-                    End If
                 End If
 
             Catch ex As Exception
-                logger.Error(ex, New StackFrame().GetMethod().Name)
-
-                'not really anything else to do with non-conforming nfos aside from rename them
-                If Not Master.eSettings.GeneralOverwriteNfo Then
-                    RenameNonConfNFO_TVEpisode(sPath, True)
-                End If
+                LogUnreadableNfo(ex, sPath)
             End Try
         End If
 
@@ -2039,7 +1994,6 @@ Public Class NFO
     End Function
 
     Public Shared Function LoadFromNFO_TVEpisode(ByVal sPath As String, ByVal SeasonNumber As Integer, ByVal Aired As String) As MediaContainers.EpisodeDetails
-        Dim xmlSer As XmlSerializer = New XmlSerializer(GetType(MediaContainers.EpisodeDetails))
         Dim xmlEp As New MediaContainers.EpisodeDetails
 
         If Not String.IsNullOrEmpty(sPath) AndAlso SeasonNumber >= -1 Then
@@ -2051,52 +2005,35 @@ Public Class NFO
                         Dim rMatches As MatchCollection = Regex.Matches(xmlStr, "<episodedetails.*?>.*?</episodedetails>", RegexOptions.IgnoreCase Or RegexOptions.Singleline Or RegexOptions.IgnorePatternWhitespace)
                         If rMatches.Count = 1 Then
                             'only one episodedetail... assume it's the proper one
-                            Using xmlRead As StringReader = New StringReader(rMatches(0).Value)
-                                xmlEp = DirectCast(xmlSer.Deserialize(xmlRead), MediaContainers.EpisodeDetails)
-                                xmlEp = CleanNFO_TVEpisodes(xmlEp)
-                                xmlSer = Nothing
-                                If xmlEp.FileInfoSpecified Then
-                                    If xmlEp.FileInfo.StreamDetails.AudioSpecified Then
-                                        For Each aStream In xmlEp.FileInfo.StreamDetails.Audio.Where(Function(f) f.LanguageSpecified AndAlso Not f.LongLanguageSpecified)
-                                            aStream.LongLanguage = Localization.Languages.Get_Name_By_Alpha3(aStream.Language)
-                                        Next
-                                    End If
-                                    If xmlEp.FileInfo.StreamDetails.SubtitleSpecified Then
-                                        For Each sStream In xmlEp.FileInfo.StreamDetails.Subtitle.Where(Function(f) f.LanguageSpecified AndAlso Not f.LongLanguageSpecified)
-                                            sStream.LongLanguage = Localization.Languages.Get_Name_By_Alpha3(sStream.Language)
-                                        Next
-                                    End If
+                            xmlEp = DeserializeNfo(Of MediaContainers.EpisodeDetails)(rMatches(0).Value)
+                            xmlEp = CleanNFO_TVEpisodes(xmlEp)
+                            If xmlEp.FileInfoSpecified Then
+                                If xmlEp.FileInfo.StreamDetails.AudioSpecified Then
+                                    For Each aStream In xmlEp.FileInfo.StreamDetails.Audio.Where(Function(f) f.LanguageSpecified AndAlso Not f.LongLanguageSpecified)
+                                        aStream.LongLanguage = Localization.Languages.Get_Name_By_Alpha3(aStream.Language)
+                                    Next
                                 End If
-                                Return xmlEp
-                            End Using
+                                If xmlEp.FileInfo.StreamDetails.SubtitleSpecified Then
+                                    For Each sStream In xmlEp.FileInfo.StreamDetails.Subtitle.Where(Function(f) f.LanguageSpecified AndAlso Not f.LongLanguageSpecified)
+                                        sStream.LongLanguage = Localization.Languages.Get_Name_By_Alpha3(sStream.Language)
+                                    Next
+                                End If
+                            End If
+                            Return xmlEp
                         ElseIf rMatches.Count > 1 Then
                             For Each xmlReg As Match In rMatches
-                                Using xmlRead As StringReader = New StringReader(xmlReg.Value)
-                                    xmlEp = DirectCast(xmlSer.Deserialize(xmlRead), MediaContainers.EpisodeDetails)
-                                    xmlEp = CleanNFO_TVEpisodes(xmlEp)
-                                    If xmlEp.Aired = Aired AndAlso xmlEp.Season = SeasonNumber Then
-                                        xmlSer = Nothing
-                                        Return xmlEp
-                                    End If
-                                End Using
+                                xmlEp = DeserializeNfo(Of MediaContainers.EpisodeDetails)(xmlReg.Value)
+                                xmlEp = CleanNFO_TVEpisodes(xmlEp)
+                                If xmlEp.Aired = Aired AndAlso xmlEp.Season = SeasonNumber Then
+                                    Return xmlEp
+                                End If
                             Next
                         End If
                     End Using
-
-                Else
-                    'not really anything else to do with non-conforming nfos aside from rename them
-                    If Not Master.eSettings.GeneralOverwriteNfo Then
-                        RenameNonConfNFO_TVEpisode(sPath, True)
-                    End If
                 End If
 
             Catch ex As Exception
-                logger.Error(ex, New StackFrame().GetMethod().Name)
-
-                'not really anything else to do with non-conforming nfos aside from rename them
-                If Not Master.eSettings.GeneralOverwriteNfo Then
-                    RenameNonConfNFO_TVEpisode(sPath, True)
-                End If
+                LogUnreadableNfo(ex, sPath)
             End Try
         End If
 
@@ -2104,31 +2041,19 @@ Public Class NFO
     End Function
 
     Public Shared Function LoadFromNFO_TVShow(ByVal sPath As String) As MediaContainers.TVShow
-        Dim xmlSer As XmlSerializer = Nothing
         Dim xmlShow As New MediaContainers.TVShow
 
         If Not String.IsNullOrEmpty(sPath) Then
             Try
                 If File.Exists(sPath) AndAlso Path.GetExtension(sPath).ToLower = ".nfo" Then
                     Using xmlSR As StreamReader = New StreamReader(sPath)
-                        xmlSer = New XmlSerializer(GetType(MediaContainers.TVShow))
-                        xmlShow = DirectCast(xmlSer.Deserialize(xmlSR), MediaContainers.TVShow)
+                        xmlShow = DeserializeNfo(Of MediaContainers.TVShow)(xmlSR.ReadToEnd)
                         xmlShow = CleanNFO_TVShow(xmlShow)
                     End Using
-                Else
-                    'not really anything else to do with non-conforming nfos aside from rename them
-                    If Not Master.eSettings.GeneralOverwriteNfo Then
-                        RenameNonConfNFO_TVShow(sPath)
-                    End If
                 End If
 
             Catch ex As Exception
-                logger.Error(ex, New StackFrame().GetMethod().Name)
-
-                'not really anything else to do with non-conforming nfos aside from rename them
-                If Not Master.eSettings.GeneralOverwriteNfo Then
-                    RenameNonConfNFO_TVShow(sPath)
-                End If
+                LogUnreadableNfo(ex, sPath)
             End Try
 
             Try
@@ -2139,42 +2064,24 @@ Public Class NFO
             Catch ex As Exception
                 logger.Error(ex, New StackFrame().GetMethod().Name)
             End Try
-
-            If xmlSer IsNot Nothing Then
-                xmlSer = Nothing
-            End If
         End If
 
         Return xmlShow
     End Function
 
-    Private Shared Sub RenameNonConfNFO_Movie(ByVal sPath As String, ByVal isChecked As Boolean)
-        Try
-            If isChecked OrElse Not IsConformingNFO_Movie(sPath) Then
-                If isChecked OrElse File.Exists(sPath) Then
-                    RenameToInfo(sPath)
-                End If
-            End If
-        Catch ex As Exception
-            logger.Error(ex, New StackFrame().GetMethod().Name)
-        End Try
+    ''' <summary>
+    ''' Reading never changes the file, it may still be valid for Kodi or another program
+    ''' </summary>
+    Private Shared Sub LogUnreadableNfo(ByVal ex As Exception, ByVal sPath As String)
+        logger.Warn(ex, String.Format("[NFO] Could not read ""{0}"", the file was left unchanged: {1}", sPath, If(ex.InnerException, ex).Message))
     End Sub
 
-    Private Shared Sub RenameNonConfNFO_TVEpisode(ByVal sPath As String, ByVal isChecked As Boolean)
+    ''' <summary>
+    ''' Before a new NFO is saved: keeps an existing file that Ember cannot read as *.info instead of overwriting it
+    ''' </summary>
+    Private Shared Sub KeepUnreadableNfo(ByVal sPath As String, ByVal isConforming As Func(Of String, Boolean))
         Try
-            If File.Exists(sPath) AndAlso Not IsConformingNFO_TVEpisode(sPath) Then
-                RenameToInfo(sPath)
-            End If
-        Catch ex As Exception
-            logger.Error(ex, New StackFrame().GetMethod().Name)
-        End Try
-    End Sub
-
-    Private Shared Sub RenameNonConfNFO_TVShow(ByVal sPath As String)
-        Try
-            If File.Exists(sPath) AndAlso Not IsConformingNFO_TVShow(sPath) Then
-                RenameToInfo(sPath)
-            End If
+            If File.Exists(sPath) AndAlso Not isConforming(sPath) Then RenameToInfo(sPath)
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name)
         End Try
@@ -2190,7 +2097,6 @@ Public Class NFO
                     strNewName = String.Format("{0}({1}).info", FileUtils.Common.RemoveExtFromPath(sPath), i)
                     i += 1
                 Loop While File.Exists(strNewName)
-                strNewName = String.Format("{0}({1}).info", FileUtils.Common.RemoveExtFromPath(sPath), i)
             End If
             My.Computer.FileSystem.RenameFile(sPath, Path.GetFileName(strNewName))
         Catch ex As Exception
@@ -2247,7 +2153,7 @@ Public Class NFO
 
                 For Each a In FileUtils.GetFilenameList.Movie(tDBElement, Enums.ModifierType.MainNFO)
                     If Not Master.eSettings.GeneralOverwriteNfo Then
-                        RenameNonConfNFO_Movie(a, False)
+                        KeepUnreadableNfo(a, AddressOf IsConformingNFO_Movie)
                     End If
 
                     doesExist = File.Exists(a)
@@ -2348,7 +2254,7 @@ Public Class NFO
                 End Try
                 Dim doesExist = existingBytes IsNot Nothing OrElse File.Exists(destination)
 
-                Dim recognizedExtension = IsEpisodeNfoExtension(destination)
+                Dim recognizedExtension = IsNfoExtension(destination)
                 If existingBytes IsNot Nothing AndAlso (overwrite OrElse recognizedExtension) AndAlso existingBytes.SequenceEqual(payload) Then
                     If Not CBool(File.GetAttributes(destination) And FileAttributes.ReadOnly) Then
                         tDBElement.NfoPath = destination
@@ -2361,7 +2267,7 @@ Public Class NFO
                 If doesExist AndAlso Not overwrite Then
                     'Reuse the existing bytes for validation instead of reading the file a second time.
                     If existingBytes Is Nothing Then
-                        RenameNonConfNFO_TVEpisode(destination, False)
+                        KeepUnreadableNfo(destination, AddressOf IsConformingNFO_TVEpisode)
                         doesExist = File.Exists(destination)
                     Else
                         Dim conforming As Boolean = False
@@ -2491,7 +2397,7 @@ Public Class NFO
 
                 For Each a In FileUtils.GetFilenameList.TVShow(tDBElement, Enums.ModifierType.MainNFO)
                     If Not Master.eSettings.GeneralOverwriteNfo Then
-                        RenameNonConfNFO_TVShow(a)
+                        KeepUnreadableNfo(a, AddressOf IsConformingNFO_TVShow)
                     End If
 
                     doesExist = File.Exists(a)

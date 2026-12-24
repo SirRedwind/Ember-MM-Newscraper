@@ -4,11 +4,19 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Leave NFO files unchanged when they cannot be read (2026-12-24)
+
+- Reading an NFO that Ember could not understand renamed it to `.info`, so Kodi and other programs lost it during a library scan. Reading no longer changes any file. The log names the file and the reason. A movie still takes its IMDb ID from an unreadable NFO.
+- If a neighbouring NFO could not be opened while a movie without its own NFO was scanned, the old code renamed the video file itself to `.info`. The fixture reproduces this on 1.12.4. That path is removed.
+- A file that fails only because of empty numeric tags, such as `<displayseason>` written by Media Companion, is read a second time without its empty tags. Files that could already be read follow the same path as before. The idea comes from Heyman1Niceshot's fork (`1d86f9f9`); this implementation is separate.
+- Saving over an NFO that Ember cannot read still keeps the old file as `.info`, unless "Overwrite Non-conforming nfos" is enabled. Numbered copies no longer skip a number, and an upper-case `.NFO` extension is recognized.
+- The new [NFO reading fixture](../EmberAPI_Test/Fixtures/NfoReading/NfoReading.cs) has 44 assertions; 30 fail on 1.12.4. Both 1.12.5 Release builds have zero errors and both architectures passed 382 assertions. Manifests are in `.tmp/nfo-reading`. The candidate awaits x64 acceptance.
+
 ## Make the movie set folder setting take effect (2026-12-24)
 
 - Fernando reached the correct settings page through the 1.12.3 message but could not tell where to set the folder. A folder chosen without ticking Enabled was also saved without any effect.
 - Choosing or typing a folder for the Matrix, Kodi Interface or Movie Set Artwork Automator scheme now enables that scheme and its image types. The folder fields are always available, and opening the settings does not enable anything. The message names the tab, group and button.
-- Both 1.12.4 Release builds have zero errors. Both architectures passed 338 assertions; the movie set folder fixture now has 17. Manifests are in `.tmp/movie-set-folder-choice`. The candidate awaits x64 acceptance.
+- Both 1.12.4 Release builds have zero errors. Both architectures passed 338 assertions; the movie set folder fixture now has 17. Manifests are in `.tmp/movie-set-folder-choice`. Fernando accepted the x64 build on 2026-12-24 as `fernando-1.12.4-x64-movie-set-artwork`; the installed files match the manifest, and all 14 images of the two test sets are on disk and in the database.
 
 ## Explain and correct movie set artwork without a folder (2026-12-23)
 

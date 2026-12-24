@@ -28,7 +28,7 @@ The current release line is **1.12.1 x64 and x86 / .NET Framework 4.8**. The [de
 
 **Current handoff (2026-12-23):** Recovery checkpoint 70 (`fernando-1.12.1-x64-movie-full-artwork-integrity`) records Fernando's confirmation of the requested ordinary movie artwork test. The x64 1.12.1 session loaded local artwork and closed normally without errors or warnings. Both architectures passed 184 persistence assertions each. All 1,832 x64 files match the standard, deployed and profile-free recovery copies; the x86 candidate remains fixture-verified. Next priority after the requested pause: auxiliary movie and movie-set artwork persistence or measured performance/reliability work.
 
-**Current handoff (2026-12-23):** Checkpoint `fernando-1.12.2-x64-artwork-source-failure` was accepted for movies and TV shows. The 1.12.4 candidate explains and corrects movie set artwork and awaits Fernando's x64 test. Next: leave unreadable NFO files in place instead of renaming them to `.info`. Details are in the [changelog](FERNANDO-DEVELOPMENT-CHANGELOG.md).
+**Current handoff (2026-12-24):** Checkpoint `fernando-1.12.4-x64-movie-set-artwork` was accepted for movie sets; 1.12.2 was accepted for movies and TV shows. The 1.12.5 candidate leaves unreadable NFO files unchanged and awaits Fernando's x64 test. Next: stability work, starting with the All Seasons resize settings and the outdated LibraryScan and YouTubeResolver fixtures.
 
 ## Completed
 
@@ -83,7 +83,7 @@ The review covers commit histories and messages. The code has not been tested he
 
 | Fork | Recent work | Worth evaluating |
 | --- | --- | --- |
-| [Heyman1Niceshot](https://github.com/Heyman1Niceshot/Ember-MM-Newscraper) | Very active, builds on nagten and already ports work from this fork | Keep unreadable NFOs instead of renaming them to `.info` (this fork still renames); keep unknown NFO tags; Kodi 22 episode NFOs and original language; one broken module no longer disables the others; TVDB API v4 and TVmaze; YouTube through yt-dlp; Trakt sign-in with the user's own app; MediaInfo in a separate process |
+| [Heyman1Niceshot](https://github.com/Heyman1Niceshot/Ember-MM-Newscraper) | Very active, builds on nagten and already ports work from this fork | keep unknown NFO tags; Kodi 22 episode NFOs and original language; one broken module no longer disables the others; TVDB API v4 and TVmaze; YouTube through yt-dlp; Trakt sign-in with the user's own app; MediaInfo in a separate process |
 | [adultmm](https://github.com/adultmm/Ember-MM-Newscraper/tree/1.9.x-DEV) | Active on `1.9.x-DEV` | Long path detection, scraper cancellation and multi-movie single-field scraping |
 | [nagten](https://github.com/nagten/Ember-MM-Newscraper) | IMDb scraper through a browser driver, TMDbLib and NLog updates | IMDb parsing changes |
 | [dyster](https://github.com/dyster/Ember-MM-Newscraper) | Crash fixes until May 2025; unfinished .NET 8 and Entity Framework branch | Its open crash reports as test cases |
