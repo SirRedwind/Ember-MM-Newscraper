@@ -4,7 +4,7 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
-## Skip the recycle bins of a NAS (1.13.6, 2026-12-24, awaiting acceptance)
+## Skip the recycle bins of a NAS (1.13.6, 2026-12-24)
 
 - Scanning skips `@Recycle`, `#recycle`, `.recycle`, `@Recently-Snapshot`, `#snapshot` and `@eaDir`. A deleted episode in `@Recycle` had been added as a TV show with that name.
 - *Clean Database* removes entries of these folders from the database. The files are not touched.
