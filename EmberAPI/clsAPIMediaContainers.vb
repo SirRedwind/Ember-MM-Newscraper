@@ -813,6 +813,11 @@ Namespace MediaContainers
             ElseIf current.SourceSpecified Then
                 'The selected file could not be loaded, this is not a request to remove the existing one
                 result = New MediaFile With {.LocalFilePath = ConfirmedFiles.RetainedPath(storedPath)}
+            ElseIf element.IDSpecified AndAlso String.IsNullOrEmpty(ConfirmedFiles.RetainedPath(storedPath)) Then
+                'A file that is not known to the database has not been removed by the user
+                Dim names = If(isMovie, FileUtils.GetFilenameList.Movie(element, type), FileUtils.GetFilenameList.TVShow(element, type))
+                Dim extensions = If(isTheme, Master.eSettings.FileSystemValidThemeExts, Master.eSettings.FileSystemValidExts)
+                result = New MediaFile With {.LocalFilePath = If(names.SelectMany(Function(n) extensions.Select(Function(x) String.Concat(n, x))).FirstOrDefault(Function(f) File.Exists(f)), String.Empty)}
             Else
                 If isMovie Then
                     MediaFiles.Delete_Movie(element, type, forceFileCleanup)
@@ -1906,8 +1911,7 @@ Namespace MediaContainers
             If ActorsSpecified AndAlso Master.eSettings.MovieActorThumbsAnyEnabled Then
                 Images.SaveMovieActorThumbs(DBElement)
             Else
-                Images.Delete_Movie(DBElement, Enums.ModifierType.MainActorThumbs, False)
-                DBElement.ActorThumbs.Clear()
+                DBElement.ActorThumbs.Clear() 'the folder can contain images of other movies
             End If
         End Sub
 
@@ -3342,8 +3346,7 @@ Namespace MediaContainers
             If ActorsSpecified AndAlso Master.eSettings.TVShowActorThumbsAnyEnabled Then
                 Images.SaveTVShowActorThumbs(DBElement)
             Else
-                Images.Delete_TVShow(DBElement, Enums.ModifierType.MainActorThumbs)
-                DBElement.ActorThumbs.Clear()
+                DBElement.ActorThumbs.Clear() 'the folder can contain images of episodes
             End If
         End Sub
 
@@ -3831,21 +3834,24 @@ Namespace MediaContainers
                                                  artType As String, forceFileCleanup As Boolean) As Image
             Return SaveArtwork(dbElement, artwork, dbElement.ID, "movie", artType,
                                Function(ByRef writeFailed) artwork.ImageOriginal.Save_Movie(dbElement, imageType, forceFileCleanup, writeFailed),
-                               Sub() Images.Delete_Movie(dbElement, imageType, forceFileCleanup))
+                               Sub() Images.Delete_Movie(dbElement, imageType, forceFileCleanup),
+                               Function() FileUtils.GetFilenameList.Movie(dbElement, imageType))
         End Function
 
         Private Shared Function SaveMovieSetArtwork(dbElement As Database.DBElement, artwork As Image, imageType As Enums.ModifierType,
                                                     artType As String) As Image
             Return SaveArtwork(dbElement, artwork, dbElement.ID, "set", artType,
                                Function(ByRef writeFailed) artwork.ImageOriginal.Save_MovieSet(dbElement, imageType, writeFailed),
-                               Sub() Images.Delete_MovieSet(dbElement, imageType, dbElement.MovieSet.TitleHasChanged))
+                               Sub() Images.Delete_MovieSet(dbElement, imageType, dbElement.MovieSet.TitleHasChanged),
+                               Function() FileUtils.GetFilenameList.MovieSet(dbElement, imageType))
         End Function
 
         Private Shared Function SaveEpisodeArtwork(dbElement As Database.DBElement, artwork As Image, imageType As Enums.ModifierType,
                                                    artType As String) As Image
             Return SaveArtwork(dbElement, artwork, dbElement.ID, "episode", artType,
                                Function(ByRef writeFailed) artwork.ImageOriginal.Save_TVEpisode(dbElement, imageType, writeFailed),
-                               Sub() Images.Delete_TVEpisode(dbElement, imageType))
+                               Sub() Images.Delete_TVEpisode(dbElement, imageType),
+                               Function() FileUtils.GetFilenameList.TVEpisode(dbElement, imageType))
         End Function
 
         Private Shared Function SaveSeasonArtwork(dbElement As Database.DBElement, artwork As Image, seasonType As Enums.ModifierType,
@@ -3853,25 +3859,30 @@ Namespace MediaContainers
             If dbElement.TVSeason.IsAllSeasons Then
                 Return SaveArtwork(dbElement, artwork, existingSeasonID, "season", artType,
                                    Function(ByRef writeFailed) artwork.ImageOriginal.Save_TVAllSeasons(dbElement, allSeasonsType, writeFailed),
-                                   Sub() Images.Delete_TVAllSeasons(dbElement, allSeasonsType))
+                                   Sub() Images.Delete_TVAllSeasons(dbElement, allSeasonsType),
+                                   Function() FileUtils.GetFilenameList.TVShow(dbElement, allSeasonsType))
             End If
             Return SaveArtwork(dbElement, artwork, existingSeasonID, "season", artType,
                                Function(ByRef writeFailed) artwork.ImageOriginal.Save_TVSeason(dbElement, seasonType, writeFailed),
-                               Sub() Images.Delete_TVSeason(dbElement, seasonType))
+                               Sub() Images.Delete_TVSeason(dbElement, seasonType),
+                               Function() FileUtils.GetFilenameList.TVSeason(dbElement, seasonType))
         End Function
 
         Private Shared Function SaveShowArtwork(dbElement As Database.DBElement, artwork As Image, imageType As Enums.ModifierType,
                                                 artType As String) As Image
             Return SaveArtwork(dbElement, artwork, dbElement.ID, "tvshow", artType,
                                Function(ByRef writeFailed) artwork.ImageOriginal.Save_TVShow(dbElement, imageType, writeFailed),
-                               Sub() Images.Delete_TVShow(dbElement, imageType))
+                               Sub() Images.Delete_TVShow(dbElement, imageType),
+                               Function() FileUtils.GetFilenameList.TVShow(dbElement, imageType))
         End Function
         ''' <summary>
         ''' Saves one image. Existing files are only removed if no image is selected, never because the selected image could not be loaded or written.
+        ''' A file that is not known to the database has not been removed by the user. It is kept and used from now on.
         ''' </summary>
         ''' <returns>The image that is in place after saving</returns>
         Private Shared Function SaveArtwork(dbElement As Database.DBElement, artwork As Image, existingID As Long, mediaType As String,
-                                            artType As String, write As ArtworkWriter, removeExisting As Action) As Image
+                                            artType As String, write As ArtworkWriter, removeExisting As Action,
+                                            getFileNames As Func(Of List(Of String))) As Image
             If artwork.LoadAndCache(dbElement.ContentType, True) Then
                 Dim writeFailed As Boolean
                 Dim savedPath = write(writeFailed)
@@ -3884,6 +3895,12 @@ Namespace MediaContainers
             End If
 
             If Not artwork.SourceSpecified Then
+                If existingID <> -1 AndAlso String.IsNullOrEmpty(ConfirmedFiles.RetainedPath(Master.DB.Get_ArtForItem(existingID, mediaType, artType))) Then
+                    Dim unknownFile = getFileNames().FirstOrDefault(Function(f) File.Exists(f))
+                    If unknownFile Is Nothing Then Return New Image
+                    CacheLogger.Info("[Artwork] ""{0}"" was not in the database and has been added.", unknownFile)
+                    Return New Image With {.LocalFilePath = unknownFile}
+                End If
                 removeExisting()
                 Return New Image
             End If
@@ -3895,6 +3912,23 @@ Namespace MediaContainers
             If existingID = -1 Then Return New Image
             Return New Image With {.LocalFilePath = ConfirmedFiles.RetainedPath(Master.DB.Get_ArtForItem(existingID, mediaType, artType))}
         End Function
+
+        ''' <summary>
+        ''' Adds the extrafanarts or extrathumbs that exist on disk but are not known to the database, so that saving does not remove them
+        ''' </summary>
+        Private Shared Sub AddUnknownExtraImages(dbElement As Database.DBElement, images As List(Of Image), type As Enums.ModifierType)
+            If Not dbElement.IDSpecified Then Return
+            If ExtrafanartFiles.GetFiles(Master.DB.Get_MediaFilePath(dbElement, type)).Count > 0 Then Return 'known images have been removed by the user
+
+            Dim locations = If(dbElement.ContentType = Enums.ContentType.Movie, FileUtils.GetFilenameList.Movie(dbElement, type), FileUtils.GetFilenameList.TVShow(dbElement, type))
+            For Each location In locations.Concat(locations.Where(AddressOf ExtrafanartFiles.IsNumbered).Select(AddressOf ExtrafanartFiles.GetFolder)).ToList()
+                Dim files = ExtrafanartFiles.GetFiles(location)
+                If files.Count = 0 Then Continue For
+                CacheLogger.Info("[Artwork] 0 images in ""1"" were not in the database and have been added.", files.Count, location)
+                images.AddRange(files.Select(Function(f, i) New Image With {.Index = i, .LocalFilePath = f}))
+                Return
+            Next
+        End Sub
 
         Public Sub SaveAllImages(ByRef DBElement As Database.DBElement, ByVal ForceFileCleanup As Boolean)
             SaveAllImages(DBElement, ForceFileCleanup, DBElement.ID)
@@ -3916,6 +3950,7 @@ Namespace MediaContainers
                     Landscape = SaveMovieArtwork(element, Landscape, Enums.ModifierType.MainLandscape, "landscape", ForceFileCleanup)
                     Poster = SaveMovieArtwork(element, Poster, Enums.ModifierType.MainPoster, "poster", ForceFileCleanup)
 
+                    If Extrafanarts.Count = 0 Then AddUnknownExtraImages(element, Extrafanarts, Enums.ModifierType.MainExtrafanarts)
                     If Extrafanarts.Count > 0 Then
                         element.ExtrafanartsPath = Images.SaveMovieExtrafanarts(element)
                     Else
@@ -3923,6 +3958,7 @@ Namespace MediaContainers
                         element.ExtrafanartsPath = String.Empty
                     End If
 
+                    If Extrathumbs.Count = 0 Then AddUnknownExtraImages(element, Extrathumbs, Enums.ModifierType.MainExtrathumbs)
                     If Extrathumbs.Count > 0 Then
                         element.ExtrathumbsPath = Images.SaveMovieExtrathumbs(element)
                     Else
@@ -3960,6 +3996,7 @@ Namespace MediaContainers
                     Landscape = SaveShowArtwork(element, Landscape, Enums.ModifierType.MainLandscape, "landscape")
                     Poster = SaveShowArtwork(element, Poster, Enums.ModifierType.MainPoster, "poster")
 
+                    If Extrafanarts.Count = 0 Then AddUnknownExtraImages(element, Extrafanarts, Enums.ModifierType.MainExtrafanarts)
                     If Extrafanarts.Count > 0 Then
                         element.ExtrafanartsPath = Images.SaveTVShowExtrafanarts(element)
                     Else

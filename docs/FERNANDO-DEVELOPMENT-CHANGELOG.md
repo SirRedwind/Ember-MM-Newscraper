@@ -4,6 +4,13 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Keep files that are not in the database (1.13.5, 2026-12-24, awaiting acceptance)
+
+- *Rewrite Content > All Items* deleted images, trailers and themes that existed beside the media but were not in the database, because a missing entry was handled like an image removed by the user. A rewrite of 269 TV shows with 1.13.4 removed 53 images this way. All were restored from the recycle bins of the NAS. Older versions behave the same.
+- Saving now keeps such files and adds them to the database. This covers movies, movie sets, TV shows, seasons and episodes, and also editing and scraping. Images the user removes are still deleted.
+- The folder with actor images is no longer deleted when an item has no actors, because it can contain images of other items.
+- A new fixture with 29 assertions covers this; 24 of them fail with 1.13.4. Both Release builds have zero errors and both architectures passed 679 assertions.
+
 ## Extrafanarts for current Kodi versions (1.13.4, 2026-12-24)
 
 - Ember always saved extrafanarts in the folder `extrafanart`. Current Kodi versions only read numbered files beside the media. This was reported by bobrap in the Kodi forum.

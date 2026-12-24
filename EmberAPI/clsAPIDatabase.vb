@@ -1992,7 +1992,12 @@ Public Class Database
 
     Friend Function Get_MediaFilePath(ByVal dbElement As DBElement, ByVal type As Enums.ModifierType) As String
         If Not dbElement.IDSpecified Then Return String.Empty
-        Dim column = If(type = Enums.ModifierType.MainTheme, "ThemePath", "TrailerPath")
+        Dim column As String = "TrailerPath"
+        Select Case type
+            Case Enums.ModifierType.MainTheme : column = "ThemePath"
+            Case Enums.ModifierType.MainExtrafanarts : column = "EFanartsPath"
+            Case Enums.ModifierType.MainExtrathumbs : column = "EThumbsPath"
+        End Select
         Using sqlCommand As SQLiteCommand = _myvideosDBConn.CreateCommand()
             sqlCommand.CommandText = If(dbElement.ContentType = Enums.ContentType.Movie,
                 String.Format("SELECT {0} FROM movie WHERE idMovie=?;", column),
