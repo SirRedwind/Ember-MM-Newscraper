@@ -4,7 +4,7 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
-## Faster image selection for movie sets (1.13.7, 2026-12-24, awaiting acceptance)
+## Faster image selection for movie sets (1.13.7, 2026-12-24)
 
 - The image selection of a movie set was never added to the loading that movies and TV shows use. It downloaded every image one after another and showed a list only when all of its images were there. For *Monsters, Inc. Collection* the log shows 28 seconds, 21 of them for 48 posters.
 - Movie sets now show the first images at once, load only what is visible, two at a time, and preview all chosen images at the top.
