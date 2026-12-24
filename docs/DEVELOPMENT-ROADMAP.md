@@ -28,7 +28,7 @@ The current release line is **1.12.1 x64 and x86 / .NET Framework 4.8**. The [de
 
 **Current handoff (2026-12-23):** Recovery checkpoint 70 (`fernando-1.12.1-x64-movie-full-artwork-integrity`) records Fernando's confirmation of the requested ordinary movie artwork test. The x64 1.12.1 session loaded local artwork and closed normally without errors or warnings. Both architectures passed 184 persistence assertions each. All 1,832 x64 files match the standard, deployed and profile-free recovery copies; the x86 candidate remains fixture-verified. Next priority after the requested pause: auxiliary movie and movie-set artwork persistence or measured performance/reliability work.
 
-**Current handoff (2026-12-24):** Checkpoint `fernando-1.12.4-x64-movie-set-artwork` was accepted for movie sets; 1.12.2 was accepted for movies and TV shows. The 1.12.5 candidate leaves unreadable NFO files unchanged and awaits Fernando's x64 test. Next: stability work, starting with the All Seasons resize settings and the outdated LibraryScan and YouTubeResolver fixtures.
+**Current handoff (2026-12-24):** Checkpoint `fernando-1.12.5-x64-nfo-reading` is accepted; 1.12.4 was accepted for movie sets and 1.12.2 for movies and TV shows. A read-only comparison of the production database with the library found every referenced video and NFO; the only missing references are 6 artwork entries, 5 of them left over from removed storage. Fernando wants proven reliability before any further Kodi integration (movie set folder on the NAS, Kodi settings). Next: stability work, starting with the All Seasons resize settings and the outdated LibraryScan and YouTubeResolver fixtures.
 
 ## Completed
 

@@ -10,7 +10,7 @@ The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c
 - If a neighbouring NFO could not be opened while a movie without its own NFO was scanned, the old code renamed the video file itself to `.info`. The fixture reproduces this on 1.12.4. That path is removed.
 - A file that fails only because of empty numeric tags, such as `<displayseason>` written by Media Companion, is read a second time without its empty tags. Files that could already be read follow the same path as before. The idea comes from Heyman1Niceshot's fork (`1d86f9f9`); this implementation is separate.
 - Saving over an NFO that Ember cannot read still keeps the old file as `.info`, unless "Overwrite Non-conforming nfos" is enabled. Numbered copies no longer skip a number, and an upper-case `.NFO` extension is recognized.
-- The new [NFO reading fixture](../EmberAPI_Test/Fixtures/NfoReading/NfoReading.cs) has 44 assertions; 30 fail on 1.12.4. Both 1.12.5 Release builds have zero errors and both architectures passed 382 assertions. Manifests are in `.tmp/nfo-reading`. The candidate awaits x64 acceptance.
+- The new [NFO reading fixture](../EmberAPI_Test/Fixtures/NfoReading/NfoReading.cs) has 44 assertions; 30 fail on 1.12.4. Both 1.12.5 Release builds have zero errors and both architectures passed 382 assertions. Manifests are in `.tmp/nfo-reading`. Fernando accepted the x64 build on 2026-12-24 as `fernando-1.12.5-x64-nfo-reading`; the installed files match the manifest.
 
 ## Make the movie set folder setting take effect (2026-12-24)
 
