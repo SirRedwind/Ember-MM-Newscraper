@@ -205,6 +205,28 @@ static class TVSeasonArtworkSave
         Master.eSettings.TVUseFrodo = true;
     }
 
+    // Every season and All Seasons image type has its own size limit.
+    static void VerifyResize(string media)
+    {
+        Master.eSettings.TVUseFrodo = false;
+        Master.eSettings.TVUseExpert = true;
+        string large = Path.Combine(media, "large.jpg");
+        MakeImage(large, Color.Red);
+        foreach (int number in new[] { -1, 4 })
+            foreach (string type in new[] { "Banner", "Fanart", "Poster" })
+            {
+                string prefix = number == -1 ? "TVAllSeasons" : "TVSeason", name = "resize" + number + type + ".jpg";
+                Action<string, object> set = (setting, value) => typeof(Settings).GetProperty(prefix + type + setting).SetValue(Master.eSettings, value);
+                set("Expert", name); set("Resize", true); set("Width", 32); set("Height", 32);
+                var season = new Database.DBElement(Enums.ContentType.TVSeason) { ShowID = 1, ShowPath = media, TVSeason = new SeasonDetails { Season = number, Title = "Resize" } };
+                ((EmberAPI.MediaContainers.Image)typeof(ImagesContainer).GetProperty(type).GetValue(season.ImagesContainer)).LocalFilePath = large;
+                Master.DB.Save_TVSeason(ref season, false, true, false);
+                using (var saved = new Bitmap(Path.Combine(media, name))) Check(saved.Width == 32, prefix + type + " size limit");
+                set("Resize", false); set("Expert", "");
+            }
+        Master.eSettings.TVUseFrodo = true;
+    }
+
     [STAThread]
     static void Main(string[] args)
     {
@@ -241,6 +263,7 @@ static class TVSeasonArtworkSave
             {
                 VerifyFailedSeasonArtwork(media, 2, false);
                 VerifyFailedSeasonArtwork(media, -1, false);
+                VerifyResize(media);
             }
             using (var command = new SQLiteCommand("PRAGMA quick_check", Master.DB.MyVideosDBConn))
                 Check((string)command.ExecuteScalar() == "ok", "database integrity preserved");

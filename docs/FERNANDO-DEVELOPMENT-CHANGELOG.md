@@ -4,6 +4,15 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Protect the library when folders are offline and when renaming (2026-12-24)
+
+- **Clean Database** treated every file that could not be found as deleted. With the network storage offline it removed the whole library from the database. A file now counts as missing only if its source folder can be read and is not empty. Entries of unreachable sources stay, and the folders are listed in a message. An excluded folder `Kids` no longer also matches `Kids TV`. Replayed on a private copy of the production database with every path unreachable: 1.12.5 removed all 4,133 movies and 269 shows; 1.12.6 kept all movies and files and removed only the 11 shows without any episode file, exactly as with the storage connected.
+- **Library update** recorded an offline TV source, or an offline recursive movie source, as scanned. With "Ignore last scan time" off, episodes added before the outage were then skipped. The scan time is now stored only after a complete TV scan. A TV show folder that cannot be read no longer discards the results of the whole update. Unreachable folders are listed after the update.
+- **File renamer** renamed every file that starts with the old name, so renaming `Rocky` also renamed `Rocky 2`. It now moves only the files of the chosen video, including its other parts, trailer and known subtitles. Name conflicts are checked first, and all files and folders get their old names back if a step fails. An empty new name is refused.
+- **All Seasons** fanart and poster size limits were ignored because the season image types were checked. Reproduced and corrected.
+- New [rename and clean fixture](../EmberAPI_Test/Fixtures/RenameAndClean/RenameAndClean.cs) with 27 assertions, 16 of which fail on 1.12.5. The LibraryScan fixture no longer needs a prepared database and covers offline and unreadable folders. The YouTubeResolver fixture must be compiled with the assembly name `EmberAPI_Test`. It was not outdated.
+- Both 1.12.6 Release builds have zero errors and both architectures passed 469 assertions. The two new messages have not been seen on screen yet. Manifests are in `.tmp/rename-clean-scan`. The candidate awaits x64 acceptance.
+
 ## Leave NFO files unchanged when they cannot be read (2026-12-24)
 
 - Reading an NFO that Ember could not understand renamed it to `.info`, so Kodi and other programs lost it during a library scan. Reading no longer changes any file. The log names the file and the reason. A movie still takes its IMDb ID from an unreadable NFO.

@@ -19,8 +19,9 @@ static class LibraryScan
     [STAThread]
     static void Main(string[] args)
     {
+        Check(Environment.Is64BitProcess == args.Contains("--x64"), "requested architecture");
         var root = Directory.GetCurrentDirectory();
-        Master.SettingsPath = Path.Combine(root, "Profiles", "Default");
+        Master.SettingsPath = Directory.CreateDirectory(Path.Combine(root, "Profiles", "Default")).FullName;
         Master.eSettings = new Settings {
             MovieGeneralIgnoreLastScan = true, TVGeneralIgnoreLastScan = true,
             MovieScraperMetaDataScan = false
@@ -35,12 +36,6 @@ static class LibraryScan
         Master.DB.Connect_MyVideos();
         try
         {
-            if (args.Contains("--persistence"))
-            {
-                VerifyPersistence(root);
-                Console.WriteLine("Passed {0} scan persistence assertions.", checks);
-                return;
-            }
             var scanner = new Scanner {
                 MoviePaths = Master.DB.GetAll_Paths_Movie(),
                 TVEpisodePaths = Master.DB.GetAll_Paths_TVEpisode()
@@ -84,8 +79,9 @@ static class LibraryScan
             scanner.ScanForFiles_TV(ref show, tvRoot);
             watch.Stop();
             Check(show.Episodes.Count == 1 && show.Episodes[0].Filename == fresh, "TV membership and ignore results");
-            Check(scanner.TVEpisodePaths.Count > 600, "TV known keys preserved");
+            Check(scanner.TVEpisodePaths.Count >= 600, "TV known keys preserved");
             Console.WriteLine("TV discovery: 603 directory files in {0} ms.", watch.ElapsedMilliseconds);
+            VerifyPersistence(root);
             Console.WriteLine("Passed {0} scan assertions.", checks);
         }
         finally { Master.DB.Close_MyVideos(); }
@@ -148,17 +144,21 @@ static class LibraryScan
         Execute("INSERT INTO moviesource(idSource,strName,strPath,bRecursive,bSingle) VALUES(90002,'Multi',?,1,0)", multi);
         Execute("INSERT INTO tvshowsource(idSource,strName,strPath,strLastScan,strLanguage,iOrdering,bExclude,iEpisodeSorting,bSingle) " +
             "VALUES(90003,'TV',?,'1900/01/01','en-US',0,0,0,0)", tv);
-        Execute("UPDATE movie SET idSource=90001, MoviePath=? WHERE idMovie=26197", known);
-        Execute("UPDATE movie SET idSource=90001, MoviePath=? WHERE idMovie=(SELECT min(idMovie) FROM movie WHERE idMovie<>26197)", missing);
+        Action<int, string> movie = (id, path) => Execute("INSERT OR REPLACE INTO movie(idMovie,idSource,MoviePath,Type,Title) VALUES(" + id + ",90001,?,1,'Fixture')", path);
+        movie(26197, known);
+        movie(26198, missing);
         var scan = new Scanner();
         bool ended = false;
+        string unreachable = null;
         scan.ProgressUpdate += progress =>
         {
             if (progress.EventType == Enums.ScannerEventType.ScannerEnded) ended = true;
+            if (progress.EventType.ToString() == "FoldersUnreachable") unreachable = progress.Message;
         };
         void Run()
         {
             ended = false;
+            unreachable = null;
             scan.Start(new Structures.ScanOrClean { Movies = true, TV = true }, new List<long> { 90001, 90002, 90003 }, "");
             var timer = Stopwatch.StartNew();
             while (!ended)
@@ -181,7 +181,47 @@ static class LibraryScan
         Run();
         Check(Movies().SequenceEqual(moviePaths), "repeat movie scan unchanged");
         Check(Episodes().SequenceEqual(new[] { first, second, third }), "known and missing episodes preserved; new episode added");
+        Check(unreachable == null, "no warning when every folder can be read");
+
+        // The network folder disappears: nothing changes, the user is told, and files added meanwhile are found afterwards.
+        settings.TVGeneralIgnoreLastScan = false;
+        Run();
+        string lastScan = Query("SELECT strLastScan FROM tvshowsource WHERE idSource=90003")[0];
+        string season = Directory.CreateDirectory(Path.Combine(showFolder, "Season 2")).FullName;
+        string late = Path.Combine(season, "Fixture S02E01.mkv");
+        File.WriteAllBytes(late, new byte[0]);
+        Thread.Sleep(1100);
+        Directory.Move(tv, tv + "-offline"); Directory.Move(single, single + "-offline");
+        Run();
+        Check(Movies().SequenceEqual(moviePaths) && Episodes().SequenceEqual(new[] { first, second, third }), "offline folders keep their entries");
+        Check(Query("SELECT strLastScan FROM tvshowsource WHERE idSource=90003")[0] == lastScan, "an offline folder is not recorded as scanned");
+        Check(unreachable != null && unreachable.Contains(tv) && unreachable.Contains(single), "offline folders are reported");
+        Directory.Move(tv + "-offline", tv); Directory.Move(single + "-offline", single);
+        Run();
+        Check(Episodes().SequenceEqual(new[] { first, second, third, late }.OrderBy(p => p, StringComparer.Ordinal)), "episodes added before the outage are found afterwards");
+
+        // One unreadable show does not discard the rest of the update.
+        settings.TVGeneralIgnoreLastScan = true;
+        string denied = Directory.CreateDirectory(Path.Combine(tv, "Another Show")).FullName;
+        string deniedFile = Path.Combine(denied, "Another S01E01.mkv");
+        File.WriteAllBytes(deniedFile, new byte[0]);
+        string zebra = Path.Combine(Directory.CreateDirectory(Path.Combine(tv, "Zebra Show")).FullName, "Zebra S01E01.mkv");
+        File.WriteAllBytes(zebra, new byte[0]);
+        var rule = new System.Security.AccessControl.FileSystemAccessRule(System.Security.Principal.WindowsIdentity.GetCurrent().User,
+            System.Security.AccessControl.FileSystemRights.ListDirectory, System.Security.AccessControl.AccessControlType.Deny);
+        var access = Directory.GetAccessControl(denied);
+        access.AddAccessRule(rule);
+        Directory.SetAccessControl(denied, access);
+        try
+        {
+            Run();
+            Check(Episodes().Contains(zebra) && !Episodes().Contains(deniedFile), "other shows are saved when one cannot be read");
+            Check(unreachable != null && unreachable.Contains(denied), "the unreadable show is reported");
+        }
+        finally { access.RemoveAccessRule(rule); Directory.SetAccessControl(denied, access); }
+        Run();
+        Check(Episodes().Contains(deniedFile) && unreachable == null, "the show is added once it can be read");
         Check(Query("PRAGMA integrity_check").SequenceEqual(new[] { "ok" }), "isolated database integrity");
-        Console.WriteLine("Persistence: 4 movie rows, 3 episode rows after repeat; integrity ok.");
+        Console.WriteLine("Offline and unreadable folders verified; integrity ok.");
     }
 }

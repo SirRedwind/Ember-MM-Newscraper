@@ -36,6 +36,7 @@ Public Class Scanner
 
     Friend WithEvents bwPrelim As New System.ComponentModel.BackgroundWorker
     Private _mediaInfoOperationContext As MediaInfoOperationContext
+    Private ReadOnly _unreachablePaths As New List(Of String)
 
 #End Region 'Fields
 
@@ -1504,6 +1505,18 @@ Public Class Scanner
     End Sub
 
     ''' <summary>
+    ''' Remember a path that could not be read, it is shown to the user after the scan
+    ''' </summary>
+    Private Sub AddUnreachablePath(ByVal path As String, ByVal ex As Exception)
+        If ex Is Nothing Then
+            logger.Warn(String.Format("[Scanner] Folder ""{0}"" cannot be reached and has not been scanned", path))
+        Else
+            logger.Error(ex, String.Format("[Scanner] Folder ""{0}"" could not be read completely", path))
+        End If
+        If Not _unreachablePaths.Contains(path, StringComparer.OrdinalIgnoreCase) Then _unreachablePaths.Add(path)
+    End Sub
+
+    ''' <summary>
     ''' Get all directories in the parent directory
     ''' </summary>
     ''' <param name="sSource"></param>
@@ -1523,7 +1536,7 @@ Public Class Scanner
             Dim currShowContainer As Database.DBElement
             Dim dInfo As New DirectoryInfo(ScanPath)
             Dim inInfo As DirectoryInfo
-            Dim inList As IEnumerable(Of DirectoryInfo) = Nothing
+            Dim inList As IEnumerable(Of DirectoryInfo) = New List(Of DirectoryInfo)
 
             'tv show folder as a source
             If sSource.IsSingle OrElse forcepathastvshowfolder Then
@@ -1566,26 +1579,36 @@ Public Class Scanner
                     currShowContainer.Ordering = sSource.Ordering
                     currShowContainer.ShowPath = inDir.FullName
                     currShowContainer.Source = sSource
-                    ScanForFiles_TV(currShowContainer, inDir.FullName, knownPaths)
+                    Try
+                        ScanForFiles_TV(currShowContainer, inDir.FullName, knownPaths)
 
-                    inInfo = New DirectoryInfo(inDir.FullName)
+                        inInfo = New DirectoryInfo(inDir.FullName)
+                        'never scan the directories of the previous tv show if this one cannot be read
+                        inList = New List(Of DirectoryInfo)
 
-                    If Master.eSettings.TVScanOrderModify Then
-                        Try
-                            inList = inInfo.GetDirectories.Where(Function(d) (Master.eSettings.TVGeneralIgnoreLastScan OrElse d.LastWriteTime > SourceLastScan) AndAlso IsValidDir(d, True)).OrderBy(Function(d) d.LastWriteTime)
-                        Catch
-                        End Try
-                    Else
-                        Try
-                            inList = inInfo.GetDirectories.Where(Function(d) (Master.eSettings.TVGeneralIgnoreLastScan OrElse d.LastWriteTime > SourceLastScan) AndAlso IsValidDir(d, True)).OrderBy(Function(d) d.Name)
-                        Catch
-                        End Try
-                    End If
+                        If Master.eSettings.TVScanOrderModify Then
+                            Try
+                                inList = inInfo.GetDirectories.Where(Function(d) (Master.eSettings.TVGeneralIgnoreLastScan OrElse d.LastWriteTime > SourceLastScan) AndAlso IsValidDir(d, True)).OrderBy(Function(d) d.LastWriteTime)
+                            Catch ex As Exception
+                                AddUnreachablePath(inDir.FullName, ex)
+                            End Try
+                        Else
+                            Try
+                                inList = inInfo.GetDirectories.Where(Function(d) (Master.eSettings.TVGeneralIgnoreLastScan OrElse d.LastWriteTime > SourceLastScan) AndAlso IsValidDir(d, True)).OrderBy(Function(d) d.Name)
+                            Catch ex As Exception
+                                AddUnreachablePath(inDir.FullName, ex)
+                            End Try
+                        End If
 
-                    For Each sDirs As DirectoryInfo In inList
-                        ScanForFiles_TV(currShowContainer, sDirs.FullName, knownPaths)
-                        ScanSubDirectory_TV(currShowContainer, sDirs.FullName, knownPaths)
-                    Next
+                        For Each sDirs As DirectoryInfo In inList
+                            ScanForFiles_TV(currShowContainer, sDirs.FullName, knownPaths)
+                            ScanSubDirectory_TV(currShowContainer, sDirs.FullName, knownPaths)
+                        Next
+                    Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
+                        'one tv show that cannot be read must not discard the results of all other tv shows
+                        AddUnreachablePath(inDir.FullName, ex)
+                        Continue For
+                    End Try
 
                     Dim Result = Load_TVShow(currShowContainer, True, True, True)
                     If Not Result = Enums.ScannerEventType.None Then
@@ -1617,7 +1640,7 @@ Public Class Scanner
 
     Private Sub ScanSubDirectory_TV(ByRef tShow As Database.DBElement, ByVal strPath As String, knownPaths As HashSet(Of String))
         Dim inInfo As DirectoryInfo
-        Dim inList As IEnumerable(Of DirectoryInfo) = Nothing
+        Dim inList As IEnumerable(Of DirectoryInfo) = New List(Of DirectoryInfo)
 
         inInfo = New DirectoryInfo(strPath)
         inList = inInfo.GetDirectories.Where(Function(d) IsValidDir(d, True)).OrderBy(Function(d) d.Name)
@@ -1630,6 +1653,7 @@ Public Class Scanner
 
     Public Sub Start(ByVal Scan As Structures.ScanOrClean, ByVal SourceIDs As List(Of Long), ByVal Folder As String)
         _mediaInfoOperationContext = New MediaInfoOperationContext
+        _unreachablePaths.Clear()
         bwPrelim = New System.ComponentModel.BackgroundWorker With {
             .WorkerReportsProgress = True,
             .WorkerSupportsCancellation = True
@@ -1737,7 +1761,7 @@ Public Class Scanner
                             Dim currShowContainer As Database.DBElement = Master.DB.Load_TVShow(ShowID, False, False)
 
                             Dim inInfo As DirectoryInfo = New DirectoryInfo(currShowContainer.ShowPath)
-                            Dim inList As IEnumerable(Of DirectoryInfo) = Nothing
+                            Dim inList As IEnumerable(Of DirectoryInfo) = New List(Of DirectoryInfo)
                             Try
                                 inList = inInfo.GetDirectories.Where(Function(d) (Master.eSettings.TVGeneralIgnoreLastScan OrElse d.LastWriteTime > SourceLastScan) AndAlso IsValidDir(d, True)).OrderBy(Function(d) d.Name)
                             Catch
@@ -1795,7 +1819,10 @@ Public Class Scanner
                                 Catch ex As Exception
                                     SourceLastScan = DateTime.Now
                                 End Try
-                                If sSource.Recursive OrElse (Master.eSettings.MovieGeneralIgnoreLastScan OrElse Directory.GetLastWriteTime(sSource.Path) > SourceLastScan) Then
+                                If Not Directory.Exists(sSource.Path) Then
+                                    'keep the last scan time, otherwise everything that has been added since then would be skipped later on
+                                    AddUnreachablePath(sSource.Path, Nothing)
+                                ElseIf sSource.Recursive OrElse (Master.eSettings.MovieGeneralIgnoreLastScan OrElse Directory.GetLastWriteTime(sSource.Path) > SourceLastScan) Then
                                     'save the scan time back to the db
                                     parLastScan.Value = DateTime.Now
                                     parID.Value = sSource.ID
@@ -1847,11 +1874,23 @@ Public Class Scanner
                                 Catch ex As Exception
                                     SourceLastScan = DateTime.Now
                                 End Try
-                                'save the scan time back to the db
-                                parLastScan.Value = DateTime.Now
-                                parID.Value = sSource.ID
-                                SQLUpdatecommand.ExecuteNonQuery()
-                                ScanSourceDirectory_TV(sSource)
+                                If Not Directory.Exists(sSource.Path) Then
+                                    AddUnreachablePath(sSource.Path, Nothing)
+                                Else
+                                    Dim scanStart As DateTime = DateTime.Now
+                                    Dim unreachableCount As Integer = _unreachablePaths.Count
+                                    Try
+                                        ScanSourceDirectory_TV(sSource)
+                                    Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
+                                        AddUnreachablePath(sSource.Path, ex)
+                                    End Try
+                                    'keep the last scan time if something could not be read, otherwise its new files would be skipped later on
+                                    If _unreachablePaths.Count = unreachableCount Then
+                                        parLastScan.Value = scanStart
+                                        parID.Value = sSource.ID
+                                        SQLUpdatecommand.ExecuteNonQuery()
+                                    End If
+                                End If
                                 If bwPrelim.CancellationPending Then
                                     e.Cancel = True
                                     Return
@@ -1868,7 +1907,9 @@ Public Class Scanner
         If (Master.eSettings.MovieCleanDB AndAlso Args.Scan.Movies) OrElse (Master.eSettings.MovieSetCleanDB AndAlso Args.Scan.Movies) OrElse (Master.eSettings.TVCleanDB AndAlso Args.Scan.TV) Then
             bwPrelim.ReportProgress(-1, New ProgressValue With {.EventType = Enums.ScannerEventType.CleaningDatabase, .Message = String.Empty})
             'remove any db entries that no longer exist
-            Master.DB.Clean(Master.eSettings.MovieCleanDB AndAlso Args.Scan.Movies, Master.eSettings.MovieSetCleanDB AndAlso Args.Scan.MovieSets, Master.eSettings.TVCleanDB AndAlso Args.Scan.TV, Args.SourceIDs)
+            For Each unreachable In Master.DB.Clean(Master.eSettings.MovieCleanDB AndAlso Args.Scan.Movies, Master.eSettings.MovieSetCleanDB AndAlso Args.Scan.MovieSets, Master.eSettings.TVCleanDB AndAlso Args.Scan.TV, Args.SourceIDs)
+                If Not _unreachablePaths.Contains(unreachable, StringComparer.OrdinalIgnoreCase) Then _unreachablePaths.Add(unreachable)
+            Next
         End If
 
         e.Result = Args
@@ -1911,6 +1952,9 @@ Public Class Scanner
                 })
             End If
             RaiseEvent ProgressUpdate(New ProgressValue With {.EventType = Enums.ScannerEventType.ScannerEnded})
+            If _unreachablePaths.Count > 0 Then
+                RaiseEvent ProgressUpdate(New ProgressValue With {.EventType = Enums.ScannerEventType.FoldersUnreachable, .Message = String.Join(Environment.NewLine, _unreachablePaths)})
+            End If
             _mediaInfoOperationContext = Nothing
         End Try
     End Sub

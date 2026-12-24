@@ -4033,7 +4033,7 @@ Public Class frmMain
 
     Private Sub Database_Clean_DoWork(ByVal sender As Object, ByVal e As System.ComponentModel.DoWorkEventArgs) Handles bwCleanDB.DoWork
         Dim Args As Structures.ScanOrClean = DirectCast(e.Argument, Structures.ScanOrClean)
-        Master.DB.Clean(Args.Movies, Args.MovieSets, Args.TV)
+        e.Result = Master.DB.Clean(Args.Movies, Args.MovieSets, Args.TV)
     End Sub
 
     Private Sub Database_Clean_RunWorkerCompleted(ByVal sender As Object, ByVal e As System.ComponentModel.RunWorkerCompletedEventArgs) Handles bwCleanDB.RunWorkerCompleted
@@ -4046,6 +4046,13 @@ Public Class frmMain
             Else
                 DataGridView_FillList_Main(True, True, True)
                 SuccessRefreshCompleted = True
+                Dim unavailable = DirectCast(e.Result, List(Of String))
+                If unavailable.Count > 0 Then
+                    MessageBox.Show(String.Concat(Master.eLang.GetString(99999, "These source folders could not be reached. Nothing that belongs to them was removed:"), Environment.NewLine, Environment.NewLine,
+                                                  String.Join(Environment.NewLine, unavailable), Environment.NewLine, Environment.NewLine,
+                                                  Master.eLang.GetString(99999, "Reconnect them and clean the database again.")),
+                                    Master.eLang.GetString(709, "Clean Database"), MessageBoxButtons.OK, MessageBoxIcon.Warning)
+                End If
             End If
         Finally
             SetStatus(String.Empty)
@@ -14762,6 +14769,13 @@ Public Class frmMain
                 SetStatus(Master.eLang.GetString(644, "Cleaning Database..."))
             Case Enums.ScannerEventType.CurrentSource
                 SetStatus(String.Concat(String.Concat(Master.eLang.GetString(1131, "Scanning Source"), ":"), " ", eProgressValue.Message))
+            Case Enums.ScannerEventType.FoldersUnreachable
+                If Not Master.isCL Then
+                    MessageBox.Show(String.Concat(Master.eLang.GetString(99999, "These folders could not be read. Nothing from them has been changed or removed in Ember."), Environment.NewLine, Environment.NewLine,
+                                                  eProgressValue.Message, Environment.NewLine, Environment.NewLine,
+                                                  Master.eLang.GetString(99999, "Check that the drive or network computer is on, then update the library again.")),
+                                    Master.eLang.GetString(99999, "Library Update Incomplete"), MessageBoxButtons.OK, MessageBoxIcon.Warning)
+                End If
             Case Enums.ScannerEventType.MediaInfoWarning
                 SetStatus(eProgressValue.Message)
             Case Enums.ScannerEventType.MediaInfoWarningSummary

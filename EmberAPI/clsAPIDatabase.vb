@@ -507,7 +507,13 @@ Public Class Database
     ''' <param name="CleanTVShows">If <c>True</c>, process the TV files</param>
     ''' <param name="SourceIDs">Optional. If provided, only process entries from that source.</param>
     ''' <remarks></remarks>
-    Public Sub Clean(ByVal CleanMovies As Boolean, ByVal CleanMovieSets As Boolean, ByVal CleanTVShows As Boolean, Optional ByVal SourceIDs As List(Of Long) = Nothing)
+    ''' <summary>
+    ''' Removes entries whose files no longer exist
+    ''' </summary>
+    ''' <returns>Source folders that could not be reached. Nothing that belongs to them has been removed.</returns>
+    Public Function Clean(ByVal CleanMovies As Boolean, ByVal CleanMovieSets As Boolean, ByVal CleanTVShows As Boolean, Optional ByVal SourceIDs As List(Of Long) = Nothing) As List(Of String)
+        Dim unavailable As New SourceAvailability
+        Dim excludedDirs As List(Of String) = GetAll_ExcludedDirectories()
         Dim fInfo As FileInfo
         Dim tPath As String = String.Empty
         Dim sPath As String = String.Empty
@@ -547,8 +553,11 @@ Public Class Database
                     End If
                     Using SQLReader As SQLiteDataReader = SQLcommand.ExecuteReader()
                         While SQLReader.Read
-                            If Not File.Exists(SQLReader("MoviePath").ToString) OrElse Not Master.eSettings.FileSystemValidExts.Contains(Path.GetExtension(SQLReader("MoviePath").ToString).ToLower) OrElse
-                                Master.DB.GetAll_ExcludedDirectories.Exists(Function(s) SQLReader("MoviePath").ToString.ToLower.StartsWith(s.ToLower)) Then
+                            Dim source = SourceList.FirstOrDefault(Function(s) s.ID = Convert.ToInt64(SQLReader("idSource")))
+                            Dim isMissing = unavailable.IsMissing(SQLReader("MoviePath").ToString, If(source Is Nothing, String.Empty, source.Path))
+                            If Not isMissing.HasValue Then Continue While
+                            If isMissing.Value OrElse Not Master.eSettings.FileSystemValidExts.Contains(Path.GetExtension(SQLReader("MoviePath").ToString).ToLower) OrElse
+                                excludedDirs.Exists(Function(s) IsInDirectory(SQLReader("MoviePath").ToString, s)) Then
                                 MoviePaths.Remove(SQLReader("MoviePath").ToString)
                                 Master.DB.Delete_Movie(Convert.ToInt64(SQLReader("idMovie")), True)
                             ElseIf Master.eSettings.MovieSkipLessThan > 0 Then
@@ -605,15 +614,17 @@ Public Class Database
                 Using SQLcommand As SQLiteCommand = _myvideosDBConn.CreateCommand()
                     If SourceIDs IsNot Nothing AndAlso SourceIDs.Count > 0 Then
                         Dim lstWhereClauses As List(Of String) = SourceIDs.Select(Function(f) String.Concat("episode.idSource = ", f.ToString)).ToList
-                        SQLcommand.CommandText = String.Concat("SELECT DISTINCT files.strFilename, episode.idEpisode FROM files INNER JOIN episode ON (files.idFile = episode.idFile) WHERE ", String.Join(" OR ", lstWhereClauses), " ORDER BY files.strFilename;")
+                        SQLcommand.CommandText = String.Concat("SELECT DISTINCT files.strFilename, episode.idEpisode, (SELECT strPath FROM tvshowsource WHERE tvshowsource.idSource = episode.idSource) AS sourcePath FROM files INNER JOIN episode ON (files.idFile = episode.idFile) WHERE ", String.Join(" OR ", lstWhereClauses), " ORDER BY files.strFilename;")
                     Else
-                        SQLcommand.CommandText = "SELECT files.strFilename, episode.idEpisode FROM files INNER JOIN episode ON (files.idFile = episode.idFile) ORDER BY files.strFilename;"
+                        SQLcommand.CommandText = "SELECT files.strFilename, episode.idEpisode, (SELECT strPath FROM tvshowsource WHERE tvshowsource.idSource = episode.idSource) AS sourcePath FROM files INNER JOIN episode ON (files.idFile = episode.idFile) ORDER BY files.strFilename;"
                     End If
 
                     Using SQLReader As SQLiteDataReader = SQLcommand.ExecuteReader()
                         While SQLReader.Read
-                            If Not File.Exists(SQLReader("strFilename").ToString) OrElse Not Master.eSettings.FileSystemValidExts.Contains(Path.GetExtension(SQLReader("strFilename").ToString).ToLower) OrElse
-                                Master.DB.GetAll_ExcludedDirectories.Exists(Function(s) SQLReader("strFilename").ToString.ToLower.StartsWith(s.ToLower)) Then
+                            Dim isMissing = unavailable.IsMissing(SQLReader("strFilename").ToString, SQLReader("sourcePath").ToString)
+                            If Not isMissing.HasValue Then Continue While
+                            If isMissing.Value OrElse Not Master.eSettings.FileSystemValidExts.Contains(Path.GetExtension(SQLReader("strFilename").ToString).ToLower) OrElse
+                                excludedDirs.Exists(Function(s) IsInDirectory(SQLReader("strFilename").ToString, s)) Then
                                 Master.DB.Delete_TVEpisode(Convert.ToInt64(SQLReader("idEpisode")), False, False, True)
                             End If
                         End While
@@ -748,7 +759,42 @@ Public Class Database
             SQLcommand.ExecuteNonQuery()
             logger.Info("Rebulding videodatabase done")
         End Using
-    End Sub
+        Return unavailable.Paths
+    End Function
+
+    Private Shared Function IsInDirectory(ByVal filePath As String, ByVal directoryPath As String) As Boolean
+        Return filePath.StartsWith(String.Concat(directoryPath.TrimEnd(Path.DirectorySeparatorChar), Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase)
+    End Function
+
+    ''' <summary>
+    ''' Windows reports files on a disconnected share or drive as not existing. A file only counts as missing if its
+    ''' source folder can be read and is not empty (an empty folder may be the mount point of an offline drive).
+    ''' </summary>
+    Private Class SourceAvailability
+
+        Public ReadOnly Property Paths As New List(Of String)
+
+        ''' <returns>Nothing if the source folder is not available</returns>
+        Public Function IsMissing(ByVal filePath As String, ByVal sourcePath As String) As Boolean?
+            If Paths.Contains(sourcePath) Then Return Nothing
+            If File.Exists(filePath) Then Return False
+            'the source has been removed from the settings
+            If String.IsNullOrEmpty(sourcePath) Then Return True
+            If IsAvailable(sourcePath) Then Return Not File.Exists(filePath)
+            logger.Warn(String.Format("[Database] [Clean] Source ""{0}"" is not available, none of its entries are removed", sourcePath))
+            Paths.Add(sourcePath)
+            Return Nothing
+        End Function
+
+        Private Shared Function IsAvailable(ByVal sourcePath As String) As Boolean
+            Try
+                Return Directory.EnumerateFileSystemEntries(sourcePath).Any()
+            Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
+                Return False
+            End Try
+        End Function
+
+    End Class
 
     Public Function Cleanup_Certifications() As Integer
         logger.Info("[Database] [Cleanup_Certifications] Started")

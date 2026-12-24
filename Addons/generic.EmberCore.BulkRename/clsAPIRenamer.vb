@@ -180,93 +180,45 @@ Public Class FileFolderRenamer
                 Dim srcFilenamePath As String = Path.Combine(_frename.BasePath, _frename.Path, _frename.OldFileName)
                 Dim dstFilenamePath As String = Path.Combine(_frename.BasePath, _frename.NewPath, _frename.NewFileName)
 
+                Dim directoryMoved As Boolean = False
+                Dim moves As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+
+                If sfunction IsNot Nothing AndAlso Not sfunction(_frename.NewFileName, iProg) Then Return
+
                 'Rename Directory
                 If Not srcDir = destDir Then
                     Try
-                        If sfunction IsNot Nothing Then
-                            If Not sfunction(_frename.NewPath, iProg) Then Return
-                        End If
-
                         If Not _movie.IsSingle Then
                             Directory.CreateDirectory(destDir)
                         Else
-                            If srcDir.ToLower = destDir.ToLower Then
-                                Directory.Move(srcDir, String.Concat(destDir, ".$emm"))
-                                Directory.Move(String.Concat(destDir, ".$emm"), destDir)
-                            Else
-                                If Not Directory.Exists(Directory.GetParent(destDir).FullName) Then Directory.CreateDirectory(Directory.GetParent(destDir).FullName)
-                                Directory.Move(srcDir, destDir)
-                            End If
+                            If Not Directory.Exists(Directory.GetParent(destDir).FullName) Then Directory.CreateDirectory(Directory.GetParent(destDir).FullName)
+                            MoveDirectory(srcDir, destDir)
+                            directoryMoved = True
                         End If
                     Catch ex As Exception
-                        If ShowError Then
-                            MessageBox.Show(String.Format(Master.eLang.GetString(144, "An error occured while attempting to rename the directory:{0}{0}{1}{0}{0}Please ensure that you are not accessing this directory or any of its files from another program (including browsing via Windows Explorer)."), Environment.NewLine, ex.Message), Master.eLang.GetString(165, "Unable to Rename Directory"), MessageBoxButtons.OK, MessageBoxIcon.Error)
-                        Else
-                            logger.Error("Dir: <{0}> - <{1}>", srcDir, destDir)
-                        End If
+                        ReportDirectoryError(ex, srcDir, destDir, ShowError)
                         getError = True
                     End Try
-
                 End If
 
                 'Rename Files
                 If Not getError AndAlso Not _frename.IsVideoTS AndAlso Not _frename.IsBDMV Then
-                    If (Not _frename.NewFileName = _frename.OldFileName) OrElse (_frename.Path = String.Empty AndAlso Not _frename.NewPath = String.Empty) OrElse Not _movie.IsSingle Then
-                        Dim di As DirectoryInfo
-
-                        If _frename.IsSingle Then
-                            di = New DirectoryInfo(destDir)
-                        Else
-                            di = New DirectoryInfo(srcDir)
-                        End If
-
-                        Dim lFi As New List(Of FileInfo)
-                        Try
-                            lFi.AddRange(di.GetFiles())
-                            For Each subtitle In _movie.Subtitles.Where(Function(f) f.PathSpecified)
-                                Dim nPath = subtitle.Path.Replace(srcDir, destDir)
-                                If lFi.Where(Function(f) f.FullName = nPath).Count = 0 Then
-                                    lFi.Add(New FileInfo(nPath))
-                                End If
-                            Next
-                        Catch ex As Exception
-                            logger.Error(ex, New StackFrame().GetMethod().Name)
-                        End Try
-                        If lFi.Count > 0 Then
-                            For Each lFile As FileInfo In lFi.OrderBy(Function(s) s.Name)
-                                Dim srcFile As String = lFile.FullName
-                                Dim dstFile As String = Path.Combine(Directory.GetParent(srcFile).FullName, lFile.Name.Replace(_frename.OldFileName.Trim, _frename.NewFileName.Trim))
-                                If Not srcFile = dstFile Then
-                                    Try
-                                        If sfunction IsNot Nothing Then
-                                            If Not sfunction(_frename.NewFileName, iProg) Then Return
-                                        End If
-
-                                        If srcFile.ToLower = dstFile.ToLower Then
-                                            File.Move(srcFile, String.Concat(dstFile, ".$emm$"))
-                                            File.Move(String.Concat(dstFile, ".$emm$"), dstFile)
-                                        Else
-                                            If lFile.Name.StartsWith(_frename.OldFileName, StringComparison.OrdinalIgnoreCase) Then
-                                                File.Move(srcFile, dstFile)
-                                            End If
-                                        End If
-
-                                    Catch ex As Exception
-                                        If ShowError Then
-                                            MessageBox.Show(String.Format(Master.eLang.GetString(166, "An error occured while attempting to rename a file:{0}{0}{1}{0}{0}Please ensure that you are not accessing this file from another program."), Environment.NewLine, ex.Message), Master.eLang.GetString(171, "Unable to Rename File"), MessageBoxButtons.OK, MessageBoxIcon.Error)
-                                        Else
-                                            logger.Error("File <{0}> - <{1}>", srcFile, dstFile)
-                                        End If
-                                        getError = True
-                                    End Try
-                                End If
-                            Next
-                        End If
-                    End If
+                    Try
+                        Dim fileDir As String = If(directoryMoved, destDir, srcDir)
+                        moves = GetFileMoves(fileDir, destDir, _frename.OldFileName, _frename.NewFileName,
+                                             _movie.Subtitles.Where(Function(f) f.PathSpecified).Select(Function(f) MapPath(f.Path, srcDir, fileDir, Nothing)),
+                                             MapPath(_movie.Trailer.LocalFilePath, srcDir, fileDir, Nothing))
+                        MoveFiles(moves)
+                    Catch ex As Exception
+                        ReportFileError(ex, srcFilenamePath, dstFilenamePath, ShowError)
+                        getError = True
+                        'the files are back under their old names, so the directory has to follow
+                        If directoryMoved Then MoveDirectory(destDir, srcDir)
+                    End Try
                 End If
 
                 If Not getError Then
-                    UpdatePaths_Movie(_movie, srcDir, destDir, _frename.OldFileName, _frename.NewFileName)
+                    UpdatePaths_Movie(_movie, srcDir, If(directoryMoved, destDir, srcDir), moves)
 
                     If toDB Then
                         Master.DB.Save_Movie(_movie, BatchMode, False, False, True, False)
@@ -313,16 +265,17 @@ Public Class FileFolderRenamer
                 Dim srcFilenamePath As String = Path.Combine(_frename.BasePath, _frename.Path, _frename.OldFileName)
                 Dim dstFilenamePath As String = Path.Combine(_frename.BasePath, _frename.NewPath, _frename.NewFileName)
 
+                Dim directoryMoved As Boolean = False
+                Dim moves As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+
+                If sfunction IsNot Nothing AndAlso Not sfunction(_frename.NewFileName, iProg) Then Return
+
                 'Rename/Create Directory
                 If Not srcDir = destDir Then
                     Try
-                        If sfunction IsNot Nothing Then
-                            If Not sfunction(_frename.NewPath, iProg) Then Return
-                        End If
-
                         If srcDir.ToLower = destDir.ToLower Then
-                            Directory.Move(srcDir, String.Concat(destDir, ".$emm"))
-                            Directory.Move(String.Concat(destDir, ".$emm"), destDir)
+                            MoveDirectory(srcDir, destDir)
+                            directoryMoved = True
                         Else
                             If Not Directory.Exists(destDir) Then Directory.CreateDirectory(destDir)
                         End If
@@ -332,72 +285,28 @@ Public Class FileFolderRenamer
                             FileUtils.Common.DirectoryCopy(Path.Combine(srcDir, ".actors"), Path.Combine(destDir, ".actors"), True, True)
                         End If
                     Catch ex As Exception
-                        If ShowError Then
-                            MessageBox.Show(String.Format(Master.eLang.GetString(144, "An error occured while attempting to rename the directory:{0}{0}{1}{0}{0}Please ensure that you are not accessing this directory or any of its files from another program (including browsing via Windows Explorer)."), Environment.NewLine, ex.Message), Master.eLang.GetString(165, "Unable to Rename Directory"), MessageBoxButtons.OK, MessageBoxIcon.Error)
-                        Else
-                            logger.Error("Dir: <{0}> - <{1}>", srcDir, destDir)
-                        End If
+                        ReportDirectoryError(ex, srcDir, destDir, ShowError)
                         getError = True
                     End Try
                 End If
 
                 'Rename Files
-                If Not _frename.IsVideoTS AndAlso Not _frename.IsBDMV Then
-                    If (Not srcFilenamePath = dstFilenamePath) OrElse (_frename.Path = String.Empty AndAlso Not _frename.NewPath = String.Empty) Then 'OrElse Not _tv.IsSingle Then
-                        Dim di As DirectoryInfo
-
-                        di = New DirectoryInfo(srcDir)
-
-                        Dim lFi As New List(Of FileInfo)
-
-                        Try
-                            lFi.AddRange(di.GetFiles(String.Concat(_frename.OldFileName, "*")))
-                            For Each subtitle In _tv.Subtitles.Where(Function(f) f.PathSpecified)
-                                If lFi.Where(Function(f) f.FullName = subtitle.Path).Count = 0 Then
-                                    lFi.Add(New FileInfo(subtitle.Path))
-                                End If
-                            Next
-                        Catch ex As Exception
-                            logger.Error(ex, New StackFrame().GetMethod().Name)
-                        End Try
-                        If lFi.Count > 0 Then
-                            For Each lFile As FileInfo In lFi.OrderBy(Function(s) s.Name)
-                                Dim srcFile As String = lFile.FullName
-                                Dim dstFile As String = Path.Combine(lFile.Directory.FullName.Replace(srcDir, destDir), lFile.Name.Replace(_frename.OldFileName.Trim, _frename.NewFileName.Trim))
-                                If Not srcFile = dstFile Then
-                                    Try
-                                        If sfunction IsNot Nothing Then
-                                            If Not sfunction(_frename.NewFileName, iProg) Then Return
-                                        End If
-
-                                        If srcFile.ToLower = dstFile.ToLower Then
-                                            File.Move(srcFile, String.Concat(dstFile, ".$emm$"))
-                                            File.Move(String.Concat(dstFile, ".$emm$"), dstFile)
-                                        Else
-                                            If lFile.Name.StartsWith(_frename.OldFileName, StringComparison.OrdinalIgnoreCase) Then
-                                                If Not Directory.Exists(Directory.GetParent(dstFile).FullName) Then
-                                                    Directory.CreateDirectory(Directory.GetParent(dstFile).FullName)
-                                                End If
-                                                File.Move(srcFile, dstFile)
-                                            End If
-                                        End If
-
-                                    Catch ex As Exception
-                                        If ShowError Then
-                                            MessageBox.Show(String.Format(Master.eLang.GetString(166, "An error occured while attempting to rename a file:{0}{0}{1}{0}{0}Please ensure that you are not accessing this file from another program."), Environment.NewLine, ex.Message), Master.eLang.GetString(171, "Unable to Rename File"), MessageBoxButtons.OK, MessageBoxIcon.Error)
-                                        Else
-                                            logger.Error("File <{0}> - <{1}>", srcFile, dstFile)
-                                        End If
-                                        getError = True
-                                    End Try
-                                End If
-                            Next
-                        End If
-                    End If
+                If Not getError AndAlso Not _frename.IsVideoTS AndAlso Not _frename.IsBDMV Then
+                    Try
+                        Dim fileDir As String = If(directoryMoved, destDir, srcDir)
+                        moves = GetFileMoves(fileDir, destDir, _frename.OldFileName, _frename.NewFileName,
+                                             _tv.Subtitles.Where(Function(f) f.PathSpecified).Select(Function(f) MapPath(f.Path, srcDir, fileDir, Nothing)),
+                                             String.Empty)
+                        MoveFiles(moves)
+                    Catch ex As Exception
+                        ReportFileError(ex, srcFilenamePath, dstFilenamePath, ShowError)
+                        getError = True
+                        If directoryMoved Then MoveDirectory(destDir, srcDir)
+                    End Try
                 End If
 
                 If Not getError Then
-                    UpdatePaths_TVEpisode(_tv, srcDir, destDir, _frename.OldFileName, _frename.NewFileName)
+                    UpdatePaths_TVEpisode(_tv, srcDir, If(directoryMoved, destDir, srcDir), moves)
 
                     If toDB Then
                         Master.DB.Save_TVEpisode(_tv, BatchMode, False, False, False, True)
@@ -444,19 +353,10 @@ Public Class FileFolderRenamer
                 'Rename Directory
                 If Not srcDir = destDir Then
                     Try
-                        If srcDir.ToLower = destDir.ToLower Then
-                            Directory.Move(srcDir, String.Concat(destDir, ".$emm"))
-                            Directory.Move(String.Concat(destDir, ".$emm"), destDir)
-                        Else
-                            If Not Directory.Exists(Directory.GetParent(destDir).FullName) Then Directory.CreateDirectory(Directory.GetParent(destDir).FullName)
-                            Directory.Move(srcDir, destDir)
-                        End If
+                        If Not Directory.Exists(Directory.GetParent(destDir).FullName) Then Directory.CreateDirectory(Directory.GetParent(destDir).FullName)
+                        MoveDirectory(srcDir, destDir)
                     Catch ex As Exception
-                        If ShowError Then
-                            MessageBox.Show(String.Format(Master.eLang.GetString(144, "An error occured while attempting to rename the directory:{0}{0}{1}{0}{0}Please ensure that you are not accessing this directory or any of its files from another program (including browsing via Windows Explorer)."), Environment.NewLine, ex.Message), Master.eLang.GetString(165, "Unable to Rename Directory"), MessageBoxButtons.OK, MessageBoxIcon.Error)
-                        Else
-                            logger.Error("Dir: <{0}> - <{1}>", srcDir, destDir)
-                        End If
+                        ReportDirectoryError(ex, srcDir, destDir, ShowError)
                         getError = True
                     End Try
                 End If
@@ -495,6 +395,141 @@ Public Class FileFolderRenamer
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name)
         End Try
+    End Sub
+
+    ''' <summary>
+    ''' Files that belong to a video: the same name, optionally followed by a separator and more text. In a folder with
+    ''' several videos "Rocky" must not take the files of "Rocky 2", so files of longer named videos are left out.
+    ''' More words after a space also mean another title, unless the file is a known subtitle or a part of the video.
+    ''' </summary>
+    Private Shared Function GetOwnFiles(ByVal files As IEnumerable(Of FileInfo), ByVal videoName As String, ByVal trailerPath As String, ByVal subtitles As List(Of String)) As List(Of FileInfo)
+        Dim candidates = files.Where(Function(f) HasName(f.Name, videoName)).ToList
+        Dim otherVideos = candidates.Where(Function(f) Master.eSettings.FileSystemValidExts.Contains(f.Extension.ToLower) AndAlso
+                                               Not IsOwnVideo(f, videoName, trailerPath)).Select(Function(f) Path.GetFileNameWithoutExtension(f.Name)).ToList
+        Return candidates.Where(Function(f) Not otherVideos.Exists(Function(o) HasName(f.Name, o)) AndAlso
+                                    (Not Regex.IsMatch(f.Name.Substring(videoName.Length), "^ +\w") OrElse IsOwnVideo(f, videoName, trailerPath) OrElse
+                                    subtitles.Contains(f.FullName, StringComparer.OrdinalIgnoreCase))).OrderBy(Function(f) f.Name).ToList
+    End Function
+
+    Private Shared Function HasName(ByVal fileName As String, ByVal videoName As String) As Boolean
+        Return fileName.StartsWith(videoName, StringComparison.OrdinalIgnoreCase) AndAlso
+            (fileName.Length = videoName.Length OrElse Not Char.IsLetterOrDigit(fileName(videoName.Length)))
+    End Function
+
+    Private Shared Function IsOwnVideo(ByVal file As FileInfo, ByVal videoName As String, ByVal trailerPath As String) As Boolean
+        If file.FullName.Equals(trailerPath, StringComparison.OrdinalIgnoreCase) Then Return True
+        If Path.GetFileNameWithoutExtension(file.Name).Equals(videoName, StringComparison.OrdinalIgnoreCase) Then Return True
+        If Path.GetFileNameWithoutExtension(FileUtils.Common.RemoveStackingMarkers(file.Name)).Equals(videoName, StringComparison.OrdinalIgnoreCase) Then Return True
+        Return Regex.IsMatch(Path.GetFileNameWithoutExtension(file.Name).Substring(videoName.Length),
+                             "^[ ._-]*[\[(]?(trailer|sample|theme|featurette|behindthescenes|deleted|interview|scene|short|extra)s?[ ._-]*\d*[\])]?$", RegexOptions.IgnoreCase)
+    End Function
+
+    Private Shared Function GetFileMoves(ByVal currentDir As String, ByVal destDir As String, ByVal oldName As String, ByVal newName As String, ByVal subtitlePaths As IEnumerable(Of String), ByVal trailerPath As String) As Dictionary(Of String, String)
+        oldName = oldName.Trim
+        newName = newName.Trim
+        If String.IsNullOrEmpty(oldName) OrElse String.IsNullOrEmpty(newName) Then Throw New IOException("The new file name is empty.")
+
+        Dim files = New DirectoryInfo(currentDir).GetFiles().ToList
+        Dim subtitles = subtitlePaths.ToList
+        For Each subtitle In subtitles
+            If File.Exists(subtitle) AndAlso Not files.Exists(Function(f) f.FullName.Equals(subtitle, StringComparison.OrdinalIgnoreCase)) Then files.Add(New FileInfo(subtitle))
+        Next
+
+        Dim moves As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+        For Each ownFile In GetOwnFiles(files, oldName, trailerPath, subtitles)
+            Dim destination = Path.Combine(MapPath(ownFile.DirectoryName, currentDir, destDir, Nothing), String.Concat(newName, ownFile.Name.Substring(oldName.Length)))
+            If Not ownFile.FullName = destination Then moves.Add(ownFile.FullName, destination)
+        Next
+        Return moves
+    End Function
+
+    ''' <summary>
+    ''' Moves all files or none: conflicts are found before anything is touched and a failed move is undone
+    ''' </summary>
+    Private Shared Sub MoveFiles(ByVal moves As Dictionary(Of String, String))
+        For Each conflict In moves.Where(Function(m) File.Exists(m.Value) AndAlso Not moves.ContainsKey(m.Value))
+            Throw New IOException(String.Format("The file already exists: {0}", conflict.Value))
+        Next
+
+        Dim done As New Stack(Of KeyValuePair(Of String, String))
+        Try
+            For Each move In moves
+                If Not Directory.Exists(Path.GetDirectoryName(move.Value)) Then Directory.CreateDirectory(Path.GetDirectoryName(move.Value))
+                MoveFile(move.Key, move.Value)
+                done.Push(move)
+            Next
+        Catch
+            While done.Count > 0
+                Dim move = done.Pop
+                Try
+                    MoveFile(move.Value, move.Key)
+                Catch ex As Exception
+                    logger.Error(ex, String.Format("[Renamer] ""{0}"" could not be renamed back to ""{1}""", move.Value, move.Key))
+                End Try
+            End While
+            Throw
+        End Try
+    End Sub
+
+    Private Shared Sub MoveFile(ByVal source As String, ByVal destination As String)
+        If source.Equals(destination, StringComparison.OrdinalIgnoreCase) Then
+            Dim temporary = String.Concat(destination, ".$emm$")
+            File.Move(source, temporary)
+            Try
+                File.Move(temporary, destination)
+            Catch
+                File.Move(temporary, source)
+                Throw
+            End Try
+        Else
+            File.Move(source, destination)
+        End If
+    End Sub
+
+    Private Shared Sub MoveDirectory(ByVal source As String, ByVal destination As String)
+        If source.Equals(destination, StringComparison.OrdinalIgnoreCase) Then
+            Dim temporary = String.Concat(destination, ".$emm")
+            Directory.Move(source, temporary)
+            Try
+                Directory.Move(temporary, destination)
+            Catch
+                Directory.Move(temporary, source)
+                Throw
+            End Try
+        Else
+            Directory.Move(source, destination)
+        End If
+    End Sub
+
+    ''' <summary>
+    ''' New location of a path after its directory was moved and its file was renamed
+    ''' </summary>
+    Private Shared Function MapPath(ByVal strPath As String, ByVal oldDir As String, ByVal newDir As String, ByVal moves As Dictionary(Of String, String)) As String
+        If String.IsNullOrEmpty(strPath) Then Return strPath
+        oldDir = oldDir.TrimEnd(Path.DirectorySeparatorChar)
+        newDir = newDir.TrimEnd(Path.DirectorySeparatorChar)
+        If strPath.Equals(oldDir, StringComparison.OrdinalIgnoreCase) Then
+            strPath = newDir
+        ElseIf strPath.StartsWith(String.Concat(oldDir, Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase) Then
+            strPath = String.Concat(newDir, strPath.Substring(oldDir.Length))
+        End If
+        Dim renamed As String = Nothing
+        If moves IsNot Nothing AndAlso moves.TryGetValue(strPath, renamed) Then Return renamed
+        Return strPath
+    End Function
+
+    Private Shared Sub ReportDirectoryError(ByVal ex As Exception, ByVal source As String, ByVal destination As String, ByVal showError As Boolean)
+        logger.Error(ex, String.Format("[Renamer] Directory ""{0}"" was not renamed to ""{1}""", source, destination))
+        If showError Then
+            MessageBox.Show(String.Format(Master.eLang.GetString(144, "An error occured while attempting to rename the directory:{0}{0}{1}{0}{0}Please ensure that you are not accessing this directory or any of its files from another program (including browsing via Windows Explorer)."), Environment.NewLine, ex.Message), Master.eLang.GetString(165, "Unable to Rename Directory"), MessageBoxButtons.OK, MessageBoxIcon.Error)
+        End If
+    End Sub
+
+    Private Shared Sub ReportFileError(ByVal ex As Exception, ByVal source As String, ByVal destination As String, ByVal showError As Boolean)
+        logger.Error(ex, String.Format("[Renamer] Files of ""{0}"" were not renamed to ""{1}""", source, destination))
+        If showError Then
+            MessageBox.Show(String.Format(Master.eLang.GetString(166, "An error occured while attempting to rename a file:{0}{0}{1}{0}{0}Please ensure that you are not accessing this file from another program."), Environment.NewLine, ex.Message), Master.eLang.GetString(171, "Unable to Rename File"), MessageBoxButtons.OK, MessageBoxIcon.Error)
+        End If
     End Sub
 
     Public Function GetCountAll_Movies() As Integer
@@ -1724,65 +1759,48 @@ Public Class FileFolderRenamer
         Next
     End Sub
 
-    Private Shared Sub UpdatePaths_Movie(ByRef _DBM As Database.DBElement, ByVal oldPath As String, ByVal newPath As String, ByVal oldFile As String, ByVal newFile As String)
-        If _DBM.ExtrafanartsPathSpecified Then _DBM.ExtrafanartsPath = Path.Combine(Directory.GetParent(_DBM.ExtrafanartsPath).FullName.Replace(oldPath, newPath), Path.GetFileName(_DBM.ExtrafanartsPath).Replace(oldFile, newFile))
-        If _DBM.ExtrathumbsPathSpecified Then _DBM.ExtrathumbsPath = Path.Combine(Directory.GetParent(_DBM.ExtrathumbsPath).FullName.Replace(oldPath, newPath), Path.GetFileName(_DBM.ExtrathumbsPath).Replace(oldFile, newFile))
-        If _DBM.FilenameSpecified Then _DBM.Filename = Path.Combine(Directory.GetParent(_DBM.Filename).FullName.Replace(oldPath, newPath), Path.GetFileName(_DBM.Filename).Replace(oldFile, newFile))
-        If _DBM.ImagesContainer.Banner.LocalFilePathSpecified Then _DBM.ImagesContainer.Banner.LocalFilePath = Path.Combine(Directory.GetParent(_DBM.ImagesContainer.Banner.LocalFilePath).FullName.Replace(oldPath, newPath), Path.GetFileName(_DBM.ImagesContainer.Banner.LocalFilePath).Replace(oldFile, newFile))
-        If _DBM.ImagesContainer.ClearArt.LocalFilePathSpecified Then _DBM.ImagesContainer.ClearArt.LocalFilePath = Path.Combine(Directory.GetParent(_DBM.ImagesContainer.ClearArt.LocalFilePath).FullName.Replace(oldPath, newPath), Path.GetFileName(_DBM.ImagesContainer.ClearArt.LocalFilePath).Replace(oldFile, newFile))
-        If _DBM.ImagesContainer.ClearLogo.LocalFilePathSpecified Then _DBM.ImagesContainer.ClearLogo.LocalFilePath = Path.Combine(Directory.GetParent(_DBM.ImagesContainer.ClearLogo.LocalFilePath).FullName.Replace(oldPath, newPath), Path.GetFileName(_DBM.ImagesContainer.ClearLogo.LocalFilePath).Replace(oldFile, newFile))
-        If _DBM.ImagesContainer.DiscArt.LocalFilePathSpecified Then _DBM.ImagesContainer.DiscArt.LocalFilePath = Path.Combine(Directory.GetParent(_DBM.ImagesContainer.DiscArt.LocalFilePath).FullName.Replace(oldPath, newPath), Path.GetFileName(_DBM.ImagesContainer.DiscArt.LocalFilePath).Replace(oldFile, newFile))
-        If _DBM.ImagesContainer.Fanart.LocalFilePathSpecified Then _DBM.ImagesContainer.Fanart.LocalFilePath = Path.Combine(Directory.GetParent(_DBM.ImagesContainer.Fanart.LocalFilePath).FullName.Replace(oldPath, newPath), Path.GetFileName(_DBM.ImagesContainer.Fanart.LocalFilePath).Replace(oldFile, newFile))
-        If _DBM.ImagesContainer.Landscape.LocalFilePathSpecified Then _DBM.ImagesContainer.Landscape.LocalFilePath = Path.Combine(Directory.GetParent(_DBM.ImagesContainer.Landscape.LocalFilePath).FullName.Replace(oldPath, newPath), Path.GetFileName(_DBM.ImagesContainer.Landscape.LocalFilePath).Replace(oldFile, newFile))
-        If _DBM.ImagesContainer.Poster.LocalFilePathSpecified Then _DBM.ImagesContainer.Poster.LocalFilePath = Path.Combine(Directory.GetParent(_DBM.ImagesContainer.Poster.LocalFilePath).FullName.Replace(oldPath, newPath), Path.GetFileName(_DBM.ImagesContainer.Poster.LocalFilePath).Replace(oldFile, newFile))
-        If _DBM.NfoPathSpecified Then _DBM.NfoPath = Path.Combine(Directory.GetParent(_DBM.NfoPath).FullName.Replace(oldPath, newPath), Path.GetFileName(_DBM.NfoPath).Replace(oldFile, newFile))
-        If Not String.IsNullOrEmpty(_DBM.Theme.LocalFilePath) Then _DBM.Theme.LocalFilePath = Path.Combine(Directory.GetParent(_DBM.Theme.LocalFilePath).FullName.Replace(oldPath, newPath), Path.GetFileName(_DBM.Theme.LocalFilePath).Replace(oldFile, newFile))
-        If Not String.IsNullOrEmpty(_DBM.Trailer.LocalFilePath) Then _DBM.Trailer.LocalFilePath = Path.Combine(Directory.GetParent(_DBM.Trailer.LocalFilePath).FullName.Replace(oldPath, newPath), Path.GetFileName(_DBM.Trailer.LocalFilePath).Replace(oldFile, newFile))
-        If _DBM.ImagesContainer.Extrafanarts.Count > 0 Then
-            For Each eImg In _DBM.ImagesContainer.Extrafanarts.Where(Function(f) f.LocalFilePathSpecified)
-                eImg.LocalFilePath = Path.Combine(Directory.GetParent(eImg.LocalFilePath).FullName.Replace(oldPath, newPath), Path.GetFileName(eImg.LocalFilePath).Replace(oldFile, newFile))
-            Next
-        End If
-        If _DBM.ImagesContainer.Extrathumbs.Count > 0 Then
-            For Each eImg In _DBM.ImagesContainer.Extrathumbs.Where(Function(f) f.LocalFilePathSpecified)
-                eImg.LocalFilePath = Path.Combine(Directory.GetParent(eImg.LocalFilePath).FullName.Replace(oldPath, newPath), Path.GetFileName(eImg.LocalFilePath).Replace(oldFile, newFile))
-            Next
-        End If
-        If _DBM.SubtitlesSpecified Then
-            For Each subtitle In _DBM.Subtitles.Where(Function(f) f.PathSpecified)
-                subtitle.Path = Path.Combine(Directory.GetParent(subtitle.Path).FullName.Replace(oldPath, newPath), Path.GetFileName(subtitle.Path).Replace(oldFile, newFile))
-            Next
-        End If
+    Private Shared Sub UpdatePaths_Movie(ByRef _DBM As Database.DBElement, ByVal oldDir As String, ByVal newDir As String, ByVal moves As Dictionary(Of String, String))
+        _DBM.ExtrafanartsPath = MapPath(_DBM.ExtrafanartsPath, oldDir, newDir, moves)
+        _DBM.ExtrathumbsPath = MapPath(_DBM.ExtrathumbsPath, oldDir, newDir, moves)
+        _DBM.Filename = MapPath(_DBM.Filename, oldDir, newDir, moves)
+        _DBM.NfoPath = MapPath(_DBM.NfoPath, oldDir, newDir, moves)
+        _DBM.Theme.LocalFilePath = MapPath(_DBM.Theme.LocalFilePath, oldDir, newDir, moves)
+        _DBM.Trailer.LocalFilePath = MapPath(_DBM.Trailer.LocalFilePath, oldDir, newDir, moves)
+        For Each image In {_DBM.ImagesContainer.Banner, _DBM.ImagesContainer.ClearArt, _DBM.ImagesContainer.ClearLogo, _DBM.ImagesContainer.DiscArt, _DBM.ImagesContainer.Fanart, _DBM.ImagesContainer.Keyart, _DBM.ImagesContainer.Landscape, _DBM.ImagesContainer.Poster}.Concat(_DBM.ImagesContainer.Extrafanarts).Concat(_DBM.ImagesContainer.Extrathumbs)
+            If image.LocalFilePathSpecified Then image.LocalFilePath = MapPath(image.LocalFilePath, oldDir, newDir, moves)
+        Next
+        For Each subtitle In _DBM.Subtitles
+            subtitle.Path = MapPath(subtitle.Path, oldDir, newDir, moves)
+        Next
     End Sub
 
-    Private Shared Sub UpdatePaths_TVEpisode(ByRef _DBE As Database.DBElement, ByVal oldPath As String, ByVal newPath As String, ByVal oldFile As String, ByVal newFile As String)
-        If _DBE.FilenameSpecified Then _DBE.Filename = Path.Combine(Directory.GetParent(_DBE.Filename).FullName.Replace(oldPath, newPath), Path.GetFileName(_DBE.Filename).Replace(oldFile, newFile))
-        If _DBE.ImagesContainer.Fanart.LocalFilePathSpecified Then _DBE.ImagesContainer.Fanart.LocalFilePath = Path.Combine(Directory.GetParent(_DBE.ImagesContainer.Fanart.LocalFilePath).FullName.Replace(oldPath, newPath), Path.GetFileName(_DBE.ImagesContainer.Fanart.LocalFilePath).Replace(oldFile, newFile))
-        If _DBE.ImagesContainer.Poster.LocalFilePathSpecified Then _DBE.ImagesContainer.Poster.LocalFilePath = Path.Combine(Directory.GetParent(_DBE.ImagesContainer.Poster.LocalFilePath).FullName.Replace(oldPath, newPath), Path.GetFileName(_DBE.ImagesContainer.Poster.LocalFilePath).Replace(oldFile, newFile))
-        If _DBE.NfoPathSpecified Then _DBE.NfoPath = Path.Combine(Directory.GetParent(_DBE.NfoPath).FullName.Replace(oldPath, newPath), Path.GetFileName(_DBE.NfoPath).Replace(oldFile, newFile))
-        If _DBE.SubtitlesSpecified Then
-            For Each subtitle In _DBE.Subtitles.Where(Function(f) f.PathSpecified)
-                subtitle.Path = Path.Combine(Directory.GetParent(subtitle.Path).FullName.Replace(oldPath, newPath), Path.GetFileName(subtitle.Path).Replace(oldFile, newFile))
-            Next
-        End If
+    Private Shared Sub UpdatePaths_TVEpisode(ByRef _DBE As Database.DBElement, ByVal oldDir As String, ByVal newDir As String, ByVal moves As Dictionary(Of String, String))
+        _DBE.Filename = MapPath(_DBE.Filename, oldDir, newDir, moves)
+        _DBE.NfoPath = MapPath(_DBE.NfoPath, oldDir, newDir, moves)
+        For Each image In {_DBE.ImagesContainer.Fanart, _DBE.ImagesContainer.Poster}
+            If image.LocalFilePathSpecified Then image.LocalFilePath = MapPath(image.LocalFilePath, oldDir, newDir, moves)
+        Next
+        For Each subtitle In _DBE.Subtitles
+            subtitle.Path = MapPath(subtitle.Path, oldDir, newDir, moves)
+        Next
     End Sub
 
     Private Shared Sub UpdatePaths_TVShow(ByRef _DBE As Database.DBElement, ByVal oldPath As String, ByVal newPath As String)
-        If _DBE.ExtrafanartsPathSpecified Then _DBE.ExtrafanartsPath = _DBE.ExtrafanartsPath.Replace(oldPath, newPath)
-        If _DBE.FilenameSpecified Then _DBE.Filename = _DBE.Filename.Replace(oldPath, newPath)
-        If _DBE.ImagesContainer.Banner.LocalFilePathSpecified Then _DBE.ImagesContainer.Banner.LocalFilePath = _DBE.ImagesContainer.Banner.LocalFilePath.Replace(oldPath, newPath)
-        If _DBE.ImagesContainer.CharacterArt.LocalFilePathSpecified Then _DBE.ImagesContainer.CharacterArt.LocalFilePath = _DBE.ImagesContainer.CharacterArt.LocalFilePath.Replace(oldPath, newPath)
-        If _DBE.ImagesContainer.ClearArt.LocalFilePathSpecified Then _DBE.ImagesContainer.ClearArt.LocalFilePath = _DBE.ImagesContainer.ClearArt.LocalFilePath.Replace(oldPath, newPath)
-        If _DBE.ImagesContainer.ClearLogo.LocalFilePathSpecified Then _DBE.ImagesContainer.ClearLogo.LocalFilePath = _DBE.ImagesContainer.ClearLogo.LocalFilePath.Replace(oldPath, newPath)
-        If _DBE.ImagesContainer.Fanart.LocalFilePathSpecified Then _DBE.ImagesContainer.Fanart.LocalFilePath = _DBE.ImagesContainer.Fanart.LocalFilePath.Replace(oldPath, newPath)
-        If _DBE.ImagesContainer.Landscape.LocalFilePathSpecified Then _DBE.ImagesContainer.Landscape.LocalFilePath = _DBE.ImagesContainer.Landscape.LocalFilePath.Replace(oldPath, newPath)
-        If _DBE.ImagesContainer.Poster.LocalFilePathSpecified Then _DBE.ImagesContainer.Poster.LocalFilePath = _DBE.ImagesContainer.Poster.LocalFilePath.Replace(oldPath, newPath)
-        If _DBE.NfoPathSpecified Then _DBE.NfoPath = _DBE.NfoPath.Replace(oldPath, newPath)
-        If _DBE.ShowPathSpecified Then _DBE.ShowPath = _DBE.ShowPath.Replace(oldPath, newPath)
-        If Not String.IsNullOrEmpty(_DBE.Theme.LocalFilePath) Then _DBE.Theme.LocalFilePath = _DBE.Theme.LocalFilePath.Replace(oldPath, newPath)
+        If _DBE.ExtrafanartsPathSpecified Then _DBE.ExtrafanartsPath = MapPath(_DBE.ExtrafanartsPath, oldPath, newPath, Nothing)
+        If _DBE.FilenameSpecified Then _DBE.Filename = MapPath(_DBE.Filename, oldPath, newPath, Nothing)
+        If _DBE.ImagesContainer.Banner.LocalFilePathSpecified Then _DBE.ImagesContainer.Banner.LocalFilePath = MapPath(_DBE.ImagesContainer.Banner.LocalFilePath, oldPath, newPath, Nothing)
+        If _DBE.ImagesContainer.CharacterArt.LocalFilePathSpecified Then _DBE.ImagesContainer.CharacterArt.LocalFilePath = MapPath(_DBE.ImagesContainer.CharacterArt.LocalFilePath, oldPath, newPath, Nothing)
+        If _DBE.ImagesContainer.ClearArt.LocalFilePathSpecified Then _DBE.ImagesContainer.ClearArt.LocalFilePath = MapPath(_DBE.ImagesContainer.ClearArt.LocalFilePath, oldPath, newPath, Nothing)
+        If _DBE.ImagesContainer.ClearLogo.LocalFilePathSpecified Then _DBE.ImagesContainer.ClearLogo.LocalFilePath = MapPath(_DBE.ImagesContainer.ClearLogo.LocalFilePath, oldPath, newPath, Nothing)
+        If _DBE.ImagesContainer.Fanart.LocalFilePathSpecified Then _DBE.ImagesContainer.Fanart.LocalFilePath = MapPath(_DBE.ImagesContainer.Fanart.LocalFilePath, oldPath, newPath, Nothing)
+        If _DBE.ImagesContainer.Landscape.LocalFilePathSpecified Then _DBE.ImagesContainer.Landscape.LocalFilePath = MapPath(_DBE.ImagesContainer.Landscape.LocalFilePath, oldPath, newPath, Nothing)
+        If _DBE.ImagesContainer.Poster.LocalFilePathSpecified Then _DBE.ImagesContainer.Poster.LocalFilePath = MapPath(_DBE.ImagesContainer.Poster.LocalFilePath, oldPath, newPath, Nothing)
+        If _DBE.NfoPathSpecified Then _DBE.NfoPath = MapPath(_DBE.NfoPath, oldPath, newPath, Nothing)
+        If _DBE.ShowPathSpecified Then _DBE.ShowPath = MapPath(_DBE.ShowPath, oldPath, newPath, Nothing)
+        If Not String.IsNullOrEmpty(_DBE.Theme.LocalFilePath) Then _DBE.Theme.LocalFilePath = MapPath(_DBE.Theme.LocalFilePath, oldPath, newPath, Nothing)
         If _DBE.SubtitlesSpecified Then
             For Each subtitle In _DBE.Subtitles.Where(Function(f) f.PathSpecified)
-                subtitle.Path = subtitle.Path.Replace(oldPath, newPath)
+                subtitle.Path = MapPath(subtitle.Path, oldPath, newPath, Nothing)
             Next
         End If
     End Sub

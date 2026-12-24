@@ -28,7 +28,7 @@ The current release line is **1.12.1 x64 and x86 / .NET Framework 4.8**. The [de
 
 **Current handoff (2026-12-23):** Recovery checkpoint 70 (`fernando-1.12.1-x64-movie-full-artwork-integrity`) records Fernando's confirmation of the requested ordinary movie artwork test. The x64 1.12.1 session loaded local artwork and closed normally without errors or warnings. Both architectures passed 184 persistence assertions each. All 1,832 x64 files match the standard, deployed and profile-free recovery copies; the x86 candidate remains fixture-verified. Next priority after the requested pause: auxiliary movie and movie-set artwork persistence or measured performance/reliability work.
 
-**Current handoff (2026-12-24):** Checkpoint `fernando-1.12.5-x64-nfo-reading` is accepted; 1.12.4 was accepted for movie sets and 1.12.2 for movies and TV shows. A read-only comparison of the production database with the library found every referenced video and NFO; the only missing references are 6 artwork entries, 5 of them left over from removed storage. Fernando wants proven reliability before any further Kodi integration (movie set folder on the NAS, Kodi settings). Next: stability work, starting with the All Seasons resize settings and the outdated LibraryScan and YouTubeResolver fixtures.
+**Current handoff (2026-12-24):** Checkpoint `fernando-1.12.5-x64-nfo-reading` is accepted; 1.12.4 was accepted for movie sets and 1.12.2 for movies and TV shows. A read-only comparison of the production database with the library found every referenced video and NFO; the only missing references are 6 artwork entries, 5 of them left over from removed storage. Fernando wants proven reliability before any further Kodi integration (movie set folder on the NAS, Kodi settings). The 1.12.6 candidate protects the library during cleaning, library updates and renaming, and awaits x64 acceptance. The next steps are in the action plan below.
 
 ## Completed
 
@@ -74,8 +74,19 @@ The current release line is **1.12.1 x64 and x86 / .NET Framework 4.8**. The [de
 - YouTube browser playback and direct downloads remain unverified in production. The isolated live test verified link-only search results, and fixtures covered NFO link selection, selected-stream handling, and cancellation.
 - Production accepted the retirement of Apple, Dave's Trailer Page, and VideobusterDE. The twenty-eighth checkpoint, `fernando-1.11.2-x86-trailer-provider-retirement`, preserves the verified release. Stale module rejection and configuration retention passed x86 fixtures.
 - Production accepted TelevisionTunes TV theme discovery, alternate-title matching, and cache reuse. The twenty-seventh checkpoint, `fernando-1.11.2-x86-televisiontunes`, preserves that build. Both MP3 paths passed isolated live tests. Production file saving, playback, and movie-theme retrieval remain unverified.
-- `Save_TVAllSeasons` checks the season image types instead of the All Seasons types for fanart and poster, so those two resize settings appear to be ignored. Found by reading; not yet reproduced.
-- The YouTubeResolver and LibraryScan fixtures are out of date and need repair.
+- One module that fails to load stops all remaining modules from loading, so scrapers can disappear without a message. Found by reading.
+- Tag Manager binds its movie grid to a column that does not exist (`ListTitle`). The Scrape Movies menu reads the selected tab before the tabs are created. Both were reported and fixed in Heyman1Niceshot's fork; not yet reproduced here.
+- Ember makes no backup of its database.
+
+## Action plan (2026-12-24)
+
+1. **Accept 1.12.6**, then about two weeks of normal use followed by a repeated read-only library comparison.
+2. **Safety net:** daily database backup, plus one before cleaning and database upgrades, keeping the last few copies; restore from the menu; contained module loading with a message; artwork that was kept after a failure shown on screen instead of only in the log.
+3. **Known faults:** Tag Manager, Scrape Movies menu, Change Episode running on the interface thread, episode files without season and episode numbers reported instead of silently skipped.
+4. **Kodi 22:** keep NFO tags Ember does not know, one NFO per episode for files with several episodes, original language, movie set NFO. Requires a database change, so the backup comes first.
+5. **Providers:** TVDB API v4 before the legacy service ends, Trakt sign-in with the user's own application, YouTube downloads through yt-dlp.
+6. **Speed and upkeep:** measure startup, scan and save times before changing them; one command that builds and runs all fixtures; split the largest source files only where work is needed anyway. A .NET 8 migration is not planned: two forks stopped halfway.
+7. **Kodi integration and a new public release** after the steps above are proven.
 
 ## Candidates from other forks (reviewed 2026-12-23)
 
@@ -84,7 +95,7 @@ The review covers commit histories and messages. The code has not been tested he
 | Fork | Recent work | Worth evaluating |
 | --- | --- | --- |
 | [Heyman1Niceshot](https://github.com/Heyman1Niceshot/Ember-MM-Newscraper) | Very active, builds on nagten and already ports work from this fork | keep unknown NFO tags; Kodi 22 episode NFOs and original language; one broken module no longer disables the others; TVDB API v4 and TVmaze; YouTube through yt-dlp; Trakt sign-in with the user's own app; MediaInfo in a separate process |
-| [adultmm](https://github.com/adultmm/Ember-MM-Newscraper/tree/1.9.x-DEV) | Active on `1.9.x-DEV` | Long path detection, scraper cancellation and multi-movie single-field scraping |
+| [adultmm](https://github.com/adultmm/Ember-MM-Newscraper/tree/1.9.x-DEV) | Active on `1.9.x-DEV` | Long path detection, scraper cancellation, multi-movie single-field scraping, stopping with a message when a database upgrade fails |
 | [nagten](https://github.com/nagten/Ember-MM-Newscraper) | IMDb scraper through a browser driver, TMDbLib and NLog updates | IMDb parsing changes |
 | [dyster](https://github.com/dyster/Ember-MM-Newscraper) | Crash fixes until May 2025; unfinished .NET 8 and Entity Framework branch | Its open crash reports as test cases |
 

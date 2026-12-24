@@ -686,12 +686,12 @@ Public Class Images
                 intHeight = Master.eSettings.TVAllSeasonsBannerHeight
                 intQuality = CInt(AdvancedSettings.GetSetting("BannerQuality", "100", , Enums.ContentType.TVSeason))
                 intWidth = Master.eSettings.TVAllSeasonsBannerWidth
-            Case Enums.ModifierType.SeasonFanart
+            Case Enums.ModifierType.AllSeasonsFanart
                 bResizeEnabled = Master.eSettings.TVAllSeasonsFanartResize
                 intHeight = Master.eSettings.TVAllSeasonsFanartHeight
                 intQuality = CInt(AdvancedSettings.GetSetting("FanartQuality", "100", , Enums.ContentType.TVSeason))
                 intWidth = Master.eSettings.TVAllSeasonsFanartWidth
-            Case Enums.ModifierType.SeasonPoster
+            Case Enums.ModifierType.AllSeasonsPoster
                 bResizeEnabled = Master.eSettings.TVAllSeasonsPosterResize
                 intHeight = Master.eSettings.TVAllSeasonsPosterHeight
                 intQuality = CInt(AdvancedSettings.GetSetting("PosterQuality", "100", , Enums.ContentType.TVSeason))

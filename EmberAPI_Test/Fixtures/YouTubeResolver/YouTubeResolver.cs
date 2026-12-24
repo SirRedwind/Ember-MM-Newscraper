@@ -34,7 +34,7 @@ static class YouTubeResolver
     [STAThread]
     static void Main(string[] args)
     {
-        Check(!Environment.Is64BitProcess, "x86");
+        Check(Environment.Is64BitProcess == args.Contains("--x64"), "requested architecture");
         ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
         if (args.Contains("--live"))
         {
@@ -59,7 +59,8 @@ static class YouTubeResolver
             VerifyDiscovery();
             VerifyResolution();
             VerifyTransport();
-            if (args.Length == 1) VerifyPicker(args[0]);
+            string image = args.FirstOrDefault(a => !a.StartsWith("--"));
+            if (image != null) VerifyPicker(image);
         }
         Console.WriteLine("Passed {0} assertions.", count);
     }
