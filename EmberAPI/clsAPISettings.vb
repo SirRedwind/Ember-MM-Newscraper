@@ -832,6 +832,7 @@ Public Class Settings
     Public Property MovieUseFrodo() As Boolean = False
     Public Property MovieActorThumbsFrodo() As Boolean = False
     Public Property MovieExtrafanartsFrodo() As Boolean = False
+    Public Property MovieExtrafanartsNumbered() As Boolean = False
     Public Property MovieExtrathumbsFrodo() As Boolean = False
     Public Property MovieFanartFrodo() As Boolean = False
     Public Property MovieNFOFrodo() As Boolean = False
@@ -1043,6 +1044,7 @@ Public Class Settings
     Public Property TVShowActorThumbsFrodo() As Boolean = False
     Public Property TVShowBannerFrodo() As Boolean = False
     Public Property TVShowExtrafanartsFrodo() As Boolean = False
+    Public Property TVShowExtrafanartsNumbered() As Boolean = False
     Public Property TVShowFanartFrodo() As Boolean = False
     Public Property TVShowNFOFrodo() As Boolean = False
     Public Property TVShowPosterFrodo() As Boolean = False

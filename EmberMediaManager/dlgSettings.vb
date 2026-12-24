@@ -2398,6 +2398,13 @@ Public Class dlgSettings
         End If
     End Sub
 
+    Private Sub ExtrafanartsFrodo_CheckedChanged(ByVal sender As Object, ByVal e As EventArgs) Handles chkMovieExtrafanartsFrodo.CheckedChanged, chkTVShowExtrafanartsFrodo.CheckedChanged
+        chkMovieExtrafanartsNumbered.Enabled = chkMovieExtrafanartsFrodo.Checked
+        chkTVShowExtrafanartsNumbered.Enabled = chkTVShowExtrafanartsFrodo.Checked
+        If Not chkMovieExtrafanartsNumbered.Enabled Then chkMovieExtrafanartsNumbered.Checked = False
+        If Not chkTVShowExtrafanartsNumbered.Enabled Then chkTVShowExtrafanartsNumbered.Checked = False
+    End Sub
+
     Private Sub chkMovieUseFrodo_CheckedChanged(ByVal sender As Object, ByVal e As EventArgs) Handles chkMovieUseFrodo.CheckedChanged
         SetApplyButton(True)
 
@@ -3632,6 +3639,7 @@ Public Class dlgSettings
             chkMovieUseFrodo.Checked = .MovieUseFrodo
             chkMovieActorThumbsFrodo.Checked = .MovieActorThumbsFrodo
             chkMovieExtrafanartsFrodo.Checked = .MovieExtrafanartsFrodo
+            chkMovieExtrafanartsNumbered.Checked = .MovieExtrafanartsNumbered
             chkMovieExtrathumbsFrodo.Checked = .MovieExtrathumbsFrodo
             chkMovieFanartFrodo.Checked = .MovieFanartFrodo
             chkMovieNFOFrodo.Checked = .MovieNFOFrodo
@@ -3844,6 +3852,7 @@ Public Class dlgSettings
             chkTVShowActorThumbsFrodo.Checked = .TVShowActorThumbsFrodo
             chkTVShowBannerFrodo.Checked = .TVShowBannerFrodo
             chkTVShowExtrafanartsFrodo.Checked = .TVShowExtrafanartsFrodo
+            chkTVShowExtrafanartsNumbered.Checked = .TVShowExtrafanartsNumbered
             chkTVShowFanartFrodo.Checked = .TVShowFanartFrodo
             chkTVShowNFOFrodo.Checked = .TVShowNFOFrodo
             chkTVShowPosterFrodo.Checked = .TVShowPosterFrodo
@@ -5492,6 +5501,7 @@ Public Class dlgSettings
             .MovieUseFrodo = chkMovieUseFrodo.Checked
             .MovieActorThumbsFrodo = chkMovieActorThumbsFrodo.Checked
             .MovieExtrafanartsFrodo = chkMovieExtrafanartsFrodo.Checked
+            .MovieExtrafanartsNumbered = chkMovieExtrafanartsNumbered.Checked
             .MovieExtrathumbsFrodo = chkMovieExtrathumbsFrodo.Checked
             .MovieFanartFrodo = chkMovieFanartFrodo.Checked
             .MovieNFOFrodo = chkMovieNFOFrodo.Checked
@@ -5704,6 +5714,7 @@ Public Class dlgSettings
             .TVShowActorThumbsFrodo = chkTVShowActorThumbsFrodo.Checked
             .TVShowBannerFrodo = chkTVShowBannerFrodo.Checked
             .TVShowExtrafanartsFrodo = chkTVShowExtrafanartsFrodo.Checked
+            .TVShowExtrafanartsNumbered = chkTVShowExtrafanartsNumbered.Checked
             .TVShowFanartFrodo = chkTVShowFanartFrodo.Checked
             .TVShowNFOFrodo = chkTVShowNFOFrodo.Checked
             .TVShowPosterFrodo = chkTVShowPosterFrodo.Checked
@@ -6953,6 +6964,8 @@ Public Class dlgSettings
         chkMovieUnstackExpertMulti.Text = Master.eLang.GetString(1179, "also save unstacked")
         chkMovieUseBaseDirectoryExpertBDMV.Text = Master.eLang.GetString(1180, "Use Base Directory")
         chkMovieXBMCProtectVTSBDMV.Text = Master.eLang.GetString(1176, "Protect DVD/Bluray Structure")
+        chkMovieExtrafanartsNumbered.Text = Master.eLang.GetString(99999, "Extrafanarts as fanart1.jpg, fanart2.jpg, ...")
+        chkTVShowExtrafanartsNumbered.Text = chkMovieExtrafanartsNumbered.Text
         chkMovieYAMJWatchedFile.Text = Master.eLang.GetString(1177, "Use .watched Files")
         chkProxyCredsEnable.Text = Master.eLang.GetString(677, "Enable Credentials")
         chkProxyEnable.Text = Master.eLang.GetString(673, "Enable Proxy")
@@ -8031,6 +8044,7 @@ Public Class dlgSettings
         chkMovieExtrafanartsExpertSingle.CheckedChanged,
         chkMovieExtrafanartsExpertVTS.CheckedChanged,
         chkMovieExtrafanartsFrodo.CheckedChanged,
+        chkMovieExtrafanartsNumbered.CheckedChanged,
         chkMovieExtrafanartsKeepExisting.CheckedChanged,
         chkMovieExtrafanartsPrefOnly.CheckedChanged,
         chkMovieExtrafanartsPreselect.CheckedChanged,
@@ -8314,6 +8328,7 @@ Public Class dlgSettings
         chkTVShowClearLogoKeepExisting.CheckedChanged,
         chkTVShowExtrafanartsExpert.CheckedChanged,
         chkTVShowExtrafanartsFrodo.CheckedChanged,
+        chkTVShowExtrafanartsNumbered.CheckedChanged,
         chkTVShowExtrafanartsKeepExisting.CheckedChanged,
         chkTVShowExtrafanartsPrefSizeOnly.CheckedChanged,
         chkTVShowExtrafanartsPreselect.CheckedChanged,

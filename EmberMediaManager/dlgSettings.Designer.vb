@@ -415,6 +415,8 @@ Partial Class dlgSettings
         Me.gbMovieSourcesFilenamingKodiOptionalOpts = New System.Windows.Forms.GroupBox()
         Me.tblMovieSourcesFileNamingKodiOptionalOpts = New System.Windows.Forms.TableLayoutPanel()
         Me.chkMovieXBMCProtectVTSBDMV = New System.Windows.Forms.CheckBox()
+        Me.chkMovieExtrafanartsNumbered = New System.Windows.Forms.CheckBox()
+        Me.chkTVShowExtrafanartsNumbered = New System.Windows.Forms.CheckBox()
         Me.gbMovieSourcesFilenamingKodiExtendedOpts = New System.Windows.Forms.GroupBox()
         Me.tblMovieSourcesFileNamingKodiExtendedOpts = New System.Windows.Forms.TableLayoutPanel()
         Me.lblMovieSourcesFileNamingKodiExtendedClearArt = New System.Windows.Forms.Label()
@@ -7202,6 +7204,7 @@ Partial Class dlgSettings
         Me.tblMovieSourcesFileNamingKodiOptionalOpts.ColumnStyles.Add(New System.Windows.Forms.ColumnStyle())
         Me.tblMovieSourcesFileNamingKodiOptionalOpts.ColumnStyles.Add(New System.Windows.Forms.ColumnStyle())
         Me.tblMovieSourcesFileNamingKodiOptionalOpts.Controls.Add(Me.chkMovieXBMCProtectVTSBDMV, 0, 0)
+        Me.tblMovieSourcesFileNamingKodiOptionalOpts.Controls.Add(Me.chkMovieExtrafanartsNumbered, 0, 1)
         Me.tblMovieSourcesFileNamingKodiOptionalOpts.Dock = System.Windows.Forms.DockStyle.Fill
         Me.tblMovieSourcesFileNamingKodiOptionalOpts.Location = New System.Drawing.Point(3, 18)
         Me.tblMovieSourcesFileNamingKodiOptionalOpts.Name = "tblMovieSourcesFileNamingKodiOptionalOpts"
@@ -7211,6 +7214,18 @@ Partial Class dlgSettings
         Me.tblMovieSourcesFileNamingKodiOptionalOpts.RowStyles.Add(New System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 20.0!))
         Me.tblMovieSourcesFileNamingKodiOptionalOpts.Size = New System.Drawing.Size(179, 23)
         Me.tblMovieSourcesFileNamingKodiOptionalOpts.TabIndex = 9
+        '
+        'chkMovieExtrafanartsNumbered
+        '
+        Me.chkMovieExtrafanartsNumbered.Anchor = System.Windows.Forms.AnchorStyles.Left
+        Me.chkMovieExtrafanartsNumbered.AutoSize = True
+        Me.chkMovieExtrafanartsNumbered.Enabled = False
+        Me.chkMovieExtrafanartsNumbered.Location = New System.Drawing.Point(3, 26)
+        Me.chkMovieExtrafanartsNumbered.Name = "chkMovieExtrafanartsNumbered"
+        Me.chkMovieExtrafanartsNumbered.Size = New System.Drawing.Size(230, 17)
+        Me.chkMovieExtrafanartsNumbered.TabIndex = 20
+        Me.chkMovieExtrafanartsNumbered.Text = "Extrafanarts as fanart1.jpg, fanart2.jpg, ..."
+        Me.chkMovieExtrafanartsNumbered.UseVisualStyleBackColor = True
         '
         'chkMovieXBMCProtectVTSBDMV
         '
@@ -11654,6 +11669,8 @@ Partial Class dlgSettings
         Me.tblTVSourcesFileNamingKodiDefaultsOpts.Controls.Add(Me.lblTVSourcesFilenamingKodiDefaultsNFO, 0, 7)
         Me.tblTVSourcesFileNamingKodiDefaultsOpts.Controls.Add(Me.chkTVEpisodeNFOFrodo, 1, 7)
         Me.tblTVSourcesFileNamingKodiDefaultsOpts.Controls.Add(Me.chkTVShowNFOFrodo, 3, 7)
+        Me.tblTVSourcesFileNamingKodiDefaultsOpts.Controls.Add(Me.chkTVShowExtrafanartsNumbered, 0, 9)
+        Me.tblTVSourcesFileNamingKodiDefaultsOpts.SetColumnSpan(Me.chkTVShowExtrafanartsNumbered, 4)
         Me.tblTVSourcesFileNamingKodiDefaultsOpts.Dock = System.Windows.Forms.DockStyle.Fill
         Me.tblTVSourcesFileNamingKodiDefaultsOpts.Location = New System.Drawing.Point(3, 18)
         Me.tblTVSourcesFileNamingKodiDefaultsOpts.Name = "tblTVSourcesFileNamingKodiDefaultsOpts"
@@ -11704,6 +11721,18 @@ Partial Class dlgSettings
         Me.chkTVShowBannerFrodo.Size = New System.Drawing.Size(15, 14)
         Me.chkTVShowBannerFrodo.TabIndex = 11
         Me.chkTVShowBannerFrodo.UseVisualStyleBackColor = True
+        '
+        'chkTVShowExtrafanartsNumbered
+        '
+        Me.chkTVShowExtrafanartsNumbered.Anchor = System.Windows.Forms.AnchorStyles.Left
+        Me.chkTVShowExtrafanartsNumbered.AutoSize = True
+        Me.chkTVShowExtrafanartsNumbered.Enabled = False
+        Me.chkTVShowExtrafanartsNumbered.Location = New System.Drawing.Point(3, 180)
+        Me.chkTVShowExtrafanartsNumbered.Name = "chkTVShowExtrafanartsNumbered"
+        Me.chkTVShowExtrafanartsNumbered.Size = New System.Drawing.Size(230, 17)
+        Me.chkTVShowExtrafanartsNumbered.TabIndex = 20
+        Me.chkTVShowExtrafanartsNumbered.Text = "Extrafanarts as fanart1.jpg, fanart2.jpg, ..."
+        Me.chkTVShowExtrafanartsNumbered.UseVisualStyleBackColor = True
         '
         'chkTVShowExtrafanartsFrodo
         '
@@ -25439,6 +25468,8 @@ End Sub
     Friend WithEvents chkMovieUseBaseDirectoryExpertBDMV As System.Windows.Forms.CheckBox
     Friend WithEvents chkMovieRecognizeVTSExpertVTS As System.Windows.Forms.CheckBox
     Friend WithEvents chkMovieXBMCProtectVTSBDMV As System.Windows.Forms.CheckBox
+    Friend WithEvents chkMovieExtrafanartsNumbered As System.Windows.Forms.CheckBox
+    Friend WithEvents chkTVShowExtrafanartsNumbered As System.Windows.Forms.CheckBox
     Friend WithEvents gbMovieSourcesFilenamingNMTOptionalOpts As System.Windows.Forms.GroupBox
     Friend WithEvents btnMovieYAMJWatchedFilesBrowse As System.Windows.Forms.Button
     Friend WithEvents txtMovieYAMJWatchedFolder As System.Windows.Forms.TextBox

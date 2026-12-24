@@ -1769,6 +1769,7 @@ Public Class FileFolderRenamer
         For Each image In {_DBM.ImagesContainer.Banner, _DBM.ImagesContainer.ClearArt, _DBM.ImagesContainer.ClearLogo, _DBM.ImagesContainer.DiscArt, _DBM.ImagesContainer.Fanart, _DBM.ImagesContainer.Keyart, _DBM.ImagesContainer.Landscape, _DBM.ImagesContainer.Poster}.Concat(_DBM.ImagesContainer.Extrafanarts).Concat(_DBM.ImagesContainer.Extrathumbs)
             If image.LocalFilePathSpecified Then image.LocalFilePath = MapPath(image.LocalFilePath, oldDir, newDir, moves)
         Next
+        If _DBM.ImagesContainer.Extrafanarts.Count > 0 Then _DBM.ExtrafanartsPath = ExtrafanartFiles.GetRenamedLocation(_DBM.ExtrafanartsPath, _DBM.ImagesContainer.Extrafanarts(0).LocalFilePath)
         For Each subtitle In _DBM.Subtitles
             subtitle.Path = MapPath(subtitle.Path, oldDir, newDir, moves)
         Next

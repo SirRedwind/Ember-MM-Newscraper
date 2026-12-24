@@ -2645,11 +2645,9 @@ Public Class Database
         _movieDB.ImagesContainer.Keyart.LocalFilePath = Get_ArtForItem(_movieDB.ID, "movie", "keyart")
         _movieDB.ImagesContainer.Landscape.LocalFilePath = Get_ArtForItem(_movieDB.ID, "movie", "landscape")
         _movieDB.ImagesContainer.Poster.LocalFilePath = Get_ArtForItem(_movieDB.ID, "movie", "poster")
-        If Not String.IsNullOrEmpty(_movieDB.ExtrafanartsPath) AndAlso Directory.Exists(_movieDB.ExtrafanartsPath) Then
-            For Each ePath As String In Directory.GetFiles(_movieDB.ExtrafanartsPath, "*.jpg")
-                _movieDB.ImagesContainer.Extrafanarts.Add(New MediaContainers.Image With {.LocalFilePath = ePath})
-            Next
-        End If
+        For Each ePath As String In ExtrafanartFiles.GetFiles(_movieDB.ExtrafanartsPath)
+            _movieDB.ImagesContainer.Extrafanarts.Add(New MediaContainers.Image With {.LocalFilePath = ePath})
+        Next
         If Not String.IsNullOrEmpty(_movieDB.ExtrathumbsPath) AndAlso Directory.Exists(_movieDB.ExtrathumbsPath) Then
             Dim iIndex As Integer = 0
             For Each ePath As String In Directory.GetFiles(_movieDB.ExtrathumbsPath, "thumb*.jpg")
@@ -3330,11 +3328,9 @@ Public Class Database
         _TVDB.ImagesContainer.Keyart.LocalFilePath = Get_ArtForItem(_TVDB.ID, "tvshow", "keyart")
         _TVDB.ImagesContainer.Landscape.LocalFilePath = Get_ArtForItem(_TVDB.ID, "tvshow", "landscape")
         _TVDB.ImagesContainer.Poster.LocalFilePath = Get_ArtForItem(_TVDB.ID, "tvshow", "poster")
-        If Not String.IsNullOrEmpty(_TVDB.ExtrafanartsPath) AndAlso Directory.Exists(_TVDB.ExtrafanartsPath) Then
-            For Each ePath As String In Directory.GetFiles(_TVDB.ExtrafanartsPath, "*.jpg")
-                _TVDB.ImagesContainer.Extrafanarts.Add(New MediaContainers.Image With {.LocalFilePath = ePath})
-            Next
-        End If
+        For Each ePath As String In ExtrafanartFiles.GetFiles(_TVDB.ExtrafanartsPath)
+            _TVDB.ImagesContainer.Extrafanarts.Add(New MediaContainers.Image With {.LocalFilePath = ePath})
+        Next
 
         'Seasons
         If withSeasons Then

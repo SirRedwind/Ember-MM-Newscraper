@@ -1375,8 +1375,19 @@ Namespace FileUtils
 
                 Case Enums.ModifierType.MainExtrafanarts
                     With Master.eSettings
+                        Dim useNumbered As Boolean = .MovieExtrafanartsNumbered AndAlso .MovieUseFrodo AndAlso .MovieExtrafanartsFrodo
+                        If useNumbered Then
+                            'the same name as the fanart, movies that share a folder are supported too
+                            If isVideoTS OrElse isBDRip Then
+                                FilenameList.Add(Path.Combine(basePath, "fanart"))
+                            ElseIf isSingle AndAlso isVideoTSFile Then
+                                FilenameList.Add(Path.Combine(fileParPath, "fanart"))
+                            Else
+                                FilenameList.Add(String.Concat(filePathStack, "-fanart"))
+                            End If
+                        End If
                         If isVideoTS Then
-                            If bForced OrElse (.MovieUseFrodo AndAlso .MovieExtrafanartsFrodo AndAlso Not .MovieXBMCProtectVTSBDMV) Then FilenameList.Add(Path.Combine(Directory.GetParent(fPath).FullName, "extrafanart"))
+                            If bForced OrElse (Not useNumbered AndAlso .MovieUseFrodo AndAlso .MovieExtrafanartsFrodo AndAlso Not .MovieXBMCProtectVTSBDMV) Then FilenameList.Add(Path.Combine(Directory.GetParent(fPath).FullName, "extrafanart"))
                             If bForced OrElse (.MovieUseEden AndAlso .MovieExtrafanartsEden) Then FilenameList.Add(Path.Combine(Directory.GetParent(fPath).FullName, "extrafanart"))
                             If .MovieUseExpert AndAlso .MovieExtrafanartsExpertVTS Then
                                 If .MovieUseBaseDirectoryExpertVTS Then
@@ -1386,7 +1397,7 @@ Namespace FileUtils
                                 End If
                             End If
                         ElseIf isBDRip Then
-                            If bForced OrElse (.MovieUseFrodo AndAlso .MovieExtrafanartsFrodo AndAlso Not .MovieXBMCProtectVTSBDMV) Then FilenameList.Add(Path.Combine(Directory.GetParent(Directory.GetParent(fPath).FullName).FullName, "extrafanart"))
+                            If bForced OrElse (Not useNumbered AndAlso .MovieUseFrodo AndAlso .MovieExtrafanartsFrodo AndAlso Not .MovieXBMCProtectVTSBDMV) Then FilenameList.Add(Path.Combine(Directory.GetParent(Directory.GetParent(fPath).FullName).FullName, "extrafanart"))
                             If bForced OrElse (.MovieUseEden AndAlso .MovieExtrafanartsEden) Then FilenameList.Add(Path.Combine(Directory.GetParent(Directory.GetParent(fPath).FullName).FullName, "extrafanart"))
                             If .MovieUseExpert AndAlso .MovieExtrafanartsExpertBDMV Then
                                 If .MovieUseBaseDirectoryExpertBDMV Then
@@ -1396,7 +1407,7 @@ Namespace FileUtils
                                 End If
                             End If
                         ElseIf isSingle Then
-                            If bForced OrElse (.MovieUseFrodo AndAlso .MovieExtrafanartsFrodo) Then FilenameList.Add(Path.Combine(fileParPath, "extrafanart"))
+                            If bForced OrElse (Not useNumbered AndAlso .MovieUseFrodo AndAlso .MovieExtrafanartsFrodo) Then FilenameList.Add(Path.Combine(fileParPath, "extrafanart"))
                             If bForced OrElse (.MovieUseEden AndAlso .MovieExtrafanartsEden) Then FilenameList.Add(Path.Combine(fileParPath, "extrafanart"))
                             If .MovieUseExpert AndAlso isVideoTSFile AndAlso .MovieRecognizeVTSExpertVTS AndAlso .MovieExtrafanartsExpertVTS Then
                                 FilenameList.Add(Path.Combine(fileParPath, "extrafanart"))
@@ -2396,7 +2407,7 @@ Namespace FileUtils
 
                 Case Enums.ModifierType.MainExtrafanarts
                     With Master.eSettings
-                        If .TVUseFrodo AndAlso .TVShowExtrafanartsFrodo Then FilenameList.Add(Path.Combine(fShowPath, "extrafanart"))
+                        If .TVUseFrodo AndAlso .TVShowExtrafanartsFrodo Then FilenameList.Add(Path.Combine(fShowPath, If(.TVShowExtrafanartsNumbered, "fanart", "extrafanart")))
                         If .TVUseExpert AndAlso .TVShowExtrafanartsExpert Then FilenameList.Add(Path.Combine(fShowPath, "extrafanart"))
                     End With
 

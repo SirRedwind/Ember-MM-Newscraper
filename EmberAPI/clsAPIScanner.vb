@@ -121,22 +121,18 @@ Public Class Scanner
 
         'extrafanarts
         Dim efList As New List(Of String)
-        For Each a In FileUtils.GetFilenameList.Movie(tDBElement, Enums.ModifierType.MainExtrafanarts, bForced)
-            If Directory.Exists(a) Then
-                Try
-                    efList.AddRange(Directory.GetFiles(a, "*.jpg"))
-                Catch ex As Exception
-                    logger.Error(ex, New StackFrame().GetMethod().Name)
-                End Try
-                If efList.Count > 0 Then Exit For 'scan only one path to prevent image dublicates
+        Dim efLocations = FileUtils.GetFilenameList.Movie(tDBElement, Enums.ModifierType.MainExtrafanarts, bForced)
+        'images in the previous folder are used until they have been saved as numbered files
+        For Each a In efLocations.Concat(efLocations.Where(AddressOf ExtrafanartFiles.IsNumbered).Select(AddressOf ExtrafanartFiles.GetFolder)).ToList()
+            efList = ExtrafanartFiles.GetFiles(a)
+            If efList.Count > 0 Then
+                tDBElement.ExtrafanartsPath = a
+                Exit For 'scan only one path to prevent image dublicates
             End If
         Next
         For Each ePath In efList
             tDBElement.ImagesContainer.Extrafanarts.Add(New MediaContainers.Image With {.LocalFilePath = ePath})
         Next
-        If tDBElement.ImagesContainer.Extrafanarts.Count > 0 Then
-            tDBElement.ExtrafanartsPath = Directory.GetParent(efList.Item(0)).FullName
-        End If
 
         'extrathumbs
         Dim etList As New List(Of String)
@@ -525,22 +521,18 @@ Public Class Scanner
 
         'extrafanarts
         Dim efList As New List(Of String)
-        For Each a In FileUtils.GetFilenameList.TVShow(tDBElement, Enums.ModifierType.MainExtrafanarts)
-            If Directory.Exists(a) Then
-                Try
-                    efList.AddRange(Directory.GetFiles(a, "*.jpg"))
-                Catch ex As Exception
-                    logger.Error(ex, New StackFrame().GetMethod().Name)
-                End Try
-                If efList.Count > 0 Then Exit For 'scan only one path to prevent image dublicates
+        Dim efLocations = FileUtils.GetFilenameList.TVShow(tDBElement, Enums.ModifierType.MainExtrafanarts)
+        'images in the previous folder are used until they have been saved as numbered files
+        For Each a In efLocations.Concat(efLocations.Where(AddressOf ExtrafanartFiles.IsNumbered).Select(AddressOf ExtrafanartFiles.GetFolder)).ToList()
+            efList = ExtrafanartFiles.GetFiles(a)
+            If efList.Count > 0 Then
+                tDBElement.ExtrafanartsPath = a
+                Exit For 'scan only one path to prevent image dublicates
             End If
         Next
         For Each ePath In efList
             tDBElement.ImagesContainer.Extrafanarts.Add(New MediaContainers.Image With {.LocalFilePath = ePath})
         Next
-        If tDBElement.ImagesContainer.Extrafanarts.Count > 0 Then
-            tDBElement.ExtrafanartsPath = Directory.GetParent(efList.Item(0)).FullName
-        End If
 
         'fanart
         For Each a In FileUtils.GetFilenameList.TVShow(tDBElement, Enums.ModifierType.MainFanart)

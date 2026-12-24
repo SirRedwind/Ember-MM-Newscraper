@@ -142,6 +142,7 @@ Public Class Images
         If String.IsNullOrEmpty(DBMovie.Filename) Then Return
 
         Try
+            If ImageType = Enums.ModifierType.MainExtrafanarts AndAlso ExtrafanartFiles.IsNumbered(DBMovie.ExtrafanartsPath) Then ExtrafanartFiles.Delete(DBMovie.ExtrafanartsPath)
             For Each a In FileUtils.GetFilenameList.Movie(DBMovie, ImageType, ForceFileCleanup)
                 Select Case ImageType
                     Case Enums.ModifierType.MainActorThumbs
@@ -149,7 +150,9 @@ Public Class Images
                         If Directory.Exists(tmpPath) Then
                             FileUtils.Delete.DeleteDirectory(tmpPath)
                         End If
-                    Case Enums.ModifierType.MainExtrafanarts, Enums.ModifierType.MainExtrathumbs
+                    Case Enums.ModifierType.MainExtrafanarts
+                        ExtrafanartFiles.Delete(a)
+                    Case Enums.ModifierType.MainExtrathumbs
                         If Directory.Exists(a) Then
                             FileUtils.Delete.DeleteDirectory(a)
                         End If
@@ -257,6 +260,7 @@ Public Class Images
         If String.IsNullOrEmpty(DBTVShow.ShowPath) Then Return
 
         Try
+            If ImageType = Enums.ModifierType.MainExtrafanarts AndAlso ExtrafanartFiles.IsNumbered(DBTVShow.ExtrafanartsPath) Then ExtrafanartFiles.Delete(DBTVShow.ExtrafanartsPath)
             For Each a In FileUtils.GetFilenameList.TVShow(DBTVShow, ImageType)
                 Select Case ImageType
                     Case Enums.ModifierType.MainActorThumbs
@@ -265,9 +269,7 @@ Public Class Images
                             FileUtils.Delete.DeleteDirectory(tmpPath)
                         End If
                     Case Enums.ModifierType.MainExtrafanarts
-                        If Directory.Exists(a) Then
-                            FileUtils.Delete.DeleteDirectory(a)
-                        End If
+                        ExtrafanartFiles.Delete(a)
                     Case Else
                         If File.Exists(a) Then
                             Delete(a)
@@ -1001,8 +1003,9 @@ Public Class Images
     ''' Save all extrafanarts or extrathumbs. The existing images are only removed if every selected image has been loaded and written.
     ''' </summary>
     ''' <param name="currentPath">Folder that is currently stored in the database</param>
+    ''' <param name="folders">Folders or locations of numbered extrafanarts, see <see cref="ExtrafanartFiles"/></param>
     ''' <param name="numbered">Name the images thumb1.jpg, thumb2.jpg, ... instead of using the source name</param>
-    ''' <returns>Folder that contains the images</returns>
+    ''' <returns>Folder or location that contains the images</returns>
     Private Shared Function SaveExtraImages(ByVal element As Database.DBElement, ByVal selected As List(Of MediaContainers.Image),
                                             ByVal folders As List(Of String), ByVal currentPath As String, ByVal numbered As Boolean,
                                             ByVal resize As Boolean, ByVal width As Integer, ByVal height As Integer) As String
@@ -1034,10 +1037,13 @@ Public Class Images
             For Each folder In folders
                 Dim names = GetExtraImageNames(loaded, folder, numbered, incomplete)
                 Dim contents = names.ToDictionary(Function(n) n.Value, Function(n) n.Key.ImageOriginal._ms, StringComparer.OrdinalIgnoreCase)
-                If ConfirmedFiles.TrySaveImageSet(folder, contents, Not incomplete) Then
+                Dim isShared As Boolean = ExtrafanartFiles.IsNumbered(folder)
+                Dim destination As String = If(isShared, Path.GetDirectoryName(folder), folder)
+                If ConfirmedFiles.TrySaveImageSet(destination, contents, Not incomplete AndAlso Not isShared) Then
+                    If isShared AndAlso Not incomplete Then ExtrafanartFiles.DeleteExcept(folder, contents.Keys)
                     savedPath = folder
                     For Each entry In names
-                        savedNames(entry.Key) = Path.Combine(folder, entry.Value)
+                        savedNames(entry.Key) = Path.Combine(destination, entry.Value)
                     Next
                 End If
             Next
@@ -1048,7 +1054,7 @@ Public Class Images
         End If
 
         If String.IsNullOrEmpty(savedPath) Then
-            savedPath = folders.FirstOrDefault(Function(f) Directory.Exists(f) AndAlso Directory.EnumerateFiles(f).Any())
+            savedPath = folders.FirstOrDefault(Function(f) If(ExtrafanartFiles.IsNumbered(f), ExtrafanartFiles.GetFiles(f).Any(), Directory.Exists(f) AndAlso Directory.EnumerateFiles(f).Any()))
             If savedPath Is Nothing Then savedPath = ConfirmedFiles.RetainedPath(currentPath)
         End If
         Return savedPath
@@ -1058,10 +1064,22 @@ Public Class Images
                                                ByVal numbered As Boolean, ByVal keepExisting As Boolean) As Dictionary(Of MediaContainers.Image, String)
         Dim names As New Dictionary(Of MediaContainers.Image, String)
         Dim used As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
-        Dim number As Integer = If(numbered AndAlso keepExisting, Functions.GetExtrathumbsModifier(folder), 0)
+        Dim isFanart As Boolean = ExtrafanartFiles.IsNumbered(folder)
+        Dim number As Integer = 0
+        If keepExisting Then
+            If isFanart Then
+                number = ExtrafanartFiles.GetFiles(folder).Select(Function(f) ExtrafanartFiles.GetNumber(folder, f)).DefaultIfEmpty(0).Max()
+            ElseIf numbered Then
+                number = Functions.GetExtrathumbsModifier(folder)
+            End If
+        End If
         For Each eImg In images
             Dim name As String
-            If numbered Then
+            If isFanart Then
+                If keepExisting AndAlso Not String.IsNullOrEmpty(eImg.LocalFilePath) AndAlso ExtrafanartFiles.GetNumber(folder, eImg.LocalFilePath) >= 0 Then Continue For
+                number += 1
+                name = String.Concat(Path.GetFileName(folder), number, ".jpg")
+            ElseIf numbered Then
                 'Images that are already in the folder keep their number if the folder is not completely replaced
                 If keepExisting AndAlso IsInFolder(eImg.LocalFilePath, folder) Then Continue For
                 number += 1
