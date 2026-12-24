@@ -4,7 +4,7 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
-## Missing episode NFOs for Kodi 22 (1.13.3, 2026-12-24, awaiting acceptance)
+## Missing episode NFOs for Kodi 22 (1.13.3, 2026-12-24)
 
 - Kodi 22 RC2 was checked against the library. A video with several episodes and the NFOs from 1.13.0 has the right title and plot for each episode. With only the common NFO the examined videos had the details of the first episode twice.
 - New menu item *Tools > Rewrite TV Show Content > Missing NFOs of Files with Several Episodes (Kodi 22)*. It creates the missing NFO of each episode and nothing else: existing files, other videos and the database are not changed, so a second run creates nothing. *NFO Only* would have saved every episode of the library.
