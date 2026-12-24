@@ -2476,11 +2476,11 @@ Namespace FileUtils
         ''' <param name="directoryName"></param>
         ''' <returns></returns>
         Private Shared Function CleanDirectoryForKodi(ByVal directoryName As String) As String
-            Dim invalidPathChars() As Char = Path.GetInvalidPathChars()
-            For Each someChar In invalidPathChars
-                directoryName = directoryName.Replace(someChar, "_")
+            'Same rules as Kodi: characters like ":" or "?" become "_" and trailing dots and spaces are removed
+            For Each someChar In Path.GetInvalidFileNameChars()
+                directoryName = directoryName.Replace(someChar, "_"c)
             Next
-            Return directoryName
+            Return directoryName.TrimEnd("."c, " "c)
         End Function
 
 #End Region 'Nested Types

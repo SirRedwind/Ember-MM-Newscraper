@@ -270,6 +270,27 @@ static class ArtworkSourceFailure
         Check(!paths("BETA").Any(File.Exists) && File.Exists(unrelated), "set: artwork removed by the user is still deleted");
     }
 
+    static void MovieSetFolders()
+    {
+        var s = Master.eSettings;
+        string expert = s.MovieSetPathExpertSingle, folder = Folder("kodi-sets");
+        s.MovieSetPathExpertSingle = "";
+        Check(!s.MovieSetArtworkAnyEnabled(), "set folder: missing folder is detected");
+        s.MovieSetUseMatrix = s.MovieSetPosterMatrix = true;
+        s.MovieSetPathMatrix = folder;
+        Check(s.MovieSetArtworkAnyEnabled(), "set folder: Kodi folder is detected");
+        foreach (var name in new[] { new[] { "Batman: Knightfall Collection", "Batman_ Knightfall Collection" }, new[] { "Who? Me/You...", "Who_ Me_You" }, new[] { "Monsters, Inc. Collection", "Monsters, Inc. Collection" } })
+        {
+            var set = new Database.DBElement(Enums.ContentType.MovieSet) { MovieSet = new Movieset { Title = name[0] }, ImagesContainer = new ImagesContainer { Poster = Local(blue) } };
+            Master.DB.Save_MovieSet(set, false, false, true, false, false);
+            string poster = Path.Combine(folder, name[1], "poster.jpg");
+            Check(Same(poster, blue) && Art(set.ID, "set", "poster") == poster, "set folder: saved for " + name[0]);
+        }
+        s.MovieSetUseMatrix = s.MovieSetPosterMatrix = false;
+        s.MovieSetPathMatrix = "";
+        s.MovieSetPathExpertSingle = expert;
+    }
+
     static void Television()
     {
         string folder = Folder("show"), extra = Path.Combine(folder, "extrafanart"), actor = Path.Combine(folder, ".actors", "Ann_One.jpg"), theme = Path.Combine(folder, "theme.mp3");
@@ -384,7 +405,7 @@ static class ArtworkSourceFailure
         try
         {
             blue = Picture("blue.jpg", Color.Blue); green = Picture("green.jpg", Color.Green); red = Picture("red.jpg", Color.Red);
-            foreach (Action group in new Action[] { MovieArtwork, () => ExtraImages(false), () => ExtraImages(true), ActorPhotos, ThemeAndTrailer, MovieSets, Television, OfflineFolder })
+            foreach (Action group in new Action[] { MovieArtwork, () => ExtraImages(false), () => ExtraImages(true), ActorPhotos, ThemeAndTrailer, MovieSets, MovieSetFolders, Television, OfflineFolder })
             {
                 try { group(); }
                 catch (Exception ex) when (report) { failures++; Console.WriteLine("ERROR " + ex.GetType().Name + ": " + ex.Message); }

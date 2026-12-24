@@ -34,6 +34,10 @@ Public Class dlgSettings
 
     Private currPanel As New Panel
     Private currText As String = String.Empty
+    ''' <summary>
+    ''' Name of the settings panel to open first
+    ''' </summary>
+    Friend Property InitialPanel As String = String.Empty
     Private dHelp As New Dictionary(Of String, String)
     Private didApply As Boolean = False
     Private MovieMeta As New List(Of Settings.MetadataPerType)
@@ -3993,7 +3997,17 @@ Public Class dlgSettings
         sResult.DidCancel = False
         didApply = False
         NoUpdate = False
+        SelectInitialPanel()
         RaiseEvent LoadEnd()
+    End Sub
+
+    Private Sub SelectInitialPanel()
+        If String.IsNullOrEmpty(InitialPanel) Then Return
+        Dim panel = SettingsPanels.FirstOrDefault(Function(s) s.Name = InitialPanel)
+        If panel Is Nothing Then Return
+        currText = panel.Type
+        FillList(currText)
+        tvSettingsList.SelectedNode = tvSettingsList.Nodes.Find(panel.Name, True).FirstOrDefault()
     End Sub
 
     Private Sub Handle_ModuleSettingsChanged()

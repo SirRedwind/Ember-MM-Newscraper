@@ -233,7 +233,7 @@ Public Class dlgEdit_Movieset
                 tmpDBElement.LoadAllImages(True, True)
 
                 'Banner
-                If Master.eSettings.MovieBannerAnyEnabled Then
+                If Master.eSettings.MovieSetBannerAnyEnabled Then
                     btnScrapeBanner.Enabled = ModulesManager.Instance.ScraperWithCapabilityAnyEnabled_Image_MovieSet(Enums.ModifierType.MainBanner)
                     If .Banner.ImageOriginal.Image IsNot Nothing Then
                         Image_LoadPictureBox(Enums.ModifierType.MainBanner)
@@ -244,7 +244,7 @@ Public Class dlgEdit_Movieset
                 End If
 
                 'ClearArt
-                If Master.eSettings.MovieClearArtAnyEnabled Then
+                If Master.eSettings.MovieSetClearArtAnyEnabled Then
                     btnScrapeClearArt.Enabled = ModulesManager.Instance.ScraperWithCapabilityAnyEnabled_Image_MovieSet(Enums.ModifierType.MainClearArt)
                     If .ClearArt.ImageOriginal.Image IsNot Nothing Then
                         Image_LoadPictureBox(Enums.ModifierType.MainClearArt)
@@ -255,7 +255,7 @@ Public Class dlgEdit_Movieset
                 End If
 
                 'ClearLogo
-                If Master.eSettings.MovieClearLogoAnyEnabled Then
+                If Master.eSettings.MovieSetClearLogoAnyEnabled Then
                     btnScrapeClearLogo.Enabled = ModulesManager.Instance.ScraperWithCapabilityAnyEnabled_Image_MovieSet(Enums.ModifierType.MainClearLogo)
                     If .ClearLogo.ImageOriginal.Image IsNot Nothing Then
                         Image_LoadPictureBox(Enums.ModifierType.MainClearLogo)
@@ -266,7 +266,7 @@ Public Class dlgEdit_Movieset
                 End If
 
                 'DiscArt
-                If Master.eSettings.MovieDiscArtAnyEnabled Then
+                If Master.eSettings.MovieSetDiscArtAnyEnabled Then
                     btnScrapeDiscArt.Enabled = ModulesManager.Instance.ScraperWithCapabilityAnyEnabled_Image_MovieSet(Enums.ModifierType.MainDiscArt)
                     If .DiscArt.ImageOriginal.Image IsNot Nothing Then
                         Image_LoadPictureBox(Enums.ModifierType.MainDiscArt)
@@ -277,7 +277,7 @@ Public Class dlgEdit_Movieset
                 End If
 
                 'Fanart
-                If Master.eSettings.MovieFanartAnyEnabled Then
+                If Master.eSettings.MovieSetFanartAnyEnabled Then
                     btnScrapeFanart.Enabled = ModulesManager.Instance.ScraperWithCapabilityAnyEnabled_Image_MovieSet(Enums.ModifierType.MainFanart)
                     If .Fanart.ImageOriginal.Image IsNot Nothing Then
                         Image_LoadPictureBox(Enums.ModifierType.MainFanart)
@@ -299,7 +299,7 @@ Public Class dlgEdit_Movieset
                 End If
 
                 'Landscape
-                If Master.eSettings.MovieLandscapeAnyEnabled Then
+                If Master.eSettings.MovieSetLandscapeAnyEnabled Then
                     btnScrapeLandscape.Enabled = ModulesManager.Instance.ScraperWithCapabilityAnyEnabled_Image_MovieSet(Enums.ModifierType.MainLandscape)
                     If .Landscape.ImageOriginal.Image IsNot Nothing Then
                         Image_LoadPictureBox(Enums.ModifierType.MainLandscape)
@@ -310,7 +310,7 @@ Public Class dlgEdit_Movieset
                 End If
 
                 'Poster
-                If Master.eSettings.MoviePosterAnyEnabled Then
+                If Master.eSettings.MovieSetPosterAnyEnabled Then
                     btnScrapePoster.Enabled = ModulesManager.Instance.ScraperWithCapabilityAnyEnabled_Image_MovieSet(Enums.ModifierType.MainPoster)
                     If .Poster.ImageOriginal.Image IsNot Nothing Then
                         Image_LoadPictureBox(Enums.ModifierType.MainPoster)
@@ -321,9 +321,14 @@ Public Class dlgEdit_Movieset
                 End If
             End With
 
-            'Remove empty tab pages
+            'Explain why no images can be selected instead of showing an empty tab page
             If Not bNeedTab_Images Then
-                tcEdit.TabPages.Remove(tpImages)
+                tpImages.Controls.Clear()
+                tpImages.Controls.Add(New Label With {
+                    .Dock = DockStyle.Fill,
+                    .Text = frmMain.MovieSetArtworkFolderMissingText,
+                    .TextAlign = ContentAlignment.MiddleCenter
+                })
             End If
         End If
     End Sub

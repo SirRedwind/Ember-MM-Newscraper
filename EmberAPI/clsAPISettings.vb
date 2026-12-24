@@ -1452,6 +1452,7 @@ Public Class Settings
         Dim Paths As New List(Of String)
         If Not String.IsNullOrEmpty(MovieSetPathExpertSingle) Then Paths.Add(MovieSetPathExpertSingle)
         If Not String.IsNullOrEmpty(MovieSetPathExtended) Then Paths.Add(MovieSetPathExtended)
+        If Not String.IsNullOrEmpty(MovieSetPathMatrix) Then Paths.Add(MovieSetPathMatrix)
         If Not String.IsNullOrEmpty(MovieSetPathMSAA) Then Paths.Add(MovieSetPathMSAA)
         Paths = Paths.Distinct().ToList() 'remove double entries
         Return Paths
@@ -1532,11 +1533,17 @@ Public Class Settings
             (MovieUseExpert AndAlso (Not String.IsNullOrEmpty(MovieTrailerExpertBDMV) OrElse Not String.IsNullOrEmpty(MovieTrailerExpertMulti) OrElse Not String.IsNullOrEmpty(MovieTrailerExpertSingle) OrElse Not String.IsNullOrEmpty(MovieTrailerExpertVTS)))
     End Function
 
+    Public Function MovieSetArtworkAnyEnabled() As Boolean
+        Return MovieSetBannerAnyEnabled() OrElse MovieSetClearArtAnyEnabled() OrElse MovieSetClearLogoAnyEnabled() OrElse
+            MovieSetDiscArtAnyEnabled() OrElse MovieSetFanartAnyEnabled() OrElse MovieSetKeyartAnyEnabled() OrElse
+            MovieSetLandscapeAnyEnabled() OrElse MovieSetPosterAnyEnabled()
+    End Function
+
     Public Function MovieSetBannerAnyEnabled() As Boolean
         Return (MovieSetBannerExtended AndAlso Not String.IsNullOrEmpty(MovieSetPathExtended)) OrElse
             (MovieSetBannerMatrix AndAlso Not String.IsNullOrEmpty(MovieSetPathMatrix)) OrElse
             (MovieSetBannerMSAA AndAlso Not String.IsNullOrEmpty(MovieSetPathMSAA)) OrElse
-            (MovieSetUseExpert AndAlso Not String.IsNullOrEmpty(MovieSetPathExpertSingle) AndAlso Not String.IsNullOrEmpty(MovieSetPosterExpertSingle))
+            (MovieSetUseExpert AndAlso Not String.IsNullOrEmpty(MovieSetPathExpertSingle) AndAlso Not String.IsNullOrEmpty(MovieSetBannerExpertSingle))
     End Function
 
     Public Function MovieSetClearArtAnyEnabled() As Boolean

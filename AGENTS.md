@@ -8,6 +8,7 @@
 - Maintain one Windows x86 and x64 / .NET Framework 4.8 codebase. Use x64 for primary manual acceptance and keep x86 supported. Avoid speculative modernization, broad warning cleanups, provider rewrites, architecture/framework changes and dependency substitutions outside the assignment. For comparisons with other Ember forks, use the exact component, revision and observed issue, retain attribution, and avoid indiscriminate binary swaps.
 - Keep production binaries, libraries, databases, settings, and caches untouched during development. Use isolated profiles, database copies, and disposable media fixtures. The established production deployment is manual. Preserve rollback and never modify live media, NFOs, artwork, credentials or other production data without specific authorization.
 - Fernando authorized Claude on 2026-12-23 to run development and to commit and push to `fernando-development` on `origin`. Review the full diff and pass the required validation before every push, and verify the published ref. Create the annotated recovery tag and the preserved release copy only after Fernando accepts the build. Production deployment, force-push, history rewriting, tag deletion, public release and release uploads require separate explicit authorization. Never push to `upstream`.
+- Reviews, agreed with Fernando on 2026-12-23: Claude reviews every change before it is pushed. Fernando and Claude review together when a build is ready to test and again before any public release.
 
 ## Establishing context
 

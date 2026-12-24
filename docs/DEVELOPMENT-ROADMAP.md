@@ -28,7 +28,7 @@ The current release line is **1.12.1 x64 and x86 / .NET Framework 4.8**. The [de
 
 **Current handoff (2026-12-23):** Recovery checkpoint 70 (`fernando-1.12.1-x64-movie-full-artwork-integrity`) records Fernando's confirmation of the requested ordinary movie artwork test. The x64 1.12.1 session loaded local artwork and closed normally without errors or warnings. Both architectures passed 184 persistence assertions each. All 1,832 x64 files match the standard, deployed and profile-free recovery copies; the x86 candidate remains fixture-verified. Next priority after the requested pause: auxiliary movie and movie-set artwork persistence or measured performance/reliability work.
 
-**Current handoff (2026-12-23):** The 1.12.2 candidate keeps existing artwork, actor photos, themes and trailers when a download or write fails, for movies, movie sets and TV. It passed 288 assertions per architecture and awaits Fernando's x64 test. Details are in the [changelog](FERNANDO-DEVELOPMENT-CHANGELOG.md).
+**Current handoff (2026-12-23):** Checkpoint `fernando-1.12.2-x64-artwork-source-failure` was accepted for movies and TV shows. The 1.12.3 candidate explains and corrects movie set artwork and awaits Fernando's x64 test. Next: leave unreadable NFO files in place instead of renaming them to `.info`. Details are in the [changelog](FERNANDO-DEVELOPMENT-CHANGELOG.md).
 
 ## Completed
 

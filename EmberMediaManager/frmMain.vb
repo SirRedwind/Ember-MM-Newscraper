@@ -44,6 +44,7 @@ Public Class frmMain
     Friend WithEvents bwLoadImages_TVShow As New ComponentModel.BackgroundWorker
     Friend WithEvents bwMovieScraper As New ComponentModel.BackgroundWorker
     Friend WithEvents bwMovieSetScraper As New ComponentModel.BackgroundWorker
+    Private _movieSetTextOnlyAccepted As Boolean = False
     Friend WithEvents bwReload_Movies As New ComponentModel.BackgroundWorker
     Friend WithEvents bwReload_MovieSets As New ComponentModel.BackgroundWorker
     Friend WithEvents bwReload_TVShows As New ComponentModel.BackgroundWorker
@@ -14949,10 +14950,38 @@ Public Class frmMain
         End Try
     End Sub
 
+    Friend Shared ReadOnly Property MovieSetArtworkFolderMissingText As String
+        Get
+            Return String.Format(Master.eLang.GetString(99999, "Ember has no folder for movie set images yet, so it can only save the title and plot.{0}{0}Choose the folder in Settings > MovieSets > Files and Sources."), Environment.NewLine)
+        End Get
+    End Property
+    ''' <summary>
+    ''' Offers to open the settings if movie set images are requested but can not be saved anywhere
+    ''' </summary>
+    ''' <returns>True if the user wants to choose the folder instead of scraping</returns>
+    Private Function MovieSetArtworkFolderIsWanted(ByVal modifiers As Structures.ScrapeModifiers) As Boolean
+        With modifiers
+            If Not (.MainBanner OrElse .MainClearArt OrElse .MainClearLogo OrElse .MainDiscArt OrElse .MainFanart OrElse
+                .MainKeyart OrElse .MainLandscape OrElse .MainPoster) OrElse Master.eSettings.MovieSetArtworkAnyEnabled Then Return False
+        End With
+        logger.Warn("[MovieSet Scraper] No folder for movie set images is configured, only the title and plot can be saved.")
+        If Master.isCL OrElse _movieSetTextOnlyAccepted Then Return False
+
+        If MessageBox.Show(String.Concat(MovieSetArtworkFolderMissingText, Environment.NewLine, Environment.NewLine,
+                                         Master.eLang.GetString(99999, "Open that page now? Choose No to scrape only the title and plot.")),
+                           Master.eLang.GetString(1203, "MovieSets"), MessageBoxButtons.YesNo, MessageBoxIcon.Information) = DialogResult.Yes Then
+            Settings_Open("pnlMovieSetSources")
+            Return True
+        End If
+        _movieSetTextOnlyAccepted = True
+        Return False
+    End Function
+
     Private Sub Scraper_CreateList_Movieset(ByVal sType As Enums.ScrapeType, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal ScrapeModifiers As Structures.ScrapeModifiers)
         If Not TryBeginPrimaryScrape() Then Return
 
         Try
+        If MovieSetArtworkFolderIsWanted(ScrapeModifiers) Then Return
         Dim DataRowList As New List(Of DataRow)
         Dim ScrapeList As New List(Of ScrapeItem)
 
@@ -15891,7 +15920,7 @@ Public Class frmMain
                     Dim SearchResultsContainer As New MediaContainers.SearchResultsContainer
                     bwMovieSetScraper.ReportProgress(-3, String.Concat(Master.eLang.GetString(254, "Scraping Images"), ":"))
                     If Not ModulesManager.Instance.ScrapeImage_Movieset(DBScrapeMovieSet, SearchResultsContainer, tScrapeItem.ScrapeModifiers) Then
-                        If Args.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso Master.eSettings.MovieImagesDisplayImageSelect Then
+                        If Args.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso Master.eSettings.MovieSetImagesDisplayImageSelect Then
                             Using dImgSelect As New dlgImgSelect
                                 If dImgSelect.ShowDialog(DBScrapeMovieSet, SearchResultsContainer, tScrapeItem.ScrapeModifiers) <> DialogResult.OK Then
                                     e.Cancel = True
@@ -15906,7 +15935,7 @@ Public Class frmMain
                     End If
                 End If
 
-                If bwMovieScraper.CancellationPending Then Exit For
+                If bwMovieSetScraper.CancellationPending Then Exit For
 
                 If Not (Args.ScrapeType = Enums.ScrapeType.SingleScrape) Then
                     bwMovieSetScraper.ReportProgress(-3, String.Concat(Master.eLang.GetString(399, "Downloading and Saving Contents into Database"), ":"))
@@ -16747,13 +16776,13 @@ Public Class frmMain
     ''' Triggers the display of the Settings dialog
     ''' </summary>
     ''' <remarks></remarks>
-    Private Sub Settings_ShowDialog()
+    Private Sub Settings_ShowDialog(ByVal initialPanel As String)
         While ModulesManager.Instance.QueryAnyGenericIsBusy
             Application.DoEvents()
             Threading.Thread.Sleep(50)
         End While
 
-        Using dSettings As New dlgSettings
+        Using dSettings As New dlgSettings With {.InitialPanel = initialPanel}
             Invoke(New Delegate_SettingsDialog(AddressOf Settings_ShowDialog), dSettings)
         End Using
     End Sub
@@ -19546,11 +19575,15 @@ Public Class frmMain
     End Sub
 
     Private Sub mnuMainEditSettings_Click(ByVal sender As Object, ByVal e As EventArgs) Handles mnuMainEditSettings.Click, cmnuTraySettings.Click
+        Settings_Open(String.Empty)
+    End Sub
+
+    Private Sub Settings_Open(ByVal initialPanel As String)
         Try
             SetControlsEnabled(False)
             pnlLoadSettings.Visible = True
 
-            Dim dThread As Threading.Thread = New Threading.Thread(AddressOf Settings_ShowDialog)
+            Dim dThread As Threading.Thread = New Threading.Thread(Sub() Settings_ShowDialog(initialPanel))
             dThread.SetApartmentState(Threading.ApartmentState.STA)
             dThread.Start()
         Catch ex As Exception
