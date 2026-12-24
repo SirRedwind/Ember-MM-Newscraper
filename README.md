@@ -43,7 +43,7 @@ Recent local improvements include:
 
 The development history includes recovery checkpoints for scraper reliability, automatic parallel metadata retrieval, intelligent text merging, artwork handling, library scanning and database cleanup. Checkpoint 56 (`fernando-1.11.2-x86-release-dependencies`) preserves the production-accepted public pre-release, with updated FFmpeg, retired obsolete dependencies and verified third-party notices.
 
-The development branch and recovery checkpoints document ongoing maintenance. Published portable builds are available from the [Releases page](https://github.com/SirRedwind/Ember-MM-Newscraper/releases).
+The latest development checkpoint, `fernando-1.12.1-x64-movie-full-artwork-integrity`, adds protection for primary artwork during ordinary movie saves. It was accepted on x64 and fixture-tested on both architectures. The published 1.12.1 portable builds contain the earlier checkpoint 69 functionality.
 
 See the [development changelog](docs/FERNANDO-DEVELOPMENT-CHANGELOG.md) for changes and validation evidence, and the [development roadmap](docs/DEVELOPMENT-ROADMAP.md) for planned work and known limitations.
 
