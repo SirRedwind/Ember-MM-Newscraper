@@ -484,16 +484,13 @@ Public Class Database
 
         Dim SQLtransaction As SQLiteTransaction = Nothing
         If Not bBatchmode Then SQLtransaction = _myvideosDBConn.BeginTransaction()
-        Using SQLPCommand As SQLiteCommand = _myvideosDBConn.CreateCommand()
-
+        Try
             'first step: remove all existing episode informations for this file and set it to "Missing"
             Delete_TVEpisode(_episode.Filename, False, True)
 
             'second step: create new episode DBElements and save it to database
             For Each tEpisode As MediaContainers.EpisodeDetails In ListOfEpisodes
-                Dim newEpisode As New DBElement(Enums.ContentType.TVEpisode)
-                newEpisode = New DBElement(Enums.ContentType.TVEpisode)
-                newEpisode = CType(_episode.CloneDeep, DBElement)
+                Dim newEpisode = CType(_episode.CloneDeep, DBElement)
                 newEpisode.FilenameID = -1
                 newEpisode.ID = -1
                 newEpisode.TVEpisode = tEpisode
@@ -510,8 +507,11 @@ Public Class Database
             For Each tEpisode As DBElement In newEpisodesList
                 Save_TVEpisode(tEpisode, True, False, False, False, True, True)
             Next
-        End Using
-        If Not bBatchmode Then SQLtransaction.Commit()
+            If SQLtransaction IsNot Nothing Then SQLtransaction.Commit()
+        Finally
+            'the previous episode comes back if anything has failed
+            If SQLtransaction IsNot Nothing Then SQLtransaction.Dispose()
+        End Try
     End Sub
     ''' <summary>
     ''' Iterates db entries to check if the paths to the movie or TV files are valid. 

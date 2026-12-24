@@ -27,6 +27,7 @@ Public Class dlgTVChangeEp
     Private _selectedEpisode As MediaContainers.EpisodeDetails
     Private _result As New List(Of MediaContainers.EpisodeDetails)
     Private _DBShow As Database.DBElement
+    Private ReadOnly _thumbs As New Dictionary(Of MediaContainers.EpisodeDetails, Threading.Tasks.Task)
 
 #End Region 'Fields
 
@@ -95,21 +96,31 @@ Public Class dlgTVChangeEp
         Next
     End Sub
 
-    Private Sub lvEpisodes_SelectedIndexChanged(ByVal sender As System.Object, ByVal e As System.EventArgs) Handles lvEpisodes.SelectedIndexChanged
+    Private Async Sub lvEpisodes_SelectedIndexChanged(ByVal sender As System.Object, ByVal e As System.EventArgs) Handles lvEpisodes.SelectedIndexChanged
         ClearInfo()
         If lvEpisodes.SelectedItems.Count > 0 AndAlso lvEpisodes.SelectedItems(0).Tag IsNot Nothing Then
             _selectedEpisode = DirectCast(lvEpisodes.SelectedItems(0).Tag, MediaContainers.EpisodeDetails)
+            lblTitle.Text = _selectedEpisode.Title
+            txtPlot.Text = _selectedEpisode.Plot
 
-            _selectedEpisode.ThumbPoster.LoadAndCache(Enums.ContentType.TV, False, True)
+            'the picture may have to be downloaded
+            Dim episode = _selectedEpisode
+            If Not _thumbs.ContainsKey(episode) Then
+                _thumbs.Add(episode, Threading.Tasks.Task.Run(Sub() episode.ThumbPoster.LoadAndCache(Enums.ContentType.TV, False, True)))
+            End If
+            Try
+                Await _thumbs(episode)
+            Catch ex As Exception
+                NLog.LogManager.GetCurrentClassLogger().Error(ex, "Episode picture")
+                Return
+            End Try
+            If IsDisposed OrElse lvEpisodes.SelectedItems.Count = 0 OrElse lvEpisodes.SelectedItems(0).Tag IsNot episode Then Return
 
             If _selectedEpisode.ThumbPoster.ImageThumb.Image IsNot Nothing Then
                 pbPreview.Image = _selectedEpisode.ThumbPoster.ImageThumb.Image
             ElseIf _selectedEpisode.ThumbPoster.ImageOriginal.Image IsNot Nothing Then
                 pbPreview.Image = _selectedEpisode.ThumbPoster.ImageOriginal.Image
             End If
-
-            lblTitle.Text = _selectedEpisode.Title
-            txtPlot.Text = _selectedEpisode.Plot
         End If
     End Sub
 

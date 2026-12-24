@@ -4,7 +4,14 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
-## Faults shown on screen, Tag Manager and episode files (1.12.8, 2026-12-24, awaiting acceptance)
+## Change Episode and replacing an image work again (1.12.9, 2026-12-24, awaiting acceptance)
+
+- **Change Episode** did nothing. The scraper methods return True if they were cancelled, and the condition was reversed in `d08f4dae` (2022-11-27), so the window opened only after a failed scrape. Fernando found it while testing 1.12.8. The same commit reversed 29 of 30 conditions for replacing an image with a double right-click in the main window; these are corrected too. The nagten, dyster and heyman forks had corrected both.
+- A failure while saving a changed episode now restores the previous database entries. The transaction used to stay open.
+- The picture in the Change Episode window is loaded in the background.
+- New [Change Episode fixture](../EmberAPI_Test/Fixtures/TVEpisodeChange/TVEpisodeChange.cs) with 11 assertions, one of which fails on 1.12.7. Both Release builds have zero errors and both architectures passed 540 assertions. In the real x64 program with a test show and live scrapers, an episode was changed including its NFO, and a double right-click on the TV show poster opened the image selection.
+
+## Faults shown on screen, Tag Manager and episode files (1.12.8, 2026-12-24, replaced by 1.12.9)
 
 - A module that cannot be loaded no longer stops the modules after it from loading. Ember names it on screen after the start, and its settings are kept.
 - Images that could not be downloaded or saved are listed on screen after the work has finished. Existing images were already kept, but only the log said so.
@@ -12,7 +19,7 @@ The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c
 - Tag Manager: removing a movie or TV show from a tag, also while renaming the tag, no longer adds it straight back. Deleted and renamed tags leave the list, renaming to an existing tag joins both without an error, and a failed save is reported.
 - Change Episode loads the episode list in the background, so the window no longer freezes, and an error is reported.
 - The Scrape menu uses the tab that is open after the tabs were rebuilt, not the one before. This fault was found by reading and was not reproduced.
-- New fixtures [module loading](../EmberAPI_Test/Fixtures/ModuleLoading/ModuleLoading.cs) and [Tag Manager](../EmberAPI_Test/Fixtures/TagManager/TagManager.cs); the scan and artwork fixtures check the new messages. All new checks fail on 1.12.7 where the behaviour changed. Both 1.12.8 Release builds have zero errors and both architectures passed 529 assertions. The three messages and the Tag Manager window were also checked in the real x64 program on a private database copy. Change Episode was not run against a live scraper.
+- New fixtures [module loading](../EmberAPI_Test/Fixtures/ModuleLoading/ModuleLoading.cs) and [Tag Manager](../EmberAPI_Test/Fixtures/TagManager/TagManager.cs); the scan and artwork fixtures check the new messages. All new checks fail on 1.12.7 where the behaviour changed. Both 1.12.8 Release builds have zero errors and both architectures passed 529 assertions. The three messages and the Tag Manager window were also checked in the real x64 program on a private database copy.
 
 ## Automatic database backup and restore (2026-12-24)
 
