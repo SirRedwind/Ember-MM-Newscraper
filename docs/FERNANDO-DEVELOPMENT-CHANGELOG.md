@@ -4,12 +4,12 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
-## Change Episode and replacing an image work again (1.12.9, 2026-12-24, awaiting acceptance)
+## Change Episode and replacing an image work again (1.12.9, 2026-12-24)
 
 - **Change Episode** did nothing. The scraper methods return True if they were cancelled, and the condition was reversed in `d08f4dae` (2022-11-27), so the window opened only after a failed scrape. Fernando found it while testing 1.12.8. The same commit reversed 29 of 30 conditions for replacing an image with a double right-click in the main window; these are corrected too. The nagten, dyster and heyman forks had corrected both.
 - A failure while saving a changed episode now restores the previous database entries. The transaction used to stay open.
 - The picture in the Change Episode window is loaded in the background.
-- New [Change Episode fixture](../EmberAPI_Test/Fixtures/TVEpisodeChange/TVEpisodeChange.cs) with 11 assertions, one of which fails on 1.12.7. Both Release builds have zero errors and both architectures passed 540 assertions. In the real x64 program with a test show and live scrapers, an episode was changed including its NFO, and a double right-click on the TV show poster opened the image selection.
+- New [Change Episode fixture](../EmberAPI_Test/Fixtures/TVEpisodeChange/TVEpisodeChange.cs) with 11 assertions, one of which fails on 1.12.7. Both Release builds have zero errors and both architectures passed 540 assertions. In the real x64 program with a test show and live scrapers, an episode was changed including its NFO, and a double right-click on the TV show poster opened the image selection. Fernando accepted the x64 build on 2026-12-24 as `fernando-1.12.9-x64-visible-faults`; the installed files match the manifest.
 
 ## Faults shown on screen, Tag Manager and episode files (1.12.8, 2026-12-24, replaced by 1.12.9)
 
