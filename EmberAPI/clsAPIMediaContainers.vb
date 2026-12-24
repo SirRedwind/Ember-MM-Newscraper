@@ -3924,7 +3924,7 @@ Namespace MediaContainers
             For Each location In locations.Concat(locations.Where(AddressOf ExtrafanartFiles.IsNumbered).Select(AddressOf ExtrafanartFiles.GetFolder)).ToList()
                 Dim files = ExtrafanartFiles.GetFiles(location)
                 If files.Count = 0 Then Continue For
-                CacheLogger.Info("[Artwork] 0 images in ""1"" were not in the database and have been added.", files.Count, location)
+                CacheLogger.Info("[Artwork] {0} images in ""{1}"" were not in the database and have been added.", files.Count, location)
                 images.AddRange(files.Select(Function(f, i) New Image With {.Index = i, .LocalFilePath = f}))
                 Return
             Next
