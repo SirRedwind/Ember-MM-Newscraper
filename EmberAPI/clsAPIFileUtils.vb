@@ -114,6 +114,23 @@ Namespace FileUtils
 
     Public Class Common
 
+        ''' <summary>
+        ''' Recycle bins, snapshots and thumbnail folders that a NAS shows inside of its shares. Their files are not part of the library.
+        ''' </summary>
+        Private Shared ReadOnly NasFolders As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {
+            "@Recycle", "#recycle", ".recycle", "@Recently-Snapshot", "#snapshot", "@eaDir"}
+
+        Public Shared Function IsNasFolder(ByVal name As String) As Boolean
+            Return NasFolders.Contains(name)
+        End Function
+
+        ''' <returns>True if the file is in a NAS system folder below the source</returns>
+        Public Shared Function IsInNasFolder(ByVal filePath As String, ByVal sourcePath As String) As Boolean
+            If String.IsNullOrEmpty(filePath) Then Return False
+            Dim relative = If(Not String.IsNullOrEmpty(sourcePath) AndAlso filePath.StartsWith(sourcePath, StringComparison.OrdinalIgnoreCase), filePath.Substring(sourcePath.Length), filePath)
+            Return relative.Split(Path.DirectorySeparatorChar).Any(Function(part) IsNasFolder(part))
+        End Function
+
 #Region "Fields"
 
         Shared logger As Logger = LogManager.GetCurrentClassLogger()

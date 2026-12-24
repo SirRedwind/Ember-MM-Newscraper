@@ -575,6 +575,7 @@ Public Class Database
                             Dim isMissing = unavailable.IsMissing(SQLReader("MoviePath").ToString, If(source Is Nothing, String.Empty, source.Path))
                             If Not isMissing.HasValue Then Continue While
                             If isMissing.Value OrElse Not Master.eSettings.FileSystemValidExts.Contains(Path.GetExtension(SQLReader("MoviePath").ToString).ToLower) OrElse
+                                FileUtils.Common.IsInNasFolder(SQLReader("MoviePath").ToString, If(source Is Nothing, String.Empty, source.Path)) OrElse
                                 excludedDirs.Exists(Function(s) IsInDirectory(SQLReader("MoviePath").ToString, s)) Then
                                 MoviePaths.Remove(SQLReader("MoviePath").ToString)
                                 Master.DB.Delete_Movie(Convert.ToInt64(SQLReader("idMovie")), True)
@@ -642,6 +643,7 @@ Public Class Database
                             Dim isMissing = unavailable.IsMissing(SQLReader("strFilename").ToString, SQLReader("sourcePath").ToString)
                             If Not isMissing.HasValue Then Continue While
                             If isMissing.Value OrElse Not Master.eSettings.FileSystemValidExts.Contains(Path.GetExtension(SQLReader("strFilename").ToString).ToLower) OrElse
+                                FileUtils.Common.IsInNasFolder(SQLReader("strFilename").ToString, SQLReader("sourcePath").ToString) OrElse
                                 excludedDirs.Exists(Function(s) IsInDirectory(SQLReader("strFilename").ToString, s)) Then
                                 Master.DB.Delete_TVEpisode(Convert.ToInt64(SQLReader("idEpisode")), False, False, True)
                             End If

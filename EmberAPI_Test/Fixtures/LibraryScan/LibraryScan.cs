@@ -116,6 +116,14 @@ static class LibraryScan
         string second = Path.Combine(showFolder, "Fixture S01E02.mkv");
         File.WriteAllBytes(first, new byte[0]);
         File.WriteAllBytes(second, new byte[0]);
+        // Recycle bins and snapshots of a NAS are never scanned, the checks below expect none of these files.
+        foreach (string source in new[] { single, multi, tv })
+            foreach (string bin in new[] { "@Recycle", "#recycle", "@Recently-Snapshot" })
+            {
+                string deleted = Directory.CreateDirectory(Path.Combine(source, bin, "Fixture Show")).FullName;
+                File.WriteAllBytes(Path.Combine(deleted, "Deleted S01E09.mkv"), new byte[0]);
+                File.WriteAllBytes(Path.Combine(source, bin, "Deleted S01E08.mkv"), new byte[0]);
+            }
 
         void Execute(string sql, params string[] values)
         {
@@ -180,6 +188,7 @@ static class LibraryScan
         var moviePaths = Movies();
         Check(moviePaths.SequenceEqual(new[] { known, missing, fresh, stack1 }.OrderBy(p => p, StringComparer.OrdinalIgnoreCase)), "single folder, stack, new and missing movie persistence");
         Check(Episodes().SequenceEqual(new[] { first, second }), "new episodes persisted");
+        Check(Query("SELECT Title FROM tvshow WHERE idSource=90003").Length == 1, "recycle bins are not added as tv shows");
         File.Delete(first);
         string third = Path.Combine(showFolder, "Fixture S01E03.mkv");
         File.WriteAllBytes(third, new byte[0]);

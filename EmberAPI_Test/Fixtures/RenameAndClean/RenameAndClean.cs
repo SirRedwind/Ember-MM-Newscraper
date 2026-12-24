@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using EmberAPI;
 using EmberAPI.MediaContainers;
+using FileUtils = EmberAPI.FileUtils;
 
 // Renaming moves only the files of the chosen video, completely or not at all.
 // Cleaning the database keeps everything that belongs to a source folder that cannot be reached.
@@ -258,6 +259,13 @@ static class RenameAndClean
         };
         movie(1, "present.mkv"); movie(1, "gone.mkv"); movie(1, @"Kids\excluded.mkv"); movie(1, @"Kids TV\similar.mkv");
         movie(2, "unmounted.mkv"); movie(3, "offline1.mkv"); movie(3, "offline2.mkv");
+        // entries of a NAS recycle bin are removed from the database, the files are not touched
+        string bin = Folder("clean", "online", "@Recycle", "Show");
+        Fill(bin, "deletedmovie.mkv", "deletedepisode.mkv");
+        Execute("INSERT INTO tvshow (idShow, idSource, TVShowPath, Title) VALUES (77,1,?,'@Recycle');", Path.Combine(online, "@Recycle"));
+        Execute("INSERT INTO files (strFilename) VALUES (?);", Path.Combine(bin, "deletedepisode.mkv"));
+        Execute("INSERT INTO episode (idShow, idFile, idSource, Season, Episode, Title) VALUES (77, last_insert_rowid(), 1, 1, 1, 'x');");
+        movie(1, @"@Recycle\Show\deletedmovie.mkv");
         episode(1, "s01e01.mkv"); episode(1, "s01e02.mkv"); episode(2, "unmounted.mkv"); episode(3, "offline1.mkv");
         fill();
 
@@ -265,6 +273,8 @@ static class RenameAndClean
         Check(Names("SELECT MoviePath FROM movie") == "offline1,offline2,present,similar,unmounted", "movies kept: " + Names("SELECT MoviePath FROM movie"));
         Check(Names("SELECT f.strFilename FROM files f JOIN episode e ON e.idFile = f.idFile") == "offline1,s01e01,unmounted", "episodes kept: " + Names("SELECT f.strFilename FROM files f JOIN episode e ON e.idFile = f.idFile"));
         Check(Names("SELECT Title FROM tvshow") == "show0,show1,show2", "shows kept: " + Names("SELECT Title FROM tvshow"));
+        Check(File.Exists(Path.Combine(bin, "deletedmovie.mkv")) && File.Exists(Path.Combine(bin, "deletedepisode.mkv")), "files in the recycle bin are not touched");
+        Check(FileUtils.Common.IsInNasFolder(@"N:\TV\@Recycle\a.mkv", @"N:\TV") && !FileUtils.Common.IsInNasFolder(@"N:\#recycle\TV\a.mkv", @"N:\#recycle\TV") && !FileUtils.Common.IsInNasFolder(@"N:\TV\Recycle\a.mkv", @"N:\TV"), "only NAS folders below the source");
         var unavailable = result as List<string>;
         Check(unavailable != null && unavailable.OrderBy(p => p).SequenceEqual(new[] { empty, offline }), "unreachable sources are reported");
 

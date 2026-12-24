@@ -4,7 +4,13 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
-## Keep files that are not in the database (1.13.5, 2026-12-24, awaiting acceptance)
+## Skip the recycle bins of a NAS (1.13.6, 2026-12-24, awaiting acceptance)
+
+- Scanning skips `@Recycle`, `#recycle`, `.recycle`, `@Recently-Snapshot`, `#snapshot` and `@eaDir`. A deleted episode in `@Recycle` had been added as a TV show with that name.
+- *Clean Database* removes entries of these folders from the database. The files are not touched.
+- The scan and clean fixtures cover this. Both Release builds have zero errors and both architectures passed all fixtures.
+
+## Keep files that are not in the database (1.13.5, 2026-12-24)
 
 - *Rewrite Content > All Items* deleted images, trailers and themes that existed beside the media but were not in the database, because a missing entry was handled like an image removed by the user. A rewrite of 269 TV shows with 1.13.4 removed 53 images this way. All were restored from the recycle bins of the NAS. Older versions behave the same.
 - Saving now keeps such files and adds them to the database. This covers movies, movie sets, TV shows, seasons and episodes, and also editing and scraping. Images the user removes are still deleted.
