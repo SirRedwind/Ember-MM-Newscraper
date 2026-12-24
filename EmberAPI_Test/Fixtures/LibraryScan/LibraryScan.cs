@@ -149,16 +149,18 @@ static class LibraryScan
         movie(26198, missing);
         var scan = new Scanner();
         bool ended = false;
-        string unreachable = null;
+        string unreachable = null, unnumbered = null;
         scan.ProgressUpdate += progress =>
         {
             if (progress.EventType == Enums.ScannerEventType.ScannerEnded) ended = true;
             if (progress.EventType.ToString() == "FoldersUnreachable") unreachable = progress.Message;
+            if (progress.EventType.ToString() == "EpisodesNotRecognized") unnumbered = progress.Message;
         };
         void Run()
         {
             ended = false;
             unreachable = null;
+            unnumbered = null;
             scan.Start(new Structures.ScanOrClean { Movies = true, TV = true }, new List<long> { 90001, 90002, 90003 }, "");
             var timer = Stopwatch.StartNew();
             while (!ended)
@@ -221,6 +223,19 @@ static class LibraryScan
         finally { access.RemoveAccessRule(rule); Directory.SetAccessControl(denied, access); }
         Run();
         Check(Episodes().Contains(deniedFile) && unreachable == null, "the show is added once it can be read");
+        Check(unnumbered == null, "no message about file names when all episodes have a number");
+
+        // Files without a season and episode number are not added, and the user is told once.
+        string special = Directory.CreateDirectory(Path.Combine(tv, "Unnumbered Show")).FullName;
+        foreach (string name in new[] { "Pilot.mkv", "The End.mkv" }) File.WriteAllBytes(Path.Combine(special, name), new byte[0]);
+        Run();
+        Check(unnumbered == special + " (2)", "files without a number are reported: " + unnumbered);
+        Check(!Episodes().Any(p => p.StartsWith(special)), "files without a number are not added");
+        Run();
+        Check(unnumbered == null, "the same files are reported only once");
+        File.WriteAllBytes(Path.Combine(special, "Reunion.mkv"), new byte[0]);
+        Run();
+        Check(unnumbered == special + " (1)", "a new file without a number is reported: " + unnumbered);
         Check(Query("PRAGMA integrity_check").SequenceEqual(new[] { "ok" }), "isolated database integrity");
         Console.WriteLine("Offline and unreadable folders verified; integrity ok.");
     }

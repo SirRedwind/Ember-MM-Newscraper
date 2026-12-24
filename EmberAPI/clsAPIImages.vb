@@ -973,7 +973,7 @@ Public Class Images
             Delete_Movie(mMovie, Enums.ModifierType.MainExtrafanarts, False)
             Return String.Empty
         End If
-        Return SaveExtraImages(mMovie.ImagesContainer.Extrafanarts, mMovie.ContentType,
+        Return SaveExtraImages(mMovie, mMovie.ImagesContainer.Extrafanarts,
                                FileUtils.GetFilenameList.Movie(mMovie, Enums.ModifierType.MainExtrafanarts), mMovie.ExtrafanartsPath, False,
                                Master.eSettings.MovieExtrafanartsResize, Master.eSettings.MovieExtrafanartsWidth, Master.eSettings.MovieExtrafanartsHeight)
     End Function
@@ -983,7 +983,7 @@ Public Class Images
             Delete_Movie(mMovie, Enums.ModifierType.MainExtrathumbs, False)
             Return String.Empty
         End If
-        Return SaveExtraImages(mMovie.ImagesContainer.Extrathumbs.OrderBy(Function(f) f.Index).ToList(), mMovie.ContentType,
+        Return SaveExtraImages(mMovie, mMovie.ImagesContainer.Extrathumbs.OrderBy(Function(f) f.Index).ToList(),
                                FileUtils.GetFilenameList.Movie(mMovie, Enums.ModifierType.MainExtrathumbs), mMovie.ExtrathumbsPath, True,
                                Master.eSettings.MovieExtrathumbsResize, Master.eSettings.MovieExtrathumbsWidth, Master.eSettings.MovieExtrathumbsHeight)
     End Function
@@ -993,7 +993,7 @@ Public Class Images
             Delete_TVShow(mShow, Enums.ModifierType.MainExtrafanarts)
             Return String.Empty
         End If
-        Return SaveExtraImages(mShow.ImagesContainer.Extrafanarts, mShow.ContentType,
+        Return SaveExtraImages(mShow, mShow.ImagesContainer.Extrafanarts,
                                FileUtils.GetFilenameList.TVShow(mShow, Enums.ModifierType.MainExtrafanarts), mShow.ExtrafanartsPath, False,
                                Master.eSettings.TVShowExtrafanartsResize, Master.eSettings.TVShowExtrafanartsWidth, Master.eSettings.TVShowExtrafanartsHeight)
     End Function
@@ -1003,7 +1003,7 @@ Public Class Images
     ''' <param name="currentPath">Folder that is currently stored in the database</param>
     ''' <param name="numbered">Name the images thumb1.jpg, thumb2.jpg, ... instead of using the source name</param>
     ''' <returns>Folder that contains the images</returns>
-    Private Shared Function SaveExtraImages(ByVal selected As List(Of MediaContainers.Image), ByVal contentType As Enums.ContentType,
+    Private Shared Function SaveExtraImages(ByVal element As Database.DBElement, ByVal selected As List(Of MediaContainers.Image),
                                             ByVal folders As List(Of String), ByVal currentPath As String, ByVal numbered As Boolean,
                                             ByVal resize As Boolean, ByVal width As Integer, ByVal height As Integer) As String
         folders = folders.Where(Function(f) Not String.IsNullOrEmpty(f)).ToList()
@@ -1012,13 +1012,16 @@ Public Class Images
         Dim loaded As New List(Of MediaContainers.Image)
         Dim incomplete As Boolean = False
         For Each eImg In selected.Distinct()
-            If eImg.LoadAndCache(contentType, True) Then
+            If eImg.LoadAndCache(element.ContentType, True) Then
                 loaded.Add(eImg)
             ElseIf eImg.SourceIsUnavailable Then
                 incomplete = True
             End If
         Next
-        If incomplete Then logger.Warn("[Artwork] {0} of {1} extra images could not be loaded, existing images are kept.", selected.Count - loaded.Count, selected.Count)
+        If incomplete Then
+            logger.Warn("[Artwork] {0} of {1} extra images could not be loaded, existing images are kept.", selected.Count - loaded.Count, selected.Count)
+            ArtworkProblems.Add(element, If(numbered, "extrathumbs", "extrafanarts"))
+        End If
 
         Dim savedPath As String = String.Empty
         Dim savedNames As New Dictionary(Of MediaContainers.Image, String)

@@ -172,6 +172,7 @@
     <Compile Include="clsAPIProfiles.vb" />
     <Compile Include="clsAPITaskManager.vb" />
     <Compile Include="clsAPICommon.vb" />
+    <Compile Include="clsAPIArtworkProblems.vb" />
     <Compile Include="clsAPIDatabase.vb" />
     <Compile Include="clsAPIDatabaseBackup.vb" />
     <Compile Include="clsAPIDVD.vb" />

@@ -4,6 +4,16 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Faults shown on screen, Tag Manager and episode files (1.12.8, 2026-12-24, awaiting acceptance)
+
+- A module that cannot be loaded no longer stops the modules after it from loading. Ember names it on screen after the start, and its settings are kept.
+- Images that could not be downloaded or saved are listed on screen after the work has finished. Existing images were already kept, but only the log said so.
+- TV files that were not added because their names have no season and episode number are listed by folder after a library update. Each file is reported once (`EpisodesWithoutNumber.txt` in the profile).
+- Tag Manager: removing a movie or TV show from a tag, also while renaming the tag, no longer adds it straight back. Deleted and renamed tags leave the list, renaming to an existing tag joins both without an error, and a failed save is reported.
+- Change Episode loads the episode list in the background, so the window no longer freezes, and an error is reported.
+- The Scrape menu uses the tab that is open after the tabs were rebuilt, not the one before. This fault was found by reading and was not reproduced.
+- New fixtures [module loading](../EmberAPI_Test/Fixtures/ModuleLoading/ModuleLoading.cs) and [Tag Manager](../EmberAPI_Test/Fixtures/TagManager/TagManager.cs); the scan and artwork fixtures check the new messages. All new checks fail on 1.12.7 where the behaviour changed. Both 1.12.8 Release builds have zero errors and both architectures passed 529 assertions. The three messages and the Tag Manager window were also checked in the real x64 program on a private database copy. Change Episode was not run against a live scraper.
+
 ## Automatic database backup and restore (2026-12-24)
 
 - Ember had no copy of its database. It now makes one on the first start of each day and one before every cleaning, in the folder `Backups` of the profile. Each copy is made through SQLite and checked before it counts. Kept are the last 7 daily copies, the first copy of each of the last 3 months, and the last 3 copies from before cleaning and from before restoring. An empty library is never copied. Other files in the folder are not touched.

@@ -50,6 +50,10 @@ Public Class ModulesManager
     Public Shared AssemblyList As New List(Of AssemblyListItem)
     Public Shared VersionList As New List(Of VersionItem)
 
+    ''' <summary>
+    ''' Modules that could not be loaded, they are missing in all lists
+    ''' </summary>
+    Public ReadOnly FailedModules As New List(Of String)
     Public externalGenericModules As New List(Of _externalGenericModuleClass)
     Public externalScrapersModules_Data_Movie As New List(Of _externalScraperModuleClass_Data_Movie)
     Public externalScrapersModules_Data_MovieSet As New List(Of _externalScraperModuleClass_Data_MovieSet)
@@ -168,6 +172,7 @@ Public Class ModulesManager
     End Sub
 
     Private Sub bwLoadModules_RunWorkerCompleted(ByVal sender As Object, ByVal e As System.ComponentModel.RunWorkerCompletedEventArgs) Handles bwLoadModules.RunWorkerCompleted
+        If e.Error IsNot Nothing Then logger.Error(e.Error, "[ModulesManager] [LoadModules]")
         BuildVersionList()
     End Sub
 
@@ -260,6 +265,36 @@ Public Class ModulesManager
         bwLoadModules.RunWorkerAsync()
     End Sub
 
+    ''' <summary>
+    ''' A module that can not be loaded must not keep the other modules from being loaded
+    ''' </summary>
+    Private Function GetLoadableTypes(ByVal item As AssemblyListItem) As Type()
+        Try
+            Return item.Assembly.GetTypes
+        Catch ex As Reflection.ReflectionTypeLoadException
+            AddFailedModule(item.AssemblyName, If(ex.LoaderExceptions.FirstOrDefault(), ex))
+            Return New Type() {}
+        End Try
+    End Function
+
+    Private Sub AddFailedModule(ByVal name As String, ByVal ex As Exception)
+        logger.Error(ex, String.Format("[ModulesManager] [LoadModules] Module ""{0}"" could not be loaded", name))
+        If Not FailedModules.Contains(name, StringComparer.OrdinalIgnoreCase) Then FailedModules.Add(name)
+    End Sub
+
+    Private Sub RemoveModule(ByVal moduleType As Type)
+        externalGenericModules.RemoveAll(Function(m) m.ProcessorModule.GetType Is moduleType)
+        externalScrapersModules_Data_Movie.RemoveAll(Function(m) m.ProcessorModule.GetType Is moduleType)
+        externalScrapersModules_Data_MovieSet.RemoveAll(Function(m) m.ProcessorModule.GetType Is moduleType)
+        externalScrapersModules_Data_TV.RemoveAll(Function(m) m.ProcessorModule.GetType Is moduleType)
+        externalScrapersModules_Image_Movie.RemoveAll(Function(m) m.ProcessorModule.GetType Is moduleType)
+        externalScrapersModules_Image_MovieSet.RemoveAll(Function(m) m.ProcessorModule.GetType Is moduleType)
+        externalScrapersModules_Image_TV.RemoveAll(Function(m) m.ProcessorModule.GetType Is moduleType)
+        externalScrapersModules_Theme_Movie.RemoveAll(Function(m) m.ProcessorModule.GetType Is moduleType)
+        externalScrapersModules_Theme_TV.RemoveAll(Function(m) m.ProcessorModule.GetType Is moduleType)
+        externalScrapersModules_Trailer_Movie.RemoveAll(Function(m) m.ProcessorModule.GetType Is moduleType)
+    End Sub
+
     Public Sub LoadModules()
         Dim DataScraperAnyEnabled_Movie As Boolean = False
         Dim DataScraperAnyEnabled_MovieSet As Boolean = False
@@ -288,7 +323,13 @@ Public Class ModulesManager
                 If RetiredTrailerAssemblies.Contains(Path.GetFileName(inDir)) Then Continue For
                 For Each inFile As String In Directory.GetFiles(inDir, "*.dll")
                     If RetiredTrailerAssemblies.Contains(Path.GetFileNameWithoutExtension(inFile)) Then Continue For
-                    Dim nAssembly As Reflection.Assembly = Reflection.Assembly.LoadFile(inFile)
+                    Dim nAssembly As Reflection.Assembly
+                    Try
+                        nAssembly = Reflection.Assembly.LoadFile(inFile)
+                    Catch ex As Exception
+                        AddFailedModule(Path.GetFileNameWithoutExtension(inFile), ex)
+                        Continue For
+                    End Try
                     Dim identity = nAssembly.GetName()
                     If RetiredTrailerAssemblies.Contains(identity.Name) Then Continue For
                     AssemblyList.Add(New AssemblyListItem With {.Assembly = nAssembly, .AssemblyName = identity.Name, .AssemblyVersion = identity.Version})
@@ -297,278 +338,282 @@ Public Class ModulesManager
 
             For Each tAssemblyItem As AssemblyListItem In AssemblyList
                 'Loop through each of the assemeblies type
-                For Each fileType As Type In tAssemblyItem.Assembly.GetTypes
+                For Each fileType As Type In GetLoadableTypes(tAssemblyItem)
+                    Try
+                        Dim fType As Type = fileType.GetInterface("GenericModule")
+                        If Not fType Is Nothing Then
+                            Dim ProcessorModule As Interfaces.GenericModule 'Object
+                            ProcessorModule = CType(Activator.CreateInstance(fileType), Interfaces.GenericModule)
 
-                    Dim fType As Type = fileType.GetInterface("GenericModule")
-                    If Not fType Is Nothing Then
-                        Dim ProcessorModule As Interfaces.GenericModule 'Object
-                        ProcessorModule = CType(Activator.CreateInstance(fileType), Interfaces.GenericModule)
+                            Dim GenericModule As New _externalGenericModuleClass
+                            GenericModule.ProcessorModule = ProcessorModule
+                            GenericModule.AssemblyName = tAssemblyItem.AssemblyName
+                            GenericModule.AssemblyFileName = tAssemblyItem.Assembly.ManifestModule.Name
+                            GenericModule.Type = ProcessorModule.ModuleType
+                            externalGenericModules.Add(GenericModule)
 
-                        Dim GenericModule As New _externalGenericModuleClass
-                        GenericModule.ProcessorModule = ProcessorModule
-                        GenericModule.AssemblyName = tAssemblyItem.AssemblyName
-                        GenericModule.AssemblyFileName = tAssemblyItem.Assembly.ManifestModule.Name
-                        GenericModule.Type = ProcessorModule.ModuleType
-                        externalGenericModules.Add(GenericModule)
+                            GenericModule.ProcessorModule.Init(GenericModule.AssemblyName, GenericModule.AssemblyFileName)
 
-                        GenericModule.ProcessorModule.Init(GenericModule.AssemblyName, GenericModule.AssemblyFileName)
+                            Dim bFound As Boolean = False
+                            For Each i In Master.eSettings.EmberModules
+                                If i.AssemblyName = GenericModule.AssemblyName Then
+                                    GenericModule.ProcessorModule.Enabled = i.GenericEnabled
+                                    bFound = True
+                                End If
+                            Next
 
-                        Dim bFound As Boolean = False
-                        For Each i In Master.eSettings.EmberModules
-                            If i.AssemblyName = GenericModule.AssemblyName Then
-                                GenericModule.ProcessorModule.Enabled = i.GenericEnabled
-                                bFound = True
+                            'Enable all Core Modules by default if no setting was found
+                            If Not bFound AndAlso GenericModule.AssemblyFileName.Contains("generic.EmberCore") Then
+                                GenericModule.ProcessorModule.Enabled = True
                             End If
-                        Next
-
-                        'Enable all Core Modules by default if no setting was found
-                        If Not bFound AndAlso GenericModule.AssemblyFileName.Contains("generic.EmberCore") Then
-                            GenericModule.ProcessorModule.Enabled = True
+                            AddHandler ProcessorModule.GenericEvent, AddressOf GenericRunCallBack
                         End If
-                        AddHandler ProcessorModule.GenericEvent, AddressOf GenericRunCallBack
-                    End If
 
-                    fType = fileType.GetInterface("ScraperModule_Data_Movie")
-                    If Not fType Is Nothing Then
-                        Dim ProcessorModule As Interfaces.ScraperModule_Data_Movie
-                        ProcessorModule = CType(Activator.CreateInstance(fileType), Interfaces.ScraperModule_Data_Movie)
+                        fType = fileType.GetInterface("ScraperModule_Data_Movie")
+                        If Not fType Is Nothing Then
+                            Dim ProcessorModule As Interfaces.ScraperModule_Data_Movie
+                            ProcessorModule = CType(Activator.CreateInstance(fileType), Interfaces.ScraperModule_Data_Movie)
 
-                        Dim ScraperModule As New _externalScraperModuleClass_Data_Movie
-                        ScraperModule.ProcessorModule = ProcessorModule
-                        ScraperModule.AssemblyName = tAssemblyItem.AssemblyName
-                        ScraperModule.AssemblyFileName = tAssemblyItem.Assembly.ManifestModule.Name
-                        externalScrapersModules_Data_Movie.Add(ScraperModule)
+                            Dim ScraperModule As New _externalScraperModuleClass_Data_Movie
+                            ScraperModule.ProcessorModule = ProcessorModule
+                            ScraperModule.AssemblyName = tAssemblyItem.AssemblyName
+                            ScraperModule.AssemblyFileName = tAssemblyItem.Assembly.ManifestModule.Name
+                            externalScrapersModules_Data_Movie.Add(ScraperModule)
 
-                        logger.Trace(String.Concat("[ModulesManager] [LoadModules] Scraper Added: ", ScraperModule.AssemblyName, "_", ScraperModule.ContentType))
+                            logger.Trace(String.Concat("[ModulesManager] [LoadModules] Scraper Added: ", ScraperModule.AssemblyName, "_", ScraperModule.ContentType))
 
-                        ScraperModule.ProcessorModule.Init(ScraperModule.AssemblyName)
+                            ScraperModule.ProcessorModule.Init(ScraperModule.AssemblyName)
 
-                        For Each i As _XMLEmberModuleClass In Master.eSettings.EmberModules.Where(Function(f) f.AssemblyName = ScraperModule.AssemblyName AndAlso
+                            For Each i As _XMLEmberModuleClass In Master.eSettings.EmberModules.Where(Function(f) f.AssemblyName = ScraperModule.AssemblyName AndAlso
+                                                                                                              f.ContentType = Enums.ContentType.Movie)
+                                ScraperModule.ProcessorModule.ScraperEnabled = i.ModuleEnabled
+                                DataScraperAnyEnabled_Movie = DataScraperAnyEnabled_Movie OrElse i.ModuleEnabled
+                                ScraperModule.ModuleOrder = i.ModuleOrder
+                                DataScraperFound_Movie = True
+                            Next
+                            If Not DataScraperFound_Movie Then
+                                ScraperModule.ModuleOrder = 999
+                            End If
+                        End If
+
+                        fType = fileType.GetInterface("ScraperModule_Image_Movie")
+                        If Not fType Is Nothing Then
+                            Dim ProcessorModule As Interfaces.ScraperModule_Image_Movie
+                            ProcessorModule = CType(Activator.CreateInstance(fileType), Interfaces.ScraperModule_Image_Movie)
+
+                            Dim ScraperModule As New _externalScraperModuleClass_Image_Movie
+                            ScraperModule.ProcessorModule = ProcessorModule
+                            ScraperModule.AssemblyName = tAssemblyItem.AssemblyName
+                            ScraperModule.AssemblyFileName = tAssemblyItem.Assembly.ManifestModule.Name
+                            externalScrapersModules_Image_Movie.Add(ScraperModule)
+
+                            logger.Trace(String.Concat("[ModulesManager] [LoadModules] Scraper Added: ", ScraperModule.AssemblyName, "_", ScraperModule.ContentType))
+
+                            ScraperModule.ProcessorModule.Init(ScraperModule.AssemblyName)
+
+                            For Each i As _XMLEmberModuleClass In Master.eSettings.EmberModules.Where(Function(f) f.AssemblyName = ScraperModule.AssemblyName AndAlso
                                                                                                           f.ContentType = Enums.ContentType.Movie)
-                            ScraperModule.ProcessorModule.ScraperEnabled = i.ModuleEnabled
-                            DataScraperAnyEnabled_Movie = DataScraperAnyEnabled_Movie OrElse i.ModuleEnabled
-                            ScraperModule.ModuleOrder = i.ModuleOrder
-                            DataScraperFound_Movie = True
-                        Next
-                        If Not DataScraperFound_Movie Then
-                            ScraperModule.ModuleOrder = 999
+                                ScraperModule.ProcessorModule.ScraperEnabled = i.ModuleEnabled
+                                ImageScraperAnyEnabled_Movie = ImageScraperAnyEnabled_Movie OrElse i.ModuleEnabled
+                                ScraperModule.ModuleOrder = i.ModuleOrder
+                                ImageScraperFound_Movie = True
+                            Next
+                            If Not ImageScraperFound_Movie Then
+                                ScraperModule.ModuleOrder = 999
+                            End If
                         End If
-                    End If
 
-                    fType = fileType.GetInterface("ScraperModule_Image_Movie")
-                    If Not fType Is Nothing Then
-                        Dim ProcessorModule As Interfaces.ScraperModule_Image_Movie
-                        ProcessorModule = CType(Activator.CreateInstance(fileType), Interfaces.ScraperModule_Image_Movie)
+                        fType = fileType.GetInterface("ScraperModule_Trailer_Movie")
+                        If Not fType Is Nothing Then
+                            Dim ProcessorModule As Interfaces.ScraperModule_Trailer_Movie
+                            ProcessorModule = CType(Activator.CreateInstance(fileType), Interfaces.ScraperModule_Trailer_Movie)
 
-                        Dim ScraperModule As New _externalScraperModuleClass_Image_Movie
-                        ScraperModule.ProcessorModule = ProcessorModule
-                        ScraperModule.AssemblyName = tAssemblyItem.AssemblyName
-                        ScraperModule.AssemblyFileName = tAssemblyItem.Assembly.ManifestModule.Name
-                        externalScrapersModules_Image_Movie.Add(ScraperModule)
+                            Dim ScraperModule As New _externalScraperModuleClass_Trailer_Movie
+                            ScraperModule.ProcessorModule = ProcessorModule
+                            ScraperModule.AssemblyName = tAssemblyItem.AssemblyName
+                            ScraperModule.AssemblyFileName = tAssemblyItem.Assembly.ManifestModule.Name
+                            externalScrapersModules_Trailer_Movie.Add(ScraperModule)
 
-                        logger.Trace(String.Concat("[ModulesManager] [LoadModules] Scraper Added: ", ScraperModule.AssemblyName, "_", ScraperModule.ContentType))
+                            logger.Trace(String.Concat("[ModulesManager] [LoadModules] Scraper Added: ", ScraperModule.AssemblyName, "_", ScraperModule.ContentType))
 
-                        ScraperModule.ProcessorModule.Init(ScraperModule.AssemblyName)
+                            ScraperModule.ProcessorModule.Init(ScraperModule.AssemblyName)
 
-                        For Each i As _XMLEmberModuleClass In Master.eSettings.EmberModules.Where(Function(f) f.AssemblyName = ScraperModule.AssemblyName AndAlso
+                            For Each i As _XMLEmberModuleClass In Master.eSettings.EmberModules.Where(Function(f) f.AssemblyName = ScraperModule.AssemblyName AndAlso
                                                                                                       f.ContentType = Enums.ContentType.Movie)
-                            ScraperModule.ProcessorModule.ScraperEnabled = i.ModuleEnabled
-                            ImageScraperAnyEnabled_Movie = ImageScraperAnyEnabled_Movie OrElse i.ModuleEnabled
-                            ScraperModule.ModuleOrder = i.ModuleOrder
-                            ImageScraperFound_Movie = True
-                        Next
-                        If Not ImageScraperFound_Movie Then
-                            ScraperModule.ModuleOrder = 999
+                                ScraperModule.ProcessorModule.ScraperEnabled = i.ModuleEnabled
+                                TrailerScraperAnyEnabled_Movie = TrailerScraperAnyEnabled_Movie OrElse i.ModuleEnabled
+                                ScraperModule.ModuleOrder = i.ModuleOrder
+                                TrailerScraperFound_Movie = True
+                            Next
+                            If Not TrailerScraperFound_Movie Then
+                                ScraperModule.ModuleOrder = 999
+                            End If
                         End If
-                    End If
 
-                    fType = fileType.GetInterface("ScraperModule_Trailer_Movie")
-                    If Not fType Is Nothing Then
-                        Dim ProcessorModule As Interfaces.ScraperModule_Trailer_Movie
-                        ProcessorModule = CType(Activator.CreateInstance(fileType), Interfaces.ScraperModule_Trailer_Movie)
+                        fType = fileType.GetInterface("ScraperModule_Theme_Movie")
+                        If Not fType Is Nothing Then
+                            Dim ProcessorModule As Interfaces.ScraperModule_Theme_Movie
+                            ProcessorModule = CType(Activator.CreateInstance(fileType), Interfaces.ScraperModule_Theme_Movie)
 
-                        Dim ScraperModule As New _externalScraperModuleClass_Trailer_Movie
-                        ScraperModule.ProcessorModule = ProcessorModule
-                        ScraperModule.AssemblyName = tAssemblyItem.AssemblyName
-                        ScraperModule.AssemblyFileName = tAssemblyItem.Assembly.ManifestModule.Name
-                        externalScrapersModules_Trailer_Movie.Add(ScraperModule)
+                            Dim ScraperModule As New _externalScraperModuleClass_Theme_Movie
+                            ScraperModule.ProcessorModule = ProcessorModule
+                            ScraperModule.AssemblyName = tAssemblyItem.AssemblyName
+                            ScraperModule.AssemblyFileName = tAssemblyItem.Assembly.ManifestModule.Name
+                            externalScrapersModules_Theme_Movie.Add(ScraperModule)
 
-                        logger.Trace(String.Concat("[ModulesManager] [LoadModules] Scraper Added: ", ScraperModule.AssemblyName, "_", ScraperModule.ContentType))
+                            logger.Trace(String.Concat("[ModulesManager] [LoadModules] Scraper Added: ", ScraperModule.AssemblyName, "_", ScraperModule.ContentType))
 
-                        ScraperModule.ProcessorModule.Init(ScraperModule.AssemblyName)
+                            ScraperModule.ProcessorModule.Init(ScraperModule.AssemblyName)
 
-                        For Each i As _XMLEmberModuleClass In Master.eSettings.EmberModules.Where(Function(f) f.AssemblyName = ScraperModule.AssemblyName AndAlso
-                                                                                                  f.ContentType = Enums.ContentType.Movie)
-                            ScraperModule.ProcessorModule.ScraperEnabled = i.ModuleEnabled
-                            TrailerScraperAnyEnabled_Movie = TrailerScraperAnyEnabled_Movie OrElse i.ModuleEnabled
-                            ScraperModule.ModuleOrder = i.ModuleOrder
-                            TrailerScraperFound_Movie = True
-                        Next
-                        If Not TrailerScraperFound_Movie Then
-                            ScraperModule.ModuleOrder = 999
+                            For Each i As _XMLEmberModuleClass In Master.eSettings.EmberModules.Where(Function(f) f.AssemblyName = ScraperModule.AssemblyName AndAlso
+                                                                                              f.ContentType = Enums.ContentType.Movie)
+                                ScraperModule.ProcessorModule.ScraperEnabled = i.ModuleEnabled
+                                ThemeScraperAnyEnabled_Movie = ThemeScraperAnyEnabled_Movie OrElse i.ModuleEnabled
+                                ScraperModule.ModuleOrder = i.ModuleOrder
+                                ThemeScraperFound_Movie = True
+                            Next
+                            If Not ThemeScraperFound_Movie Then
+                                ScraperModule.ModuleOrder = 999
+                            End If
                         End If
-                    End If
 
-                    fType = fileType.GetInterface("ScraperModule_Theme_Movie")
-                    If Not fType Is Nothing Then
-                        Dim ProcessorModule As Interfaces.ScraperModule_Theme_Movie
-                        ProcessorModule = CType(Activator.CreateInstance(fileType), Interfaces.ScraperModule_Theme_Movie)
+                        fType = fileType.GetInterface("ScraperModule_Data_MovieSet")
+                        If Not fType Is Nothing Then
+                            Dim ProcessorModule As Interfaces.ScraperModule_Data_MovieSet
+                            ProcessorModule = CType(Activator.CreateInstance(fileType), Interfaces.ScraperModule_Data_MovieSet)
 
-                        Dim ScraperModule As New _externalScraperModuleClass_Theme_Movie
-                        ScraperModule.ProcessorModule = ProcessorModule
-                        ScraperModule.AssemblyName = tAssemblyItem.AssemblyName
-                        ScraperModule.AssemblyFileName = tAssemblyItem.Assembly.ManifestModule.Name
-                        externalScrapersModules_Theme_Movie.Add(ScraperModule)
+                            Dim ScraperModule As New _externalScraperModuleClass_Data_MovieSet
+                            ScraperModule.ProcessorModule = ProcessorModule
+                            ScraperModule.AssemblyName = tAssemblyItem.AssemblyName
+                            ScraperModule.AssemblyFileName = tAssemblyItem.Assembly.ManifestModule.Name
+                            externalScrapersModules_Data_MovieSet.Add(ScraperModule)
 
-                        logger.Trace(String.Concat("[ModulesManager] [LoadModules] Scraper Added: ", ScraperModule.AssemblyName, "_", ScraperModule.ContentType))
+                            logger.Trace(String.Concat("[ModulesManager] [LoadModules] Scraper Added: ", ScraperModule.AssemblyName, "_", ScraperModule.ContentType))
 
-                        ScraperModule.ProcessorModule.Init(ScraperModule.AssemblyName)
+                            ScraperModule.ProcessorModule.Init(ScraperModule.AssemblyName)
 
-                        For Each i As _XMLEmberModuleClass In Master.eSettings.EmberModules.Where(Function(f) f.AssemblyName = ScraperModule.AssemblyName AndAlso
-                                                                                          f.ContentType = Enums.ContentType.Movie)
-                            ScraperModule.ProcessorModule.ScraperEnabled = i.ModuleEnabled
-                            ThemeScraperAnyEnabled_Movie = ThemeScraperAnyEnabled_Movie OrElse i.ModuleEnabled
-                            ScraperModule.ModuleOrder = i.ModuleOrder
-                            ThemeScraperFound_Movie = True
-                        Next
-                        If Not ThemeScraperFound_Movie Then
-                            ScraperModule.ModuleOrder = 999
+                            For Each i As _XMLEmberModuleClass In Master.eSettings.EmberModules.Where(Function(f) f.AssemblyName = ScraperModule.AssemblyName AndAlso
+                                                                                                          f.ContentType = Enums.ContentType.MovieSet)
+                                ScraperModule.ProcessorModule.ScraperEnabled = i.ModuleEnabled
+                                DataScraperAnyEnabled_MovieSet = DataScraperAnyEnabled_MovieSet OrElse i.ModuleEnabled
+                                ScraperModule.ModuleOrder = i.ModuleOrder
+                                DataScraperFound_MovieSet = True
+                            Next
+                            If Not DataScraperFound_MovieSet Then
+                                ScraperModule.ModuleOrder = 999
+                            End If
                         End If
-                    End If
 
-                    fType = fileType.GetInterface("ScraperModule_Data_MovieSet")
-                    If Not fType Is Nothing Then
-                        Dim ProcessorModule As Interfaces.ScraperModule_Data_MovieSet
-                        ProcessorModule = CType(Activator.CreateInstance(fileType), Interfaces.ScraperModule_Data_MovieSet)
+                        fType = fileType.GetInterface("ScraperModule_Image_MovieSet")
+                        If Not fType Is Nothing Then
+                            Dim ProcessorModule As Interfaces.ScraperModule_Image_MovieSet
+                            ProcessorModule = CType(Activator.CreateInstance(fileType), Interfaces.ScraperModule_Image_MovieSet)
 
-                        Dim ScraperModule As New _externalScraperModuleClass_Data_MovieSet
-                        ScraperModule.ProcessorModule = ProcessorModule
-                        ScraperModule.AssemblyName = tAssemblyItem.AssemblyName
-                        ScraperModule.AssemblyFileName = tAssemblyItem.Assembly.ManifestModule.Name
-                        externalScrapersModules_Data_MovieSet.Add(ScraperModule)
+                            Dim ScraperModule As New _externalScraperModuleClass_Image_MovieSet
+                            ScraperModule.ProcessorModule = ProcessorModule
+                            ScraperModule.AssemblyName = tAssemblyItem.AssemblyName
+                            ScraperModule.AssemblyFileName = tAssemblyItem.Assembly.ManifestModule.Name
+                            externalScrapersModules_Image_MovieSet.Add(ScraperModule)
 
-                        logger.Trace(String.Concat("[ModulesManager] [LoadModules] Scraper Added: ", ScraperModule.AssemblyName, "_", ScraperModule.ContentType))
+                            logger.Trace(String.Concat("[ModulesManager] [LoadModules] Scraper Added: ", ScraperModule.AssemblyName, "_", ScraperModule.ContentType))
 
-                        ScraperModule.ProcessorModule.Init(ScraperModule.AssemblyName)
+                            ScraperModule.ProcessorModule.Init(ScraperModule.AssemblyName)
 
-                        For Each i As _XMLEmberModuleClass In Master.eSettings.EmberModules.Where(Function(f) f.AssemblyName = ScraperModule.AssemblyName AndAlso
+                            For Each i As _XMLEmberModuleClass In Master.eSettings.EmberModules.Where(Function(f) f.AssemblyName = ScraperModule.AssemblyName AndAlso
                                                                                                       f.ContentType = Enums.ContentType.MovieSet)
-                            ScraperModule.ProcessorModule.ScraperEnabled = i.ModuleEnabled
-                            DataScraperAnyEnabled_MovieSet = DataScraperAnyEnabled_MovieSet OrElse i.ModuleEnabled
-                            ScraperModule.ModuleOrder = i.ModuleOrder
-                            DataScraperFound_MovieSet = True
-                        Next
-                        If Not DataScraperFound_MovieSet Then
-                            ScraperModule.ModuleOrder = 999
+                                ScraperModule.ProcessorModule.ScraperEnabled = i.ModuleEnabled
+                                ImageScraperAnyEnabled_MovieSet = ImageScraperAnyEnabled_MovieSet OrElse i.ModuleEnabled
+                                ScraperModule.ModuleOrder = i.ModuleOrder
+                                ImageScraperFound_MovieSet = True
+                            Next
+                            If Not ImageScraperFound_MovieSet Then
+                                ScraperModule.ModuleOrder = 999
+                            End If
                         End If
-                    End If
 
-                    fType = fileType.GetInterface("ScraperModule_Image_MovieSet")
-                    If Not fType Is Nothing Then
-                        Dim ProcessorModule As Interfaces.ScraperModule_Image_MovieSet
-                        ProcessorModule = CType(Activator.CreateInstance(fileType), Interfaces.ScraperModule_Image_MovieSet)
+                        fType = fileType.GetInterface("ScraperModule_Data_TV")
+                        If Not fType Is Nothing Then
+                            Dim ProcessorModule As Interfaces.ScraperModule_Data_TV
+                            ProcessorModule = CType(Activator.CreateInstance(fileType), Interfaces.ScraperModule_Data_TV)
 
-                        Dim ScraperModule As New _externalScraperModuleClass_Image_MovieSet
-                        ScraperModule.ProcessorModule = ProcessorModule
-                        ScraperModule.AssemblyName = tAssemblyItem.AssemblyName
-                        ScraperModule.AssemblyFileName = tAssemblyItem.Assembly.ManifestModule.Name
-                        externalScrapersModules_Image_MovieSet.Add(ScraperModule)
+                            Dim ScraperModule As New _externalScraperModuleClass_Data_TV
+                            ScraperModule.ProcessorModule = ProcessorModule
+                            ScraperModule.AssemblyName = tAssemblyItem.AssemblyName
+                            ScraperModule.AssemblyFileName = tAssemblyItem.Assembly.ManifestModule.Name
+                            externalScrapersModules_Data_TV.Add(ScraperModule)
 
-                        logger.Trace(String.Concat("[ModulesManager] [LoadModules] Scraper Added: ", ScraperModule.AssemblyName, "_", ScraperModule.ContentType))
+                            logger.Trace(String.Concat("[ModulesManager] [LoadModules] Scraper Added: ", ScraperModule.AssemblyName, "_", ScraperModule.ContentType))
 
-                        ScraperModule.ProcessorModule.Init(ScraperModule.AssemblyName)
+                            ScraperModule.ProcessorModule.Init(ScraperModule.AssemblyName)
 
-                        For Each i As _XMLEmberModuleClass In Master.eSettings.EmberModules.Where(Function(f) f.AssemblyName = ScraperModule.AssemblyName AndAlso
-                                                                                                  f.ContentType = Enums.ContentType.MovieSet)
-                            ScraperModule.ProcessorModule.ScraperEnabled = i.ModuleEnabled
-                            ImageScraperAnyEnabled_MovieSet = ImageScraperAnyEnabled_MovieSet OrElse i.ModuleEnabled
-                            ScraperModule.ModuleOrder = i.ModuleOrder
-                            ImageScraperFound_MovieSet = True
-                        Next
-                        If Not ImageScraperFound_MovieSet Then
-                            ScraperModule.ModuleOrder = 999
+                            For Each i As _XMLEmberModuleClass In Master.eSettings.EmberModules.Where(Function(f) f.AssemblyName = ScraperModule.AssemblyName AndAlso
+                                                                                                          f.ContentType = Enums.ContentType.TV)
+                                ScraperModule.ProcessorModule.ScraperEnabled = i.ModuleEnabled
+                                DataScraperAnyEnabled_TV = DataScraperAnyEnabled_TV OrElse i.ModuleEnabled
+                                ScraperModule.ModuleOrder = i.ModuleOrder
+                                DataScraperFound_TV = True
+                            Next
+                            If Not DataScraperFound_TV Then
+                                ScraperModule.ModuleOrder = 999
+                            End If
                         End If
-                    End If
 
-                    fType = fileType.GetInterface("ScraperModule_Data_TV")
-                    If Not fType Is Nothing Then
-                        Dim ProcessorModule As Interfaces.ScraperModule_Data_TV
-                        ProcessorModule = CType(Activator.CreateInstance(fileType), Interfaces.ScraperModule_Data_TV)
+                        fType = fileType.GetInterface("ScraperModule_Image_TV")
+                        If Not fType Is Nothing Then
+                            Dim ProcessorModule As Interfaces.ScraperModule_Image_TV
+                            ProcessorModule = CType(Activator.CreateInstance(fileType), Interfaces.ScraperModule_Image_TV)
 
-                        Dim ScraperModule As New _externalScraperModuleClass_Data_TV
-                        ScraperModule.ProcessorModule = ProcessorModule
-                        ScraperModule.AssemblyName = tAssemblyItem.AssemblyName
-                        ScraperModule.AssemblyFileName = tAssemblyItem.Assembly.ManifestModule.Name
-                        externalScrapersModules_Data_TV.Add(ScraperModule)
+                            Dim ScraperModule As New _externalScraperModuleClass_Image_TV
+                            ScraperModule.ProcessorModule = ProcessorModule
+                            ScraperModule.AssemblyName = tAssemblyItem.AssemblyName
+                            ScraperModule.AssemblyFileName = tAssemblyItem.Assembly.ManifestModule.Name
+                            externalScrapersModules_Image_TV.Add(ScraperModule)
 
-                        logger.Trace(String.Concat("[ModulesManager] [LoadModules] Scraper Added: ", ScraperModule.AssemblyName, "_", ScraperModule.ContentType))
+                            logger.Trace(String.Concat("[ModulesManager] [LoadModules] Scraper Added: ", ScraperModule.AssemblyName, "_", ScraperModule.ContentType))
 
-                        ScraperModule.ProcessorModule.Init(ScraperModule.AssemblyName)
+                            ScraperModule.ProcessorModule.Init(ScraperModule.AssemblyName)
 
-                        For Each i As _XMLEmberModuleClass In Master.eSettings.EmberModules.Where(Function(f) f.AssemblyName = ScraperModule.AssemblyName AndAlso
-                                                                                                      f.ContentType = Enums.ContentType.TV)
-                            ScraperModule.ProcessorModule.ScraperEnabled = i.ModuleEnabled
-                            DataScraperAnyEnabled_TV = DataScraperAnyEnabled_TV OrElse i.ModuleEnabled
-                            ScraperModule.ModuleOrder = i.ModuleOrder
-                            DataScraperFound_TV = True
-                        Next
-                        If Not DataScraperFound_TV Then
-                            ScraperModule.ModuleOrder = 999
+                            For Each i As _XMLEmberModuleClass In Master.eSettings.EmberModules.Where(Function(f) f.AssemblyName = ScraperModule.AssemblyName AndAlso
+                                                                                                          f.ContentType = Enums.ContentType.TV)
+                                ScraperModule.ProcessorModule.ScraperEnabled = i.ModuleEnabled
+                                ImageScraperAnyEnabled_TV = ImageScraperAnyEnabled_TV OrElse i.ModuleEnabled
+                                ScraperModule.ModuleOrder = i.ModuleOrder
+                                ImageScraperFound_TV = True
+                            Next
+                            If Not ImageScraperFound_TV Then
+                                ScraperModule.ModuleOrder = 999
+                            End If
                         End If
-                    End If
 
-                    fType = fileType.GetInterface("ScraperModule_Image_TV")
-                    If Not fType Is Nothing Then
-                        Dim ProcessorModule As Interfaces.ScraperModule_Image_TV
-                        ProcessorModule = CType(Activator.CreateInstance(fileType), Interfaces.ScraperModule_Image_TV)
+                        fType = fileType.GetInterface("ScraperModule_Theme_TV")
+                        If Not fType Is Nothing Then
+                            Dim ProcessorModule As Interfaces.ScraperModule_Theme_TV
+                            ProcessorModule = CType(Activator.CreateInstance(fileType), Interfaces.ScraperModule_Theme_TV)
 
-                        Dim ScraperModule As New _externalScraperModuleClass_Image_TV
-                        ScraperModule.ProcessorModule = ProcessorModule
-                        ScraperModule.AssemblyName = tAssemblyItem.AssemblyName
-                        ScraperModule.AssemblyFileName = tAssemblyItem.Assembly.ManifestModule.Name
-                        externalScrapersModules_Image_TV.Add(ScraperModule)
+                            Dim ScraperModule As New _externalScraperModuleClass_Theme_TV
+                            ScraperModule.ProcessorModule = ProcessorModule
+                            ScraperModule.AssemblyName = tAssemblyItem.AssemblyName
+                            ScraperModule.AssemblyFileName = tAssemblyItem.Assembly.ManifestModule.Name
+                            externalScrapersModules_Theme_TV.Add(ScraperModule)
 
-                        logger.Trace(String.Concat("[ModulesManager] [LoadModules] Scraper Added: ", ScraperModule.AssemblyName, "_", ScraperModule.ContentType))
+                            logger.Trace(String.Concat("[ModulesManager] [LoadModules] Scraper Added: ", ScraperModule.AssemblyName, "_", ScraperModule.ContentType))
 
-                        ScraperModule.ProcessorModule.Init(ScraperModule.AssemblyName)
+                            ScraperModule.ProcessorModule.Init(ScraperModule.AssemblyName)
 
-                        For Each i As _XMLEmberModuleClass In Master.eSettings.EmberModules.Where(Function(f) f.AssemblyName = ScraperModule.AssemblyName AndAlso
-                                                                                                      f.ContentType = Enums.ContentType.TV)
-                            ScraperModule.ProcessorModule.ScraperEnabled = i.ModuleEnabled
-                            ImageScraperAnyEnabled_TV = ImageScraperAnyEnabled_TV OrElse i.ModuleEnabled
-                            ScraperModule.ModuleOrder = i.ModuleOrder
-                            ImageScraperFound_TV = True
-                        Next
-                        If Not ImageScraperFound_TV Then
-                            ScraperModule.ModuleOrder = 999
+                            For Each i As _XMLEmberModuleClass In Master.eSettings.EmberModules.Where(Function(f) f.AssemblyName = ScraperModule.AssemblyName)
+                                ScraperModule.ProcessorModule.ScraperEnabled = i.ModuleEnabled
+                                ThemeScraperAnyEnabled_TV = ThemeScraperAnyEnabled_TV OrElse i.ModuleEnabled
+                                ScraperModule.ModuleOrder = i.ModuleOrder
+                                ThemeScraperFound_TV = True
+                            Next
+                            If Not ThemeScraperFound_TV Then
+                                ScraperModule.ModuleOrder = 999
+                            End If
                         End If
-                    End If
-
-                    fType = fileType.GetInterface("ScraperModule_Theme_TV")
-                    If Not fType Is Nothing Then
-                        Dim ProcessorModule As Interfaces.ScraperModule_Theme_TV
-                        ProcessorModule = CType(Activator.CreateInstance(fileType), Interfaces.ScraperModule_Theme_TV)
-
-                        Dim ScraperModule As New _externalScraperModuleClass_Theme_TV
-                        ScraperModule.ProcessorModule = ProcessorModule
-                        ScraperModule.AssemblyName = tAssemblyItem.AssemblyName
-                        ScraperModule.AssemblyFileName = tAssemblyItem.Assembly.ManifestModule.Name
-                        externalScrapersModules_Theme_TV.Add(ScraperModule)
-
-                        logger.Trace(String.Concat("[ModulesManager] [LoadModules] Scraper Added: ", ScraperModule.AssemblyName, "_", ScraperModule.ContentType))
-
-                        ScraperModule.ProcessorModule.Init(ScraperModule.AssemblyName)
-
-                        For Each i As _XMLEmberModuleClass In Master.eSettings.EmberModules.Where(Function(f) f.AssemblyName = ScraperModule.AssemblyName)
-                            ScraperModule.ProcessorModule.ScraperEnabled = i.ModuleEnabled
-                            ThemeScraperAnyEnabled_TV = ThemeScraperAnyEnabled_TV OrElse i.ModuleEnabled
-                            ScraperModule.ModuleOrder = i.ModuleOrder
-                            ThemeScraperFound_TV = True
-                        Next
-                        If Not ThemeScraperFound_TV Then
-                            ScraperModule.ModuleOrder = 999
-                        End If
-                    End If
+                    Catch ex As Exception
+                        AddFailedModule(tAssemblyItem.AssemblyName, ex)
+                        RemoveModule(fileType)
+                    End Try
                 Next
             Next
 
@@ -941,6 +986,9 @@ Public Class ModulesManager
             t.ContentType = _externalScraperModule.ContentType
             tmpForXML.Add(t)
         Next
+        'a module that could not be loaded this time keeps its settings
+        tmpForXML.AddRange(Master.eSettings.EmberModules.Where(Function(item) FailedModules.Contains(item.AssemblyName, StringComparer.OrdinalIgnoreCase) AndAlso
+                                                                   Not tmpForXML.Any(Function(f) f.AssemblyName = item.AssemblyName AndAlso f.ContentType = item.ContentType)).ToList())
         Master.eSettings.EmberModules = tmpForXML
         Master.eSettings.Save()
     End Sub

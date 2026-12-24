@@ -3849,6 +3849,7 @@ Namespace MediaContainers
             If artwork.LoadAndCache(dbElement.ContentType, True) Then
                 Dim writeFailed As Boolean
                 Dim savedPath = write(writeFailed)
+                If writeFailed Then ArtworkProblems.Add(dbElement, artType)
                 If writeFailed AndAlso String.IsNullOrEmpty(savedPath) AndAlso existingID <> -1 Then
                     savedPath = Master.DB.Get_ArtForItem(existingID, mediaType, artType)
                 End If
@@ -3861,7 +3862,10 @@ Namespace MediaContainers
                 Return New Image
             End If
 
-            If artwork.SourceIsUnavailable Then CacheLogger.Warn("[Artwork] Selected {0} {1} could not be loaded, existing artwork is kept.", mediaType, artType)
+            If artwork.SourceIsUnavailable Then
+                CacheLogger.Warn("[Artwork] Selected {0} {1} could not be loaded, existing artwork is kept.", mediaType, artType)
+                ArtworkProblems.Add(dbElement, artType)
+            End If
             If existingID = -1 Then Return New Image
             Return New Image With {.LocalFilePath = ConfirmedFiles.RetainedPath(Master.DB.Get_ArtForItem(existingID, mediaType, artType))}
         End Function

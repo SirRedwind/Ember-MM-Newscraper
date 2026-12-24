@@ -85,6 +85,13 @@ static class ArtworkSourceFailure
             return Convert.ToString(command.ExecuteScalar());
     }
 
+    // Images reported to the user since the last call
+    static string[] Problems()
+    {
+        var type = typeof(Master).Assembly.GetType("EmberAPI.ArtworkProblems");
+        return type == null ? new[] { "(not reported)" } : ((System.Collections.Generic.List<string>)type.GetMethod("TakeAll").Invoke(null, null)).ToArray();
+    }
+
     static void MovieArtwork()
     {
         var movie = Movie("movie-artwork");
@@ -94,11 +101,13 @@ static class ArtworkSourceFailure
         movie.ImagesContainer = Main(() => Local(blue));
         Save(movie);
         Check(intact(), "movie: initial artwork saved");
+        Check(Problems().Length == 0, "movie: nothing to report after a successful save");
         foreach (bool force in new[] { false, true })
         {
             movie.ImagesContainer = Main(() => Dead("new.jpg"));
             Save(movie, force);
             Check(intact(), "movie: failed downloads keep all artwork and references" + (force ? " (forced cleanup)" : ""));
+            Check(Problems().OrderBy(p => p).SequenceEqual(MovieTypes.Select(t => "movie-artwork: " + t).OrderBy(p => p)), "movie: every failed image is reported once" + (force ? " (forced cleanup)" : ""));
             Check(movie.ImagesContainer.Poster.LocalFilePath == paths.Last(), "movie: kept poster is still selected" + (force ? " (forced cleanup)" : ""));
         }
         movie.ImagesContainer = Main(() => Local(green));

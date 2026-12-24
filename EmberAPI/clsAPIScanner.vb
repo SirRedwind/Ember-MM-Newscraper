@@ -38,6 +38,7 @@ Public Class Scanner
     Private _mediaInfoOperationContext As MediaInfoOperationContext
     Private ReadOnly _unreachablePaths As New List(Of String)
     Private _cleaningProblem As String = String.Empty
+    Private ReadOnly _unrecognizedEpisodes As New List(Of String)
 
 #End Region 'Fields
 
@@ -783,7 +784,13 @@ Public Class Scanner
 
         GetFolderContents_TVEpisode(DBTVEpisode)
 
-        For Each sEpisode As EpisodeItem In RegexGetTVEpisode(DBTVEpisode.Filename, DBTVEpisode.ShowID)
+        Dim recognizedEpisodes As List(Of EpisodeItem) = RegexGetTVEpisode(DBTVEpisode.Filename, DBTVEpisode.ShowID)
+        If isNew AndAlso recognizedEpisodes.Count = 0 Then
+            logger.Warn(String.Format("[Scanner] ""{0}"" has not been added, its name has no season and episode number", DBTVEpisode.Filename))
+            _unrecognizedEpisodes.Add(DBTVEpisode.Filename)
+        End If
+
+        For Each sEpisode As EpisodeItem In recognizedEpisodes
             Dim ToNfo As Boolean = False
 
             'It's a clone needed to prevent overwriting information of MultiEpisodes
@@ -1506,6 +1513,23 @@ Public Class Scanner
     End Sub
 
     ''' <summary>
+    ''' These files are found again with every scan, so each of them is reported only once
+    ''' </summary>
+    ''' <returns>Folders with their number of files that have not been reported before</returns>
+    Private Function GetNewUnrecognizedEpisodes() As List(Of String)
+        If _unrecognizedEpisodes.Count = 0 Then Return New List(Of String)
+        Dim reportedFile As String = Path.Combine(Master.SettingsPath, "EpisodesWithoutNumber.txt")
+        Dim newFiles As List(Of String) = _unrecognizedEpisodes
+        Try
+            If File.Exists(reportedFile) Then newFiles = _unrecognizedEpisodes.Except(File.ReadAllLines(reportedFile), StringComparer.OrdinalIgnoreCase).ToList
+            File.AppendAllLines(reportedFile, newFiles)
+        Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
+            logger.Error(ex, "[Scanner] The list of reported episode files could not be used")
+        End Try
+        Return newFiles.GroupBy(Function(f) Path.GetDirectoryName(f), StringComparer.OrdinalIgnoreCase).Select(Function(g) String.Format("{0} ({1})", g.Key, g.Count)).ToList
+    End Function
+
+    ''' <summary>
     ''' Remember a path that could not be read, it is shown to the user after the scan
     ''' </summary>
     Private Sub AddUnreachablePath(ByVal path As String, ByVal ex As Exception)
@@ -1656,6 +1680,7 @@ Public Class Scanner
         _mediaInfoOperationContext = New MediaInfoOperationContext
         _unreachablePaths.Clear()
         _cleaningProblem = String.Empty
+        _unrecognizedEpisodes.Clear()
         bwPrelim = New System.ComponentModel.BackgroundWorker With {
             .WorkerReportsProgress = True,
             .WorkerSupportsCancellation = True
@@ -1961,6 +1986,10 @@ Public Class Scanner
             RaiseEvent ProgressUpdate(New ProgressValue With {.EventType = Enums.ScannerEventType.ScannerEnded})
             If Not String.IsNullOrEmpty(_cleaningProblem) Then
                 RaiseEvent ProgressUpdate(New ProgressValue With {.EventType = Enums.ScannerEventType.DatabaseNotCleaned, .Message = _cleaningProblem})
+            End If
+            Dim unrecognizedFolders = GetNewUnrecognizedEpisodes()
+            If unrecognizedFolders.Count > 0 Then
+                RaiseEvent ProgressUpdate(New ProgressValue With {.EventType = Enums.ScannerEventType.EpisodesNotRecognized, .Message = String.Join(Environment.NewLine, unrecognizedFolders)})
             End If
             If _unreachablePaths.Count > 0 Then
                 RaiseEvent ProgressUpdate(New ProgressValue With {.EventType = Enums.ScannerEventType.FoldersUnreachable, .Message = String.Join(Environment.NewLine, _unreachablePaths)})

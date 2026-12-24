@@ -35,6 +35,8 @@ Public Class frmMain
     Friend WithEvents bwCheckVersion As New ComponentModel.BackgroundWorker
     Friend WithEvents bwCleanDB As New ComponentModel.BackgroundWorker
     Private mnuMainToolsRestoreDB As ToolStripMenuItem
+    Private _changeEpisodeIsRunning As Boolean
+    Private WithEvents tmrArtworkProblems As New Timer With {.Interval = 2000}
     Friend WithEvents bwDownloadPic As New ComponentModel.BackgroundWorker
     Friend WithEvents bwDownloadGuestStarPic As New ComponentModel.BackgroundWorker
     Friend WithEvents bwLoadImages_Movie As New ComponentModel.BackgroundWorker
@@ -268,6 +270,11 @@ Public Class frmMain
             e.Cancel = True
             _tvShowExitRequested = True
             SetStatus("Ember will close after the TV show save finishes.")
+            Return
+        End If
+        If _changeEpisodeIsRunning Then
+            e.Cancel = True
+            SetStatus(Master.eLang.GetString(99999, "Ember is still working on Change Episode. Try again when it has finished."))
             Return
         End If
         If bwTVScraper.IsBusy Then
@@ -704,8 +711,38 @@ Public Class frmMain
             BringToFront()
             Activate()
             cmnuTray.Enabled = True
-            If Not Master.isCL Then Database_ShowBackupResult()
+            If Not Master.isCL Then
+                Database_ShowBackupResult()
+                If ModulesManager.Instance.FailedModules.Count > 0 Then
+                    MessageBox.Show(String.Concat(Master.eLang.GetString(99999, "These modules could not be loaded. Everything else works."), Environment.NewLine, Environment.NewLine,
+                                                  JoinForMessage(ModulesManager.Instance.FailedModules), Environment.NewLine, Environment.NewLine,
+                                                  Master.eLang.GetString(99999, "Copy the complete Ember version again, then restart Ember. The log has the details.")),
+                                    Master.eLang.GetString(99999, "Modules Not Loaded"), MessageBoxButtons.OK, MessageBoxIcon.Warning)
+                End If
+                tmrArtworkProblems.Start()
+            End If
         End If
+    End Sub
+
+    Private Shared Function JoinForMessage(ByVal lines As IEnumerable(Of String)) As String
+        Const limit As Integer = 15
+        Dim text As String = String.Join(Environment.NewLine, lines.Take(limit))
+        Return If(lines.Count > limit, String.Concat(text, Environment.NewLine, String.Format(Master.eLang.GetString(99999, "... and {0} more"), lines.Count - limit)), text)
+    End Function
+
+    ''' <summary>
+    ''' Images are saved by many windows and background tasks, so the summary waits until all of them have finished
+    ''' </summary>
+    Private Sub tmrArtworkProblems_Tick(ByVal sender As Object, ByVal e As EventArgs) Handles tmrArtworkProblems.Tick
+        If Not CanFocus OrElse _changeEpisodeIsRunning OrElse _tvShowSaveOperation IsNot Nothing OrElse fScanner.IsBusy OrElse bwCleanDB.IsBusy OrElse bwMovieScraper.IsBusy OrElse
+            bwMovieSetScraper.IsBusy OrElse bwTVScraper.IsBusy OrElse bwTVSeasonScraper.IsBusy OrElse bwTVEpisodeScraper.IsBusy OrElse
+            bwReload_Movies.IsBusy OrElse bwReload_MovieSets.IsBusy OrElse bwReload_TVShows.IsBusy OrElse bwRewriteContent.IsBusy Then Return
+        Dim problems = ArtworkProblems.TakeAll()
+        If problems.Count = 0 Then Return
+        MessageBox.Show(String.Concat(Master.eLang.GetString(99999, "Some new images could not be downloaded or saved. Images you already had were kept."), Environment.NewLine, Environment.NewLine,
+                                      JoinForMessage(problems), Environment.NewLine, Environment.NewLine,
+                                      Master.eLang.GetString(99999, "Scrape these items again later.")),
+                        Master.eLang.GetString(99999, "Images Not Updated"), MessageBoxButtons.OK, MessageBoxIcon.Warning)
     End Sub
     ''' <summary>
     ''' Setup the default/initial text for the GUI's controls. 
@@ -2705,39 +2742,51 @@ Public Class frmMain
         FileUtils.Delete.Cache_Show(idList, False, True)
     End Sub
 
-    Private Sub cmnuEpisodeChange_Click(ByVal sender As Object, ByVal e As EventArgs) Handles cmnuEpisodeChange.Click
+    Private Async Sub cmnuEpisodeChange_Click(ByVal sender As Object, ByVal e As EventArgs) Handles cmnuEpisodeChange.Click
         Dim indX As Integer = dgvTVEpisodes.SelectedRows(0).Index
         Dim ID As Long = Convert.ToInt64(dgvTVEpisodes.Item("idEpisode", indX).Value)
         Dim ShowID As Long = Convert.ToInt64(dgvTVEpisodes.Item("idShow", indX).Value)
 
         SetControlsEnabled(False, True)
+        _changeEpisodeIsRunning = True
+        SetStatus(Master.eLang.GetString(99999, "Loading the episode list..."))
+        tspbLoading.Style = ProgressBarStyle.Marquee
+        tspbLoading.Visible = True
 
-        Dim tmpEpisode As Database.DBElement = Master.DB.Load_TVEpisode(ID, True)
-        Dim tmpShow As Database.DBElement = Master.DB.Load_TVShow(ShowID, False, False)
+        Try
+            Dim tmpEpisode As Database.DBElement = Master.DB.Load_TVEpisode(ID, True)
+            Dim tmpShow As Database.DBElement = Master.DB.Load_TVShow(ShowID, False, False)
 
-        Dim ScrapeModifiers As New Structures.ScrapeModifiers
-        Functions.SetScrapeModifiers(ScrapeModifiers, Enums.ModifierType.MainNFO, True)
-        Functions.SetScrapeModifiers(ScrapeModifiers, Enums.ModifierType.withEpisodes, True)
+            Dim ScrapeModifiers As New Structures.ScrapeModifiers
+            Functions.SetScrapeModifiers(ScrapeModifiers, Enums.ModifierType.MainNFO, True)
+            Functions.SetScrapeModifiers(ScrapeModifiers, Enums.ModifierType.withEpisodes, True)
 
-        If ModulesManager.Instance.ScrapeData_TVShow(tmpShow, ScrapeModifiers, Enums.ScrapeType.SingleScrape, Master.DefaultOptions_TV, True) Then
-            If tmpShow.Episodes.Count > 0 Then
-                Dim dlgChangeEp As New dlgTVChangeEp(tmpShow)
-                If dlgChangeEp.ShowDialog = DialogResult.OK Then
-                    If dlgChangeEp.Result.Count > 0 Then
-                        If Master.eSettings.TVScraperMetaDataScan Then
-                            MediaInfo.UpdateTVMediaInfo(tmpEpisode)
+            If Await Threading.Tasks.Task.Run(Function() ModulesManager.Instance.ScrapeData_TVShow(tmpShow, ScrapeModifiers, Enums.ScrapeType.SingleScrape, Master.DefaultOptions_TV, True)) Then
+                If tmpShow.Episodes.Count > 0 Then
+                    Dim dlgChangeEp As New dlgTVChangeEp(tmpShow)
+                    If dlgChangeEp.ShowDialog = DialogResult.OK Then
+                        If dlgChangeEp.Result.Count > 0 Then
+                            If Master.eSettings.TVScraperMetaDataScan Then
+                                Await Threading.Tasks.Task.Run(Sub() MediaInfo.UpdateTVMediaInfo(tmpEpisode))
+                            End If
+                            Master.DB.Change_TVEpisode(tmpEpisode, dlgChangeEp.Result, False)
                         End If
-                        Master.DB.Change_TVEpisode(tmpEpisode, dlgChangeEp.Result, False)
                     End If
+                Else
+                    MessageBox.Show(Master.eLang.GetString(943, "There are no known episodes for this show. Scrape the show, season, or episode and try again."), Master.eLang.GetString(944, "No Known Episodes"), MessageBoxButtons.OK, MessageBoxIcon.Information)
                 End If
-            Else
-                MessageBox.Show(Master.eLang.GetString(943, "There are no known episodes for this show. Scrape the show, season, or episode and try again."), Master.eLang.GetString(944, "No Known Episodes"), MessageBoxButtons.OK, MessageBoxIcon.Information)
             End If
-        End If
 
-        DataGridView_Row_Update_TVShow(ShowID, True)
-
-        SetControlsEnabled(True)
+            DataGridView_Row_Update_TVShow(ShowID, True)
+        Catch ex As Exception
+            logger.Error(ex, "cmnuEpisodeChange_Click")
+            MessageBox.Show(String.Concat(Master.eLang.GetString(99999, "The episode was not changed."), Environment.NewLine, Environment.NewLine, ex.Message), Master.eLang.GetString(772, "Change Episode"), MessageBoxButtons.OK, MessageBoxIcon.Warning)
+        Finally
+            _changeEpisodeIsRunning = False
+            SetStatus(String.Empty)
+            tspbLoading.Visible = False
+            SetControlsEnabled(True)
+        End Try
     End Sub
 
     Private Sub cmnuShowGetMissingEpisodes_Click(ByVal sender As Object, ByVal e As EventArgs) Handles cmnuShowGetMissingEpisodes.Click
@@ -14847,6 +14896,13 @@ Public Class frmMain
                 SetStatus(String.Concat(String.Concat(Master.eLang.GetString(1131, "Scanning Source"), ":"), " ", eProgressValue.Message))
             Case Enums.ScannerEventType.DatabaseNotCleaned
                 If Not Master.isCL Then Database_ShowNotCleaned(eProgressValue.Message)
+            Case Enums.ScannerEventType.EpisodesNotRecognized
+                If Not Master.isCL Then
+                    MessageBox.Show(String.Concat(Master.eLang.GetString(99999, "These folders have TV files that were not added, because their names have no season and episode number:"), Environment.NewLine, Environment.NewLine,
+                                                  JoinForMessage(eProgressValue.Message.Split({Environment.NewLine}, StringSplitOptions.None)), Environment.NewLine, Environment.NewLine,
+                                                  Master.eLang.GetString(99999, "Add the number to the file names, for example S01E01, then update the library again. Ember tells you only once about each file.")),
+                                    Master.eLang.GetString(99999, "TV Files Not Added"), MessageBoxButtons.OK, MessageBoxIcon.Information)
+                End If
             Case Enums.ScannerEventType.FoldersUnreachable
                 If Not Master.isCL Then
                     MessageBox.Show(String.Concat(Master.eLang.GetString(99999, "These folders could not be read. Nothing from them has been changed or removed in Ember."), Environment.NewLine, Environment.NewLine,
@@ -19584,6 +19640,7 @@ Public Class frmMain
 
             'MainTabs
             MainTab_SetTabs()
+            currMainTabTag = MainTab_GetCurrentTag()
 
             'not technically a menu, but it's a good place to put it
             If reloadFilters Then

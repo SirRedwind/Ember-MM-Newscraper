@@ -24,6 +24,8 @@ Public Class dlgTagManager
 
 #Region "Fields"
 
+    Shared ReadOnly Logger As NLog.Logger = NLog.LogManager.GetCurrentClassLogger()
+
     Private _currTagState As TagState = Nothing
     Private _toProceed_Movies As New List(Of Database.DBElement)
     Private _toProceed_TVShows As New List(Of Database.DBElement)
@@ -87,6 +89,12 @@ Public Class dlgTagManager
     Private Sub bwProcessTags_Completed(ByVal sender As Object, ByVal e As System.ComponentModel.RunWorkerCompletedEventArgs) Handles bwProcessTags.RunWorkerCompleted
         tspbStatus.Visible = False
         tsslStatus.Visible = False
+        If e.Error IsNot Nothing Then
+            Logger.Error(e.Error, "bwProcessTags")
+            MessageBox.Show(String.Concat(Master.eLang.GetString(99999, "The tags could not be saved."), Environment.NewLine, Environment.NewLine, e.Error.Message), Master.eLang.GetString(243, "Tags"), MessageBoxButtons.OK, MessageBoxIcon.Warning)
+            DialogResult = DialogResult.Cancel
+            Return
+        End If
         MessageBox.Show(String.Format("{0} item(s) changed", _toProceed_Movies.Count + _toProceed_TVShows.Count), Master.eLang.GetString(362, "Done"), MessageBoxButtons.OK, MessageBoxIcon.Information)
         DialogResult = DialogResult.OK
     End Sub
@@ -126,7 +134,7 @@ Public Class dlgTagManager
                     _toProceed_Movies.Add(dbelement)
                 End If
                 If Not String.IsNullOrEmpty(removeTag) Then dbelement.Movie.Tags.Remove(removeTag)
-                If Not String.IsNullOrEmpty(addTag) Then dbelement.Movie.Tags.Add(addTag)
+                If Not String.IsNullOrEmpty(addTag) AndAlso Not dbelement.Movie.Tags.Contains(addTag) Then dbelement.Movie.Tags.Add(addTag)
             Case Enums.ContentType.TVShow
                 Dim dbelement = _toProceed_TVShows.FirstOrDefault(Function(f) f.ID = id)
                 If dbelement Is Nothing Then
@@ -134,7 +142,7 @@ Public Class dlgTagManager
                     _toProceed_TVShows.Add(dbelement)
                 End If
                 If Not String.IsNullOrEmpty(removeTag) Then dbelement.TVShow.Tags.Remove(removeTag)
-                If Not String.IsNullOrEmpty(addTag) Then dbelement.TVShow.Tags.Add(addTag)
+                If Not String.IsNullOrEmpty(addTag) AndAlso Not dbelement.TVShow.Tags.Contains(addTag) Then dbelement.TVShow.Tags.Add(addTag)
         End Select
     End Sub
 
@@ -360,38 +368,23 @@ Public Class dlgTagManager
             Change_Tag(tvshowIds, Enums.ContentType.TVShow, mTag.Name, String.Empty)
             processCount += 1
         Next
-        '2. proceed all renamed tags (except removed tags)
-        For Each mTag In _tagList.Where(Function(f) f.IsModified AndAlso Not f.ToDelete)
+        '2. proceed all other tags. The items with an unchanged state only have to be changed if the tag has been renamed
+        For Each mTag In _tagList.Where(Function(f) Not f.ToDelete AndAlso f.NewNameSpecified)
             'report progress to BackgroundWorker
             bwProcessTags.ReportProgress(processCount, mTag.NewName)
-            'movies
-            Dim movieIds = From row In mTag.Movies.Rows Select Convert.ToInt64(DirectCast(row, DataRow).Item(0))
-            Change_Tag(movieIds, Enums.ContentType.Movie, mTag.Name, mTag.NewName)
-            'tvshows
-            Dim tvshowIds = From row In mTag.TVShows.Rows Select Convert.ToInt64(DirectCast(row, DataRow).Item(0))
-            Change_Tag(tvshowIds, Enums.ContentType.TVShow, mTag.Name, mTag.NewName)
-            'report progress to BackgroundWorker
-            processCount += 1
-        Next
-        '3. process all other tags (except modified and removed tags)
-        For Each mTag In _tagList.Where(Function(f) Not f.IsModified AndAlso Not f.ToDelete)
-            'report progress to BackgroundWorker
-            bwProcessTags.ReportProgress(processCount, mTag.NewName)
-            'movies where the tag has to be removed
-            Dim movieIds = From row In mTag.Movies.Rows Where DirectCast(row, DataRow).Item("State").ToString = "ToRemove" Select Convert.ToInt64(DirectCast(row, DataRow).Item(0))
-            Change_Tag(movieIds, Enums.ContentType.Movie, mTag.Name, String.Empty)
-            'movies where this tag is newly added
-            movieIds = From row In mTag.Movies.Rows Where Not DirectCast(row, DataRow).Item("State").ToString = "Unchanged" Select Convert.ToInt64(DirectCast(row, DataRow).Item(0))
-            Change_Tag(movieIds, Enums.ContentType.Movie, String.Empty, mTag.NewName)
-            'tvshows where the tag has to be removed
-            Dim tvshowIds = From row In mTag.TVShows.Rows Where DirectCast(row, DataRow).Item("State").ToString = "ToRemove" Select Convert.ToInt64(DirectCast(row, DataRow).Item(0))
-            Change_Tag(tvshowIds, Enums.ContentType.TVShow, mTag.Name, String.Empty)
-            'tvshows where this tag is newly added
-            tvshowIds = From row In mTag.TVShows.Rows Where Not DirectCast(row, DataRow).Item("State").ToString = "Unchanged" Select Convert.ToInt64(DirectCast(row, DataRow).Item(0))
-            Change_Tag(tvshowIds, Enums.ContentType.TVShow, String.Empty, mTag.NewName)
+            For Each contentType In {Enums.ContentType.Movie, Enums.ContentType.TVShow}
+                Dim table = If(contentType = Enums.ContentType.Movie, mTag.Movies, mTag.TVShows)
+                Change_Tag(GetIds(table, "ToRemove"), contentType, mTag.Name, String.Empty)
+                Change_Tag(GetIds(table, "New"), contentType, String.Empty, mTag.NewName)
+                If mTag.IsModified Then Change_Tag(GetIds(table, "Unchanged"), contentType, mTag.Name, mTag.NewName)
+            Next
             processCount += 1
         Next
     End Sub
+
+    Private Shared Function GetIds(ByVal table As DataTable, ByVal state As String) As List(Of Long)
+        Return table.Rows.Cast(Of DataRow).Where(Function(row) row.Item("State").ToString = state).Select(Function(row) Convert.ToInt64(row.Item("id"))).ToList
+    End Function
 
     Private Sub SaveToDatabase()
         Using SQLTransaction As SQLite.SQLiteTransaction = Master.DB.MyVideosDBConn.BeginTransaction()
@@ -411,6 +404,15 @@ Public Class dlgTagManager
                 Master.DB.Save_TVShow(entry, True, True, False, False)
                 processCount += 1
             Next
+            'a deleted or renamed tag would stay in the list without any item
+            Using command As SQLite.SQLiteCommand = Master.DB.MyVideosDBConn.CreateCommand()
+                command.CommandText = "DELETE FROM tag WHERE idTag = ? AND NOT EXISTS (SELECT 1 FROM taglinks WHERE taglinks.idTag = tag.idTag);"
+                Dim parID As SQLite.SQLiteParameter = command.Parameters.Add("parID", DbType.Int64)
+                For Each mTag In _tagList.Where(Function(f) Not f.IsNew AndAlso (f.ToDelete OrElse (f.IsModified AndAlso f.NewNameSpecified)))
+                    parID.Value = mTag.Id
+                    command.ExecuteNonQuery()
+                Next
+            End Using
             SQLTransaction.Commit()
         End Using
     End Sub
