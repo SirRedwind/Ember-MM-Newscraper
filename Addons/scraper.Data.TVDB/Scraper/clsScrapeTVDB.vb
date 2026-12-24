@@ -31,6 +31,16 @@ Namespace TVDBs
 
         Public ReadOnly Property Matches() As New List(Of MediaContainers.TVShow)
 
+        ''' <summary>
+        ''' The first show that was found, or Nothing if that show has no TVDB ID. A lower match must not take its place unasked.
+        ''' </summary>
+        Public Property BestMatch() As MediaContainers.TVShow
+
+        ''' <summary>
+        ''' True if exactly one show was found, including shows without a TVDB ID
+        ''' </summary>
+        Public Property IsSingle() As Boolean
+
 #End Region 'Properties
 
     End Class
@@ -107,7 +117,7 @@ Namespace TVDBs
 
             Select Case iType
                 Case Enums.ScrapeType.AllAsk, Enums.ScrapeType.FilterAsk, Enums.ScrapeType.MarkedAsk, Enums.ScrapeType.MissingAsk, Enums.ScrapeType.NewAsk, Enums.ScrapeType.SelectedAsk, Enums.ScrapeType.SingleField
-                    If r.Matches.Count = 1 Then
+                    If r.IsSingle Then
                         Return GetTVShowInfo(r.Matches.Item(0).UniqueIDs.TVDbId.ToString, ScrapeModifiers, FilteredOptions, False)
                     Else
                         Using dlgSearch As New dlgTVDBSearchResults(_SpecialSettings, Me)
@@ -120,13 +130,13 @@ Namespace TVDBs
                     End If
 
                 Case Enums.ScrapeType.AllSkip, Enums.ScrapeType.FilterSkip, Enums.ScrapeType.MarkedSkip, Enums.ScrapeType.MissingSkip, Enums.ScrapeType.NewSkip, Enums.ScrapeType.SelectedSkip
-                    If r.Matches.Count = 1 Then
+                    If r.IsSingle Then
                         Return GetTVShowInfo(r.Matches.Item(0).UniqueIDs.TVDbId.ToString, ScrapeModifiers, FilteredOptions, False)
                     End If
 
                 Case Enums.ScrapeType.AllAuto, Enums.ScrapeType.FilterAuto, Enums.ScrapeType.MarkedAuto, Enums.ScrapeType.MissingAuto, Enums.ScrapeType.NewAuto, Enums.ScrapeType.SelectedAuto, Enums.ScrapeType.SingleScrape
-                    If r.Matches.Count > 0 Then
-                        Return GetTVShowInfo(r.Matches.Item(0).UniqueIDs.TVDbId.ToString, ScrapeModifiers, FilteredOptions, False)
+                    If r.BestMatch IsNot Nothing Then
+                        Return GetTVShowInfo(r.BestMatch.UniqueIDs.TVDbId.ToString, ScrapeModifiers, FilteredOptions, False)
                     End If
             End Select
 
@@ -134,34 +144,7 @@ Namespace TVDBs
         End Function
 
         Private Function SearchTVShowByName(ByVal sShow As String) As SearchResults
-            If String.IsNullOrEmpty(sShow) Then Return New SearchResults
-            Dim R As New SearchResults
-            Dim Shows As List(Of TVDB.Model.Series)
-
-            Shows = _TVDBApi.GetSeriesByName(sShow, _SpecialSettings.Language, _TVDBMirror).Result
-            If Shows Is Nothing Then
-                Return Nothing
-            End If
-
-            If Shows.Count > 0 Then
-                Dim strTitle As String = String.Empty
-                Dim strPremiered As String = String.Empty
-                For Each aShow In Shows
-                    If aShow.Name IsNot Nothing AndAlso Not String.IsNullOrEmpty(aShow.Name) Then
-                        strTitle = aShow.Name
-                        If Not String.IsNullOrEmpty(aShow.FirstAired.ToString) Then
-                            strPremiered = aShow.FirstAired.Year.ToString
-                        End If
-                        R.Matches.Add(New MediaContainers.TVShow With {
-                                      .Premiered = strPremiered,
-                                      .Title = strTitle,
-                                      .UniqueIDs = New MediaContainers.UniqueidContainer(Enums.ContentType.TVShow) With {.TVDbId = aShow.Id}
-                                      })
-                    End If
-                Next
-            End If
-
-            Return R
+            Return TvShowSearch.Find(sShow, _SpecialSettings.Language, AddressOf GetTVDBbyIMDB)
         End Function
         Private Function GetFullSeriesById(ByVal tvdbID As Integer, Optional overwriteLanguage As String = "", Optional token As CancellationToken = Nothing) As Task(Of TVDBSeriesArchive)
             Dim language = If(String.IsNullOrEmpty(overwriteLanguage), _SpecialSettings.Language, overwriteLanguage)

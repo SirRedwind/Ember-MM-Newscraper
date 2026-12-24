@@ -4,6 +4,14 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## TVDB search by show name (1.13.2, 2026-12-24, awaiting acceptance)
+
+- TheTVDB's old interfaces no longer return any result for a search by name, not even for *Game of Thrones*. Show details, episodes, artwork and the lookup by IMDb ID still work. A new show without a TVDB or IMDb ID therefore opened an empty search window or was skipped by TVDB in automatic scrapes.
+- The TVDB scraper now searches TMDb, which also supplies the TVDB ID (or an IMDb ID that TheTVDB resolves). Details still come from TheTVDB. No new key is needed: the TMDb key from the TV scraper settings is used, otherwise Ember's own.
+- At most ten shows are offered. The search window now shows the year. A name with a year, such as *Battlestar Galactica (2004)*, is searched again without it when nothing is found.
+- Automatic scrapes only accept the first show that was found. If that show has no TVDB ID, TVDB is skipped rather than using a lower match.
+- New [TV show search fixture](../EmberAPI_Test/Fixtures/TvShowSearch/TvShowSearch.cs) with 15 assertions, and `--live` for the real service. Both Release builds have zero errors and both architectures passed 613 assertions.
+
 ## Faster saves of movies and movie sets (1.13.1, 2026-12-24)
 
 - Saving a movie set also saves each of its movies. With 27 movies the main window did not respond for 26 seconds. Nearly all of the processing time went into the studio mapping: it was refreshed for every studio of every movie, and each refresh searched the list of 5600 studios once for each studio. Certifications, countries, genres, status and studios now use a lookup set with the same result. On a copy of the library the save took 0.8 instead of 11.9 seconds. Every movie and TV show save benefits. In the accepted installation the same set was saved to the NAS in 2.2 seconds.

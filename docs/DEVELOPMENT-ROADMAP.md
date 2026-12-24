@@ -81,7 +81,7 @@ The current release line is **1.12.1 x64 and x86 / .NET Framework 4.8**. The [de
 2. **Safety net:** done. Database backup and restore in 1.12.7; contained module loading and on-screen messages for kept artwork in 1.12.9.
 3. **Known faults:** Tag Manager, Scrape Movies menu, Change Episode running on the interface thread, episode files without season and episode numbers reported instead of silently skipped. **Status:** the Tag Manager, Scrape menu, Change Episode and unnumbered episode files are done in 1.12.9.
 4. **Kodi 22:** keep NFO tags Ember does not know, one NFO per episode for files with several episodes, original language, movie set NFO. **Status:** done in 1.13.1 without a database change.
-5. **Providers:** TVDB API v4 before the legacy service ends, Trakt sign-in with the user's own application, YouTube downloads through yt-dlp.
+5. **Providers (checked 2026-12-24):** TVDB's name search ended and goes through TMDb in 1.13.2, which awaits acceptance. Next is TVDB API v4 with the user's own key beside the legacy service, which still delivers current data. Trakt public ratings work; its sign-in rules changed (new host, 7-day tokens), so sign-in with the user's own application waits until it is needed. YouTube search works, but pages no longer offer direct streams, so downloads need yt-dlp.
 6. **Speed and upkeep:** measure startup, scan and save times before changing them; one command that builds and runs all fixtures; split the largest source files only where work is needed anyway. A .NET 8 migration is not planned: two forks stopped halfway.
 7. **Kodi integration and a new public release** after the steps above are proven.
 

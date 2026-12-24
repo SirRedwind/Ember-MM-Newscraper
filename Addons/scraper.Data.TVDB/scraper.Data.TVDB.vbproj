@@ -171,6 +171,7 @@
     </Compile>
     <Compile Include="Scraper\clsScrapeTVDB.vb" />
     <Compile Include="Scraper\TVDBSeriesArchive.vb" />
+    <Compile Include="Scraper\TvShowSearch.vb" />
     <Compile Include="Scraper\dlgTVDBSearchResults.Designer.vb">
       <DependentUpon>dlgTVDBSearchResults.vb</DependentUpon>
     </Compile>

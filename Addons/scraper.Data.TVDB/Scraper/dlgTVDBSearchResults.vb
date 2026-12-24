@@ -300,7 +300,7 @@ Public Class dlgTVDBSearchResults
         ClearInfo()
         If M IsNot Nothing AndAlso M.Matches.Count > 0 Then
             For Each Show As MediaContainers.TVShow In M.Matches
-                tvResults.Nodes.Add(New TreeNode() With {.Text = String.Concat(Show.Title), .Tag = Show.UniqueIDs.TVDbId})
+                tvResults.Nodes.Add(New TreeNode() With {.Text = If(String.IsNullOrEmpty(Show.Premiered), Show.Title, String.Format("{0} ({1})", Show.Title, Show.Premiered)), .Tag = Show.UniqueIDs.TVDbId})
             Next
             tvResults.SelectedNode = tvResults.Nodes(0)
 
