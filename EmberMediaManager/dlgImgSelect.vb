@@ -50,7 +50,7 @@ Public Class dlgImgSelect
 
     Private ReadOnly Property UsesProgressiveThumbnails As Boolean
         Get
-            Return tContentType = Enums.ContentType.Movie OrElse
+            Return tContentType = Enums.ContentType.Movie OrElse tContentType = Enums.ContentType.MovieSet OrElse
                    tContentType = Enums.ContentType.TV OrElse tContentType = Enums.ContentType.TVShow OrElse
                    tContentType = Enums.ContentType.TVSeason OrElse tContentType = Enums.ContentType.TVEpisode
         End Get
@@ -896,8 +896,8 @@ Public Class dlgImgSelect
     End Sub
 
     Private Iterator Function GetAutomaticPreviews() As IEnumerable(Of MediaContainers.Image)
-        If tContentType = Enums.ContentType.Movie Then
-            ' Movie top artwork and selected extras also get previews when their cards are present.
+        If tContentType = Enums.ContentType.Movie OrElse tContentType = Enums.ContentType.MovieSet Then
+            ' Movie and movie set top artwork and selected extras also get previews when their cards are present.
             For Each panel As Control In pnlTopImages.Controls.Cast(Of Control)().Concat(pnlSubImages.Controls.Cast(Of Control)())
                 If TypeOf panel.Tag Is iTag Then Yield DirectCast(panel.Tag, iTag).Image
             Next

@@ -4,6 +4,14 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Faster image selection for movie sets (1.13.7, 2026-12-24, awaiting acceptance)
+
+- The image selection of a movie set was never added to the loading that movies and TV shows use. It downloaded every image one after another and showed a list only when all of its images were there. For *Monsters, Inc. Collection* the log shows 28 seconds, 21 of them for 48 posters.
+- Movie sets now show the first images at once, load only what is visible, two at a time, and preview all chosen images at the top.
+- Keyart had no place in the image cache, for movie sets and TV shows. It is cached now like the other types if image caching is enabled.
+- New [movie set picker fixture](../EmberAPI_Test/Fixtures/MovieSetPicker/MovieSetPicker.cs) with 25 assertions on a hidden desktop, 9 of which fail with 1.13.6. With 100 ms for each image the first poster appears after 0.5 instead of 5.8 seconds. The preview of the last image at the top can come later than before, because visible images go first.
+- Both Release builds have zero errors and both architectures passed all fixtures.
+
 ## Skip the recycle bins of a NAS (1.13.6, 2026-12-24)
 
 - Scanning skips `@Recycle`, `#recycle`, `.recycle`, `@Recently-Snapshot`, `#snapshot` and `@eaDir`. A deleted episode in `@Recycle` had been added as a TV show with that name.

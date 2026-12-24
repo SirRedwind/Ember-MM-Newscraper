@@ -4217,6 +4217,14 @@ Namespace MediaContainers
                 End If
             Next
 
+            'must stay before the posters: an image that is in both lists keeps its poster path
+            For Each tImg As Image In MainKeyarts
+                tImg.CacheOriginalPath = Path.Combine(sPath, String.Concat("mainkeyarts", Path.DirectorySeparatorChar, Path.GetFileName(tImg.URLOriginal)))
+                If Not String.IsNullOrEmpty(tImg.URLThumb) Then
+                    tImg.CacheThumbPath = Path.Combine(sPath, String.Concat("mainkeyarts\_thumbs", Path.DirectorySeparatorChar, Path.GetFileName(tImg.URLOriginal)))
+                End If
+            Next
+
             For Each tImg As Image In MainLandscapes
                 tImg.CacheOriginalPath = Path.Combine(sPath, String.Concat("mainlandscapes", Path.DirectorySeparatorChar, Path.GetFileName(tImg.URLOriginal)))
                 If Not String.IsNullOrEmpty(tImg.URLThumb) Then
