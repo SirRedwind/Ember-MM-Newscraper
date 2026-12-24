@@ -58,6 +58,20 @@ Public Class Database
         End Get
     End Property
 
+    Public ReadOnly Property MyVideosDBFile As String = String.Empty
+    ''' <summary>
+    ''' The last opened database is damaged, or a new one had to be created although backups exist
+    ''' </summary>
+    Public ReadOnly Property NeedsRestore As Boolean
+    ''' <summary>
+    ''' The backup chosen by the user has replaced the database
+    ''' </summary>
+    Public ReadOnly Property IsRestored As Boolean
+    ''' <summary>
+    ''' Why the restore or the daily backup failed while the database was opened
+    ''' </summary>
+    Public ReadOnly Property BackupProblem As String = String.Empty
+
     'Public ReadOnly Property JobsDBConn() As SQLiteConnection
     '    Get
     '        Return _jobsDBConn
@@ -511,12 +525,16 @@ Public Class Database
     ''' Removes entries whose files no longer exist
     ''' </summary>
     ''' <returns>Source folders that could not be reached. Nothing that belongs to them has been removed.</returns>
+    ''' <exception cref="DatabaseBackupException">The database could not be copied before cleaning. Nothing has been removed.</exception>
     Public Function Clean(ByVal CleanMovies As Boolean, ByVal CleanMovieSets As Boolean, ByVal CleanTVShows As Boolean, Optional ByVal SourceIDs As List(Of Long) = Nothing) As List(Of String)
         Dim unavailable As New SourceAvailability
         Dim excludedDirs As List(Of String) = GetAll_ExcludedDirectories()
         Dim fInfo As FileInfo
         Dim tPath As String = String.Empty
         Dim sPath As String = String.Empty
+
+        'nothing is removed without a copy
+        DatabaseBackup.Create(_myvideosDBConn, MyVideosDBFile, DatabaseBackup.Reason.BeforeClean)
 
         logger.Info("Cleaning videodatabase started")
 
@@ -1203,7 +1221,17 @@ Public Class Database
             'Throw New InvalidOperationException("A database connection is already open, can't open another.")
         End If
 
-        Dim MyVideosDBFile As String = Path.Combine(Master.SettingsPath, MyVideosDB)
+        _MyVideosDBFile = Path.GetFullPath(Path.Combine(Master.SettingsPath, MyVideosDB))
+        _NeedsRestore = False
+        _IsRestored = False
+        _BackupProblem = String.Empty
+
+        Try
+            _IsRestored = DatabaseBackup.ApplyRestore(MyVideosDBFile)
+        Catch ex As DatabaseBackupException
+            logger.Error(ex, "[Database] The chosen backup could not be restored")
+            _BackupProblem = ex.Message
+        End Try
 
         'check if an older DB version still exist
         If Not File.Exists(MyVideosDBFile) Then
@@ -1226,6 +1254,18 @@ Public Class Database
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name & Convert.ToChar(Windows.Forms.Keys.Tab) & "Unable to open media database connection.")
         End Try
+
+        If isNew Then
+            _NeedsRestore = DatabaseBackup.List(MyVideosDBFile).Count > 0
+        ElseIf _myvideosDBConn.State = ConnectionState.Open Then
+            Try
+                _NeedsRestore = DatabaseBackup.IsDamaged(_myvideosDBConn)
+                If Not NeedsRestore Then DatabaseBackup.CreateDaily(_myvideosDBConn, MyVideosDBFile)
+            Catch ex As Exception When TypeOf ex Is DatabaseBackupException OrElse TypeOf ex Is SQLiteException
+                logger.Error(ex, "[Database] The daily backup could not be created")
+                If String.IsNullOrEmpty(BackupProblem) Then _BackupProblem = ex.Message
+            End Try
+        End If
 
         Try
             If isNew Then

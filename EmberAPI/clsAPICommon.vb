@@ -714,6 +714,7 @@ Public Class Enums
         Added_TVShow
         CleaningDatabase
         CurrentSource
+        DatabaseNotCleaned
         FoldersUnreachable
         MediaInfoWarning
         MediaInfoWarningSummary

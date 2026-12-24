@@ -76,12 +76,11 @@ The current release line is **1.12.1 x64 and x86 / .NET Framework 4.8**. The [de
 - Production accepted TelevisionTunes TV theme discovery, alternate-title matching, and cache reuse. The twenty-seventh checkpoint, `fernando-1.11.2-x86-televisiontunes`, preserves that build. Both MP3 paths passed isolated live tests. Production file saving, playback, and movie-theme retrieval remain unverified.
 - One module that fails to load stops all remaining modules from loading, so scrapers can disappear without a message. Found by reading.
 - Tag Manager binds its movie grid to a column that does not exist (`ListTitle`). The Scrape Movies menu reads the selected tab before the tabs are created. Both were reported and fixed in Heyman1Niceshot's fork; not yet reproduced here.
-- Ember makes no backup of its database.
 
 ## Action plan (2026-12-24)
 
 1. **1.12.6 accepted (2026-12-24).** Next, about two weeks of normal use followed by a repeated read-only library comparison.
-2. **Safety net:** daily database backup, plus one before cleaning and database upgrades, keeping the last few copies; restore from the menu; contained module loading with a message; artwork that was kept after a failure shown on screen instead of only in the log.
+2. **Safety net:** database backup and restore are in the 1.12.7 candidate, which awaits x64 acceptance (database upgrades already keep the previous file). Remaining: contained module loading with a message; artwork that was kept after a failure shown on screen instead of only in the log.
 3. **Known faults:** Tag Manager, Scrape Movies menu, Change Episode running on the interface thread, episode files without season and episode numbers reported instead of silently skipped.
 4. **Kodi 22:** keep NFO tags Ember does not know, one NFO per episode for files with several episodes, original language, movie set NFO. Requires a database change, so the backup comes first.
 5. **Providers:** TVDB API v4 before the legacy service ends, Trakt sign-in with the user's own application, YouTube downloads through yt-dlp.

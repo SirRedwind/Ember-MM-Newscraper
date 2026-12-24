@@ -37,6 +37,7 @@ Public Class Scanner
     Friend WithEvents bwPrelim As New System.ComponentModel.BackgroundWorker
     Private _mediaInfoOperationContext As MediaInfoOperationContext
     Private ReadOnly _unreachablePaths As New List(Of String)
+    Private _cleaningProblem As String = String.Empty
 
 #End Region 'Fields
 
@@ -1654,6 +1655,7 @@ Public Class Scanner
     Public Sub Start(ByVal Scan As Structures.ScanOrClean, ByVal SourceIDs As List(Of Long), ByVal Folder As String)
         _mediaInfoOperationContext = New MediaInfoOperationContext
         _unreachablePaths.Clear()
+        _cleaningProblem = String.Empty
         bwPrelim = New System.ComponentModel.BackgroundWorker With {
             .WorkerReportsProgress = True,
             .WorkerSupportsCancellation = True
@@ -1907,9 +1909,14 @@ Public Class Scanner
         If (Master.eSettings.MovieCleanDB AndAlso Args.Scan.Movies) OrElse (Master.eSettings.MovieSetCleanDB AndAlso Args.Scan.Movies) OrElse (Master.eSettings.TVCleanDB AndAlso Args.Scan.TV) Then
             bwPrelim.ReportProgress(-1, New ProgressValue With {.EventType = Enums.ScannerEventType.CleaningDatabase, .Message = String.Empty})
             'remove any db entries that no longer exist
-            For Each unreachable In Master.DB.Clean(Master.eSettings.MovieCleanDB AndAlso Args.Scan.Movies, Master.eSettings.MovieSetCleanDB AndAlso Args.Scan.MovieSets, Master.eSettings.TVCleanDB AndAlso Args.Scan.TV, Args.SourceIDs)
-                If Not _unreachablePaths.Contains(unreachable, StringComparer.OrdinalIgnoreCase) Then _unreachablePaths.Add(unreachable)
-            Next
+            Try
+                For Each unreachable In Master.DB.Clean(Master.eSettings.MovieCleanDB AndAlso Args.Scan.Movies, Master.eSettings.MovieSetCleanDB AndAlso Args.Scan.MovieSets, Master.eSettings.TVCleanDB AndAlso Args.Scan.TV, Args.SourceIDs)
+                    If Not _unreachablePaths.Contains(unreachable, StringComparer.OrdinalIgnoreCase) Then _unreachablePaths.Add(unreachable)
+                Next
+            Catch ex As DatabaseBackupException
+                logger.Error(ex, "[Scanner] The database has not been cleaned because it could not be copied")
+                _cleaningProblem = ex.Message
+            End Try
         End If
 
         e.Result = Args
@@ -1952,6 +1959,9 @@ Public Class Scanner
                 })
             End If
             RaiseEvent ProgressUpdate(New ProgressValue With {.EventType = Enums.ScannerEventType.ScannerEnded})
+            If Not String.IsNullOrEmpty(_cleaningProblem) Then
+                RaiseEvent ProgressUpdate(New ProgressValue With {.EventType = Enums.ScannerEventType.DatabaseNotCleaned, .Message = _cleaningProblem})
+            End If
             If _unreachablePaths.Count > 0 Then
                 RaiseEvent ProgressUpdate(New ProgressValue With {.EventType = Enums.ScannerEventType.FoldersUnreachable, .Message = String.Join(Environment.NewLine, _unreachablePaths)})
             End If

@@ -153,6 +153,37 @@ Namespace My
             frmEmber = New frmMain
         End Sub
 
+        Private Const RestartVariable As String = "EMBER_RESTART_PROCESS"
+
+        ''' <summary>
+        ''' Only one instance can run, so a restarted Ember waits here until the previous one has ended. This runs before the
+        ''' check for a running instance.
+        ''' </summary>
+        Shared Sub New()
+            Dim previousID As Integer
+            If Not Integer.TryParse(Environment.GetEnvironmentVariable(RestartVariable), previousID) Then Return
+            Environment.SetEnvironmentVariable(RestartVariable, Nothing)
+            Try
+                Using previous As Process = Process.GetProcessById(previousID)
+                    previous.WaitForExit(60000)
+                End Using
+            Catch ex As Exception When TypeOf ex Is ArgumentException OrElse TypeOf ex Is InvalidOperationException OrElse TypeOf ex Is ComponentModel.Win32Exception
+                'it has already ended
+            End Try
+        End Sub
+
+        ''' <summary>
+        ''' Closes Ember and starts it again. Nothing is started if closing is refused, for example during a save.
+        ''' </summary>
+        Friend Shared Sub Restart()
+            Dim closing As New ComponentModel.CancelEventArgs
+            Windows.Forms.Application.Exit(closing)
+            If closing.Cancel Then Return
+            Dim start As New ProcessStartInfo(Windows.Forms.Application.ExecutablePath) With {.UseShellExecute = False, .WorkingDirectory = Functions.AppPath}
+            start.EnvironmentVariables(RestartVariable) = Process.GetCurrentProcess().Id.ToString
+            Process.Start(start)
+        End Sub
+
         ''' <summary>
         ''' Check if Ember is already running, but only for GUI instances
         ''' </summary>

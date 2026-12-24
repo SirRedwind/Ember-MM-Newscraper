@@ -315,6 +315,9 @@
     <Compile Include="dlgNewVersion.vb">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="dlgRestoreDatabase.vb">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="dlgRestart.Designer.vb">
       <DependentUpon>dlgRestart.vb</DependentUpon>
     </Compile>

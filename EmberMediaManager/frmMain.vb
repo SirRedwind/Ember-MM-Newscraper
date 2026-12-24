@@ -34,6 +34,7 @@ Public Class frmMain
 
     Friend WithEvents bwCheckVersion As New ComponentModel.BackgroundWorker
     Friend WithEvents bwCleanDB As New ComponentModel.BackgroundWorker
+    Private mnuMainToolsRestoreDB As ToolStripMenuItem
     Friend WithEvents bwDownloadPic As New ComponentModel.BackgroundWorker
     Friend WithEvents bwDownloadGuestStarPic As New ComponentModel.BackgroundWorker
     Friend WithEvents bwLoadImages_Movie As New ComponentModel.BackgroundWorker
@@ -387,6 +388,12 @@ Public Class frmMain
             .ToolTipText = "Fetch artwork candidates and choose images without rescraping movie details."
         }
         cmnuMovie.Items.Insert(cmnuMovie.Items.IndexOf(cmnuMovieScrape), cmnuMovieArtwork)
+        mnuMainToolsRestoreDB = New ToolStripMenuItem(String.Concat(Master.eLang.GetString(99999, "Restore Database"), "...")) With {
+            .Name = "mnuMainToolsRestoreDB",
+            .Tag = New Structures.ModulesMenus With {.ForMovies = True, .IfNoMovies = True, .IfTabMovies = True, .IfTabMovieSets = True, .IfNoMovieSets = True, .IfNoTVShows = True, .IfTabTVShows = True}
+        }
+        AddHandler mnuMainToolsRestoreDB.Click, AddressOf Database_Restore
+        mnuMainTools.DropDownItems.Insert(mnuMainTools.DropDownItems.IndexOf(mnuMainToolsCleanDB) + 1, mnuMainToolsRestoreDB)
         UpdatemnuVersion(Master.Version, Color.DarkBlue)
         bwCheckVersion.RunWorkerAsync()
 
@@ -407,6 +414,7 @@ Public Class frmMain
 
         Master.fLoading.SetLoadingMesg(Master.eLang.GetString(858, "Loading database..."))
         Master.DB.Connect_MyVideos()
+        If Master.DB.NeedsRestore AndAlso Not Master.isCL Then Database_Restore_Startup()
         Master.DB.LoadAll_Certifications()
         Master.DB.LoadAll_Countries()
         Master.DB.LoadAll_Genres()
@@ -696,6 +704,7 @@ Public Class frmMain
             BringToFront()
             Activate()
             cmnuTray.Enabled = True
+            If Not Master.isCL Then Database_ShowBackupResult()
         End If
     End Sub
     ''' <summary>
@@ -4041,13 +4050,14 @@ Public Class frmMain
         Try
             If e.Error IsNot Nothing Then
                 logger.Error(e.Error, "Database_Clean")
+                If TypeOf e.Error Is DatabaseBackupException AndAlso Not Master.isCL Then Database_ShowNotCleaned(e.Error.Message)
             ElseIf e.Cancelled Then
                 logger.Trace("[Database Clean] [Cancelled]")
             Else
                 DataGridView_FillList_Main(True, True, True)
                 SuccessRefreshCompleted = True
                 Dim unavailable = DirectCast(e.Result, List(Of String))
-                If unavailable.Count > 0 Then
+                If unavailable.Count > 0 AndAlso Not Master.isCL Then
                     MessageBox.Show(String.Concat(Master.eLang.GetString(99999, "These source folders could not be reached. Nothing that belongs to them was removed:"), Environment.NewLine, Environment.NewLine,
                                                   String.Join(Environment.NewLine, unavailable), Environment.NewLine, Environment.NewLine,
                                                   Master.eLang.GetString(99999, "Reconnect them and clean the database again.")),
@@ -4066,6 +4076,72 @@ Public Class frmMain
                 SetControlsEnabled(True)
             End If
         End Try
+    End Sub
+
+    Private Sub Database_ShowNotCleaned(ByVal reason As String)
+        MessageBox.Show(String.Concat(Master.eLang.GetString(99999, "The database was not cleaned, because Ember could not make a backup first. Nothing was removed."), Environment.NewLine, Environment.NewLine,
+                                      reason, Environment.NewLine, Environment.NewLine,
+                                      Master.eLang.GetString(99999, "Check that the drive with the Ember folder has free space, then try again.")),
+                        Master.eLang.GetString(709, "Clean Database"), MessageBoxButtons.OK, MessageBoxIcon.Warning)
+    End Sub
+
+    ''' <summary>
+    ''' The restored database is loaded with the restart, so no open list or window can write to it before
+    ''' </summary>
+    Private Sub Database_Restore(ByVal sender As Object, ByVal e As EventArgs)
+        Dim backups = DatabaseBackup.List(Master.DB.MyVideosDBFile)
+        If backups.Count = 0 Then
+            MessageBox.Show(Master.eLang.GetString(99999, "There is no backup yet. Ember makes one each day you start it."),
+                            Master.eLang.GetString(99999, "Restore Database"), MessageBoxButtons.OK, MessageBoxIcon.Information)
+            Return
+        End If
+        Dim message As String = Master.eLang.GetString(99999, "Choose the backup to go back to. Ember then restarts with it. The database you use now is kept in this list. Your movie and TV show files, NFOs and images are not changed.")
+        If Database_ChooseBackup(backups, message, Master.eLang.GetString(167, "Cancel"), False) Then My.MyApplication.Restart()
+    End Sub
+
+    ''' <summary>
+    ''' A damaged database can keep Ember from starting, so the choice is offered before anything is loaded from it
+    ''' </summary>
+    Private Sub Database_Restore_Startup()
+        Dim backups = DatabaseBackup.List(Master.DB.MyVideosDBFile)
+        If backups.Count = 0 Then
+            MessageBox.Show(Master.eLang.GetString(99999, "The Ember database is damaged and there is no backup of it. Ember may not work correctly."),
+                            Master.eLang.GetString(99999, "Restore Database"), MessageBoxButtons.OK, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1, MessageBoxOptions.DefaultDesktopOnly)
+            Return
+        End If
+        Dim message As String = Master.eLang.GetString(99999, "The Ember database is damaged or missing. Choose the backup to go back to, usually the newest one. Your movie and TV show files, NFOs and images are not changed.")
+        If Database_ChooseBackup(backups, message, Master.eLang.GetString(99999, "Continue without restoring"), True) Then
+            Master.DB.Close_MyVideos()
+            Master.DB.Connect_MyVideos()
+        End If
+    End Sub
+
+    Private Function Database_ChooseBackup(ByVal backups As List(Of DatabaseBackup.Entry), ByVal message As String, ByVal cancelText As String, ByVal onTop As Boolean) As Boolean
+        Using dlg As New dlgRestoreDatabase(backups, message, cancelText) With {.TopMost = onTop}
+            While dlg.ShowDialog() = DialogResult.OK
+                Try
+                    DatabaseBackup.RequestRestore(dlg.SelectedBackup.Path, Master.DB.MyVideosDBFile)
+                    Return True
+                Catch ex As DatabaseBackupException
+                    logger.Error(ex, "Database_ChooseBackup")
+                    MessageBox.Show(String.Concat(Master.eLang.GetString(99999, "This backup can not be used. Choose another one."), Environment.NewLine, Environment.NewLine, ex.Message),
+                                    dlg.Text, MessageBoxButtons.OK, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1, If(onTop, MessageBoxOptions.DefaultDesktopOnly, CType(0, MessageBoxOptions)))
+                End Try
+            End While
+        End Using
+        Return False
+    End Function
+
+    Private Sub Database_ShowBackupResult()
+        If Not String.IsNullOrEmpty(Master.DB.BackupProblem) Then
+            MessageBox.Show(String.Concat(Master.eLang.GetString(99999, "Ember could not back up or restore its database. It continues with the current one."), Environment.NewLine, Environment.NewLine,
+                                          Master.DB.BackupProblem, Environment.NewLine, Environment.NewLine,
+                                          Master.eLang.GetString(99999, "Check that the drive with the Ember folder has free space, then start Ember again.")),
+                            Master.eLang.GetString(99999, "Database Backup"), MessageBoxButtons.OK, MessageBoxIcon.Warning)
+        ElseIf Master.DB.IsRestored Then
+            MessageBox.Show(Master.eLang.GetString(99999, "The backup has been restored. Update the library to find movies and TV shows added since then."),
+                            Master.eLang.GetString(99999, "Restore Database"), MessageBoxButtons.OK, MessageBoxIcon.Information)
+        End If
     End Sub
 
     Private Function DataGridView_CheckColumnHide_Movie(ByVal ColumnName As String) As Boolean
@@ -14769,6 +14845,8 @@ Public Class frmMain
                 SetStatus(Master.eLang.GetString(644, "Cleaning Database..."))
             Case Enums.ScannerEventType.CurrentSource
                 SetStatus(String.Concat(String.Concat(Master.eLang.GetString(1131, "Scanning Source"), ":"), " ", eProgressValue.Message))
+            Case Enums.ScannerEventType.DatabaseNotCleaned
+                If Not Master.isCL Then Database_ShowNotCleaned(eProgressValue.Message)
             Case Enums.ScannerEventType.FoldersUnreachable
                 If Not Master.isCL Then
                     MessageBox.Show(String.Concat(Master.eLang.GetString(99999, "These folders could not be read. Nothing from them has been changed or removed in Ember."), Environment.NewLine, Environment.NewLine,
@@ -16981,7 +17059,7 @@ Public Class frmMain
                 End While
                 Dim dRestart As New dlgRestart
                 If dRestart.ShowDialog = DialogResult.OK Then
-                    Application.Restart()
+                    My.MyApplication.Restart()
                 End If
             End If
         Else

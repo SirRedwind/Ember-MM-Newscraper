@@ -4,6 +4,15 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Automatic database backup and restore (2026-12-24)
+
+- Ember had no copy of its database. It now makes one on the first start of each day and one before every cleaning, in the folder `Backups` of the profile. Each copy is made through SQLite and checked before it counts. Kept are the last 7 daily copies, the first copy of each of the last 3 months, and the last 3 copies from before cleaning and from before restoring. An empty library is never copied. Other files in the folder are not touched.
+- Cleaning does not start if the copy fails; a message says why. This also applies to cleaning during a library update.
+- **Tools > Restore Database** lists the copies with their number of movies and TV shows. The chosen copy is checked, then replaces the database at the restart, before anything has opened it. The replaced database is kept in the list.
+- The database is checked on every start. If it is damaged, or missing while copies exist, the same list is offered before anything is loaded.
+- **Restart:** Ember allows one instance, so the restarted one found the previous one still closing and ended. The restart question after a settings change had the same fault. The new instance now waits for the previous one.
+- New [database backup fixture](../EmberAPI_Test/Fixtures/DatabaseBackup/DatabaseBackupFixture.cs) with 38 assertions. Both 1.12.7 Release builds have zero errors and both architectures passed 507 assertions. On a private copy of the production database with redirected paths, the x64 application was operated on a separate desktop: restore with restart, a damaged database, a blocked backup folder, and the unreachable-folder messages of 1.12.6 for cleaning and library update. Manifests are in `.tmp/database-backup`. The candidate awaits x64 acceptance.
+
 ## Protect the library when folders are offline and when renaming (2026-12-24)
 
 - **Clean Database** treated every file that could not be found as deleted. With the network storage offline it removed the whole library from the database. A file now counts as missing only if its source folder can be read and is not empty. Entries of unreachable sources stay, and the folders are listed in a message. An excluded folder `Kids` no longer also matches `Kids TV`. Replayed on a private copy of the production database with every path unreachable: 1.12.5 removed all 4,133 movies and 269 shows; 1.12.6 kept all movies and files and removed only the 11 shows without any episode file, exactly as with the storage connected.
