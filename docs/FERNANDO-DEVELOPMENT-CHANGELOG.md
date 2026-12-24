@@ -4,7 +4,7 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
-## TVDB search by show name (1.13.2, 2026-12-24, awaiting acceptance)
+## TVDB search by show name (1.13.2, 2026-12-24)
 
 - TheTVDB's old interfaces no longer return any result for a search by name, not even for *Game of Thrones*. Show details, episodes, artwork and the lookup by IMDb ID still work. A new show without a TVDB or IMDb ID therefore opened an empty search window or was skipped by TVDB in automatic scrapes.
 - The TVDB scraper now searches TMDb, which also supplies the TVDB ID (or an IMDb ID that TheTVDB resolves). Details still come from TheTVDB. No new key is needed: the TMDb key from the TV scraper settings is used, otherwise Ember's own.
