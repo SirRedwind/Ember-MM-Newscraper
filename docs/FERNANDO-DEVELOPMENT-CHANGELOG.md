@@ -4,11 +4,11 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
-## Language codes and flags (1.12.10, 2026-12-24, awaiting acceptance)
+## Language codes and flags (1.12.10, 2026-12-24)
 
 - A language chosen in the metadata editor, or reported by MediaInfo with a 2-letter code such as `en`, was saved with its name but without its 3-letter code for every language that has only one 3-letter code (7994 of the 8014 in the list, English included). The flag and the language in the NFO were therefore missing. The lookup now uses the one code there is. FumbDuck reported the missing flag on the Kodi forum.
 - Video, audio and subtitle streams already stored without a code get it when the item is loaded, so the flag appears at once and the NFO receives it at the next save.
-- New [language code fixture](../EmberAPI_Test/Fixtures/LanguageCodes/LanguageCodes.cs) with 14 assertions, six of which fail on 1.12.9. Both Release builds have zero errors and both architectures passed 554 assertions.
+- New [language code fixture](../EmberAPI_Test/Fixtures/LanguageCodes/LanguageCodes.cs) with 14 assertions, six of which fail on 1.12.9. Both Release builds have zero errors and both architectures passed 554 assertions. Fernando accepted the x64 build on 2026-12-24 as `fernando-1.12.10-x64-language-codes`; the installed files match the manifest.
 
 ## Change Episode and replacing an image work again (1.12.9, 2026-12-24)
 

@@ -43,7 +43,7 @@ Recent local improvements include:
 
 The development history includes recovery checkpoints for scraper reliability, automatic parallel metadata retrieval, intelligent text merging, artwork handling, library scanning and database cleanup. Checkpoint 56 (`fernando-1.11.2-x86-release-dependencies`) preserves the production-accepted public pre-release, with updated FFmpeg, retired obsolete dependencies and verified third-party notices.
 
-The latest development checkpoint, `fernando-1.12.9-x64-visible-faults`, shows failed modules, images and skipped TV files on screen, keeps existing artwork, themes and trailers when a download or write fails, saves movie set artwork in Kodi's movie set folder, leaves NFO files it cannot read unchanged, keeps the library when a source folder is offline and backs up its database every day. It was accepted on x64 and fixture-tested on both architectures. The published 1.12.1 portable builds do not include it.
+The latest development checkpoint, `fernando-1.12.10-x64-language-codes`, shows failed modules, images and skipped TV files on screen, keeps existing artwork, themes and trailers when a download or write fails, saves movie set artwork in Kodi's movie set folder, leaves NFO files it cannot read unchanged, keeps the library when a source folder is offline and backs up its database every day. It was accepted on x64 and fixture-tested on both architectures. The published 1.12.1 portable builds do not include it.
 
 See the [development changelog](docs/FERNANDO-DEVELOPMENT-CHANGELOG.md) for changes and validation evidence, and the [development roadmap](docs/DEVELOPMENT-ROADMAP.md) for planned work and known limitations.
 
