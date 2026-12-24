@@ -17596,7 +17596,9 @@ Public Class frmMain
                         Master.fLoading.SetProgressBarStyle(ProgressBarStyle.Marquee)
                         Master.fLoading.SetLoadingMesg(Master.eLang.GetString(860, "Loading Media..."))
                         LoadingDone = False
-                        Scanner_LoadMedia(CType(_params(1), Structures.ScanOrClean), New List(Of Long) From {Convert.ToInt64(_params(2))}, CStr(_params(3)))
+                        '-1 stands for all sources
+                        Dim sourceID = Convert.ToInt64(_params(2))
+                        Scanner_LoadMedia(CType(_params(1), Structures.ScanOrClean), If(sourceID = -1, Nothing, New List(Of Long) From {sourceID}), CStr(_params(3)))
                         While Not LoadingDone
                             Application.DoEvents()
                             Threading.Thread.Sleep(50)

@@ -1484,6 +1484,7 @@ Public Class Database
                 Images.Delete_MovieSet(MovieSet, Enums.ModifierType.MainKeyart)
                 Images.Delete_MovieSet(MovieSet, Enums.ModifierType.MainLandscape)
                 Images.Delete_MovieSet(MovieSet, Enums.ModifierType.MainPoster)
+                NfoExtras.DeleteSetNfo(MovieSet.MovieSet.Title)
             End If
 
             'remove the movieset and still existing setlinkmovie entries

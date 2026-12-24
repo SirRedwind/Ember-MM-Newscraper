@@ -183,7 +183,7 @@ static class RenameAndClean
     static void Episodes()
     {
         string source = Folder("tv"), show = Folder("tv", "Show");
-        Fill(show, "Show s01e12.mkv", "Show s01e12.nfo", "Show s01e12-thumb.jpg", "Show s01e12-e13.mkv", "Show s01e12-e13.nfo", "Show s01e120.mkv");
+        Fill(show, "Show s01e12.mkv", "Show s01e12.nfo", "Show s01e12-S01E12.nfo", "Show s01e12-thumb.jpg", "Show s01e12-e13.mkv", "Show s01e12-e13.nfo", "Show s01e120.mkv");
         var episode = new Database.DBElement(Enums.ContentType.TVEpisode)
         {
             Filename = Path.Combine(show, "Show s01e12.mkv"), NfoPath = Path.Combine(show, "Show s01e12.nfo"), ShowPath = show, IsOnline = true,
@@ -191,7 +191,7 @@ static class RenameAndClean
         };
         episode.ImagesContainer.Poster.LocalFilePath = Path.Combine(show, "Show s01e12-thumb.jpg");
         Rename("RenameSingle_TVEpisode", ref episode, "Season 1", "$T");
-        Same(show, @"Season 1\Twelve-thumb.jpg=Show s01e12-thumb.jpg; Season 1\Twelve.mkv=Show s01e12.mkv; Season 1\Twelve.nfo=Show s01e12.nfo; Show s01e12-e13.mkv=Show s01e12-e13.mkv; Show s01e12-e13.nfo=Show s01e12-e13.nfo; Show s01e120.mkv=Show s01e120.mkv", "only the files of the chosen episode move");
+        Same(show, @"Season 1\Twelve-S01E12.nfo=Show s01e12-S01E12.nfo; Season 1\Twelve-thumb.jpg=Show s01e12-thumb.jpg; Season 1\Twelve.mkv=Show s01e12.mkv; Season 1\Twelve.nfo=Show s01e12.nfo; Show s01e12-e13.mkv=Show s01e12-e13.mkv; Show s01e12-e13.nfo=Show s01e12-e13.nfo; Show s01e120.mkv=Show s01e120.mkv", "only the files of the chosen episode move");
         Check(File.Exists(episode.Filename) && File.Exists(episode.NfoPath) && File.Exists(episode.ImagesContainer.Poster.LocalFilePath), "episode paths follow");
     }
 

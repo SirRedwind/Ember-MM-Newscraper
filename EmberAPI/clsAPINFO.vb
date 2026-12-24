@@ -204,6 +204,9 @@ Public Class NFO
                 DBMovie.Movie.MPAA = String.Empty
             End If
 
+            'Original language
+            If Not DBMovie.Movie.OriginalLanguageSpecified Then DBMovie.Movie.OriginalLanguage = scrapedmovie.OriginalLanguage
+
             'Originaltitle
             If (Not DBMovie.Movie.OriginalTitleSpecified OrElse Not Master.eSettings.MovieLockOriginalTitle) AndAlso ScrapeOptions.bMainOriginalTitle AndAlso
                 scrapedmovie.OriginalTitleSpecified AndAlso Master.eSettings.MovieScraperOriginalTitle AndAlso Not new_OriginalTitle Then
@@ -585,6 +588,9 @@ Public Class NFO
             ElseIf Master.eSettings.TVScraperCleanFields AndAlso Not Master.eSettings.TVScraperShowMPAA AndAlso Not Master.eSettings.TVLockShowMPAA Then
                 DBTV.TVShow.MPAA = String.Empty
             End If
+
+            'Original language
+            If Not DBTV.TVShow.OriginalLanguageSpecified Then DBTV.TVShow.OriginalLanguage = scrapedshow.OriginalLanguage
 
             'Originaltitle
             If (Not DBTV.TVShow.OriginalTitleSpecified OrElse Not Master.eSettings.TVLockShowOriginalTitle) AndAlso ScrapeOptions.bMainOriginalTitle AndAlso
@@ -1361,6 +1367,8 @@ Public Class NFO
     Public Shared Sub DeleteNFO_MovieSet(ByVal DBMovieSet As Database.DBElement, ByVal ForceFileCleanup As Boolean, Optional bForceOldTitle As Boolean = False)
         If Not DBMovieSet.MovieSet.TitleSpecified Then Return
 
+        NfoExtras.DeleteSetNfo(If(bForceOldTitle, DBMovieSet.MovieSet.OldTitle, DBMovieSet.MovieSet.Title))
+
         Try
             For Each a In FileUtils.GetFilenameList.MovieSet(DBMovieSet, Enums.ModifierType.MainNFO, bForceOldTitle)
                 If File.Exists(a) Then
@@ -2124,6 +2132,10 @@ Public Class NFO
             End Try
 
             If tDBElement.FilenameSpecified Then
+                Dim nfoPaths = FileUtils.GetFilenameList.Movie(tDBElement, Enums.ModifierType.MainNFO)
+                'read before the cleanup, it can delete the same files
+                Dim existingNfos = nfoPaths.Distinct().ToDictionary(Function(f) f, Function(f) NfoExtras.ReadRoot(f, "movie"))
+
                 'cleanup old NFOs if needed
                 If ForceFileCleanup Then DeleteNFO_Movie(tDBElement, ForceFileCleanup)
 
@@ -2151,7 +2163,7 @@ Public Class NFO
                     End If
                 End If
 
-                For Each a In FileUtils.GetFilenameList.Movie(tDBElement, Enums.ModifierType.MainNFO)
+                For Each a In nfoPaths
                     If Not Master.eSettings.GeneralOverwriteNfo Then
                         KeepUnreadableNfo(a, AddressOf IsConformingNFO_Movie)
                     End If
@@ -2166,9 +2178,10 @@ Public Class NFO
                                 fAttWritable = False
                             End Try
                         End If
-                        Using xmlSW As New StreamWriter(a)
+                        Using xmlSW As New Utf8StringWriter
                             tDBElement.NfoPath = a
                             xmlSer.Serialize(xmlSW, tMovie)
+                            File.WriteAllText(a, NfoExtras.KeepUnknownTags(GetType(MediaContainers.Movie), "movie", xmlSW.ToString, existingNfos(a)))
                         End Using
                         If doesExist And fAttWritable Then File.SetAttributes(a, fAtt)
                     End If
@@ -2220,6 +2233,8 @@ Public Class NFO
                         If doesExist And fAttWritable Then File.SetAttributes(a, fAtt)
                     End If
                 Next
+
+                NfoExtras.SaveSetNfo(tDBElement.MovieSet)
             End If
 
         Catch ex As Exception
@@ -2240,10 +2255,22 @@ Public Class NFO
             If timings IsNot Nothing Then timings.NfoFileChecks += Stopwatch.GetTimestamp() - fileCheckStart
             If nfoPaths.Count = 0 Then Return
 
-            'Build one complete payload for every configured destination, including episodes sharing the file.
-            Dim payload = BuildEpisodeNfoPayload(tDBElement, timings)
+            'Every configured destination holds all episodes sharing the file.
+            Dim episodes = BuildEpisodeNfos(tDBElement, timings)
+            Dim destinations = nfoPaths.Select(Function(f) (Path:=f, Episodes:=episodes, IsMain:=True)).ToList
+
+            'Kodi 22 only reads the first episode of such an NFO and expects an additional one for each episode.
+            If Master.eSettings.TVUseFrodo AndAlso Master.eSettings.TVEpisodeNFOFrodo Then
+                Dim videoPath = tDBElement.Filename
+                For Each group In episodes.GroupBy(Function(f) NfoExtras.GetEpisodeNfoPath(videoPath, f.Season, f.Episode)).Where(Function(f) f.Key.Length > 0)
+                    'A single episode only has one left if the file held several episodes before, Kodi would keep reading it.
+                    If episodes.Count > 1 OrElse File.Exists(group.Key) Then destinations.Add((group.Key, group.Take(1).ToList, False))
+                Next
+            End If
+
             Dim overwrite = Master.eSettings.GeneralOverwriteNfo
-            For Each destination In nfoPaths
+            For Each item In destinations
+                Dim destination = item.Path
                 fileCheckStart = If(timings Is Nothing, 0L, Stopwatch.GetTimestamp())
                 Dim existingBytes As Byte() = Nothing
                 Try
@@ -2253,11 +2280,12 @@ Public Class NFO
                     'An unavailable comparison retains the normal save path.
                 End Try
                 Dim doesExist = existingBytes IsNot Nothing OrElse File.Exists(destination)
+                Dim payload = CombineEpisodeNfos(item.Episodes, existingBytes)
 
                 Dim recognizedExtension = IsNfoExtension(destination)
                 If existingBytes IsNot Nothing AndAlso (overwrite OrElse recognizedExtension) AndAlso existingBytes.SequenceEqual(payload) Then
                     If Not CBool(File.GetAttributes(destination) And FileAttributes.ReadOnly) Then
-                        tDBElement.NfoPath = destination
+                        If item.IsMain Then tDBElement.NfoPath = destination
                         If timings IsNot Nothing Then timings.NfoUnchanged += 1
                     End If
                     If timings IsNot Nothing Then timings.NfoFileChecks += Stopwatch.GetTimestamp() - fileCheckStart
@@ -2299,7 +2327,7 @@ Public Class NFO
                 End If
                 If timings IsNot Nothing Then timings.NfoFileChecks += Stopwatch.GetTimestamp() - fileCheckStart
 
-                tDBElement.NfoPath = destination
+                If item.IsMain Then tDBElement.NfoPath = destination
                 Dim writeStart = If(timings Is Nothing, 0L, Stopwatch.GetTimestamp())
                 File.WriteAllBytes(destination, payload)
                 If timings IsNot Nothing Then timings.NfoWrites += Stopwatch.GetTimestamp() - writeStart
@@ -2315,7 +2343,7 @@ Public Class NFO
         End Try
     End Sub
 
-    Private Shared Function BuildEpisodeNfoPayload(tDBElement As Database.DBElement, timings As Database.EpisodeSaveTimings) As Byte()
+    Private Shared Function BuildEpisodeNfos(tDBElement As Database.DBElement, timings As Database.EpisodeSaveTimings) As List(Of (Season As Integer, Episode As Integer, Text As String))
         Dim episodes As New List(Of MediaContainers.EpisodeDetails)
         Dim lookupStart = If(timings Is Nothing, 0L, Stopwatch.GetTimestamp())
         Using command As SQLite.SQLiteCommand = Master.DB.MyVideosDBConn.CreateCommand()
@@ -2335,7 +2363,7 @@ Public Class NFO
         Dim serializer As New XmlSerializer(GetType(MediaContainers.EpisodeDetails))
         Dim namespaces As New XmlSerializerNamespaces
         namespaces.Add(String.Empty, String.Empty)
-        Dim builder As New StringBuilder
+        Dim texts As New List(Of (Season As Integer, Episode As Integer, Text As String))
         For Each episode In episodes.OrderBy(Function(s) s.Season).OrderBy(Function(e) e.Episode)
             If Master.eSettings.GeneralDigitGrpSymbolVotes Then
                 Dim rating = episode.Ratings.GetDefaultRating()
@@ -2349,12 +2377,31 @@ Public Class NFO
             End If
             Using writer As New Utf8StringWriter
                 serializer.Serialize(writer, episode, namespaces)
-                If builder.Length > 0 Then
-                    builder.Append(Environment.NewLine)
-                    writer.GetStringBuilder.Remove(0, writer.GetStringBuilder.ToString.IndexOf(Environment.NewLine) + 1)
-                End If
-                builder.Append(writer.ToString())
+                texts.Add((episode.Season, episode.Episode, writer.ToString()))
             End Using
+        Next
+        Return texts
+    End Function
+
+    Private Shared Function CombineEpisodeNfos(episodes As List(Of (Season As Integer, Episode As Integer, Text As String)), existingBytes As Byte()) As Byte()
+        Dim existing As New List(Of Xml.Linq.XElement)
+        If existingBytes IsNot Nothing Then
+            Using reader As New StreamReader(New MemoryStream(existingBytes))
+                existing = NfoExtras.ReadRoots(reader.ReadToEnd(), "episodedetails")
+            End Using
+        End If
+
+        Dim builder As New StringBuilder
+        For Each episode In episodes
+            Dim season = episode.Season.ToString(Globalization.CultureInfo.InvariantCulture)
+            Dim number = episode.Episode.ToString(Globalization.CultureInfo.InvariantCulture)
+            Dim previous = existing.FirstOrDefault(Function(f) f.Element("season")?.Value.Trim = season AndAlso f.Element("episode")?.Value.Trim = number)
+            Dim text = NfoExtras.KeepUnknownTags(GetType(MediaContainers.EpisodeDetails), "episodedetails", episode.Text, previous)
+            If builder.Length > 0 Then
+                builder.Append(Environment.NewLine)
+                text = text.Remove(0, text.IndexOf(Environment.NewLine) + 1)
+            End If
+            builder.Append(text)
         Next
         Return Encoding.UTF8.GetBytes(builder.ToString())
     End Function
@@ -2396,6 +2443,7 @@ Public Class NFO
                 End If
 
                 For Each a In FileUtils.GetFilenameList.TVShow(tDBElement, Enums.ModifierType.MainNFO)
+                    Dim existingNfo = NfoExtras.ReadRoot(a, "tvshow")
                     If Not Master.eSettings.GeneralOverwriteNfo Then
                         KeepUnreadableNfo(a, AddressOf IsConformingNFO_TVShow)
                     End If
@@ -2412,9 +2460,10 @@ Public Class NFO
                             End Try
                         End If
 
-                        Using xmlSW As New StreamWriter(a)
+                        Using xmlSW As New Utf8StringWriter
                             tDBElement.NfoPath = a
                             xmlSer.Serialize(xmlSW, tTVShow)
+                            File.WriteAllText(a, NfoExtras.KeepUnknownTags(GetType(MediaContainers.TVShow), "tvshow", xmlSW.ToString, existingNfo))
                         End Using
 
                         If doesExist And fAttWritable Then File.SetAttributes(a, fAtt)

@@ -331,6 +331,7 @@ Namespace FileUtils
                                     Dim lstFiles As New List(Of String)
                                     lstFiles.AddRange(GetFilenameList.TVEpisode(tDBElement, Enums.ModifierType.EpisodeFanart))
                                     lstFiles.AddRange(GetFilenameList.TVEpisode(tDBElement, Enums.ModifierType.EpisodeNFO))
+                                    lstFiles.AddRange(NfoExtras.GetEpisodeNfoFiles(tDBElement.Filename))
                                     lstFiles.AddRange(GetFilenameList.TVEpisode(tDBElement, Enums.ModifierType.EpisodePoster))
                                     lstFiles.AddRange(GetFilenameList.TVEpisode(tDBElement, Enums.ModifierType.EpisodeSubtitle))
                                     lstFiles.AddRange(GetFilenameList.TVEpisode(tDBElement, Enums.ModifierType.EpisodeWatchedFile))
@@ -355,6 +356,8 @@ Namespace FileUtils
                     lstFiles.AddRange(GetFilenameList.MovieSet(tDBElement, Enums.ModifierType.MainKeyart))
                     lstFiles.AddRange(GetFilenameList.MovieSet(tDBElement, Enums.ModifierType.MainLandscape))
                     lstFiles.AddRange(GetFilenameList.MovieSet(tDBElement, Enums.ModifierType.MainNFO))
+                    Dim setNfo = NfoExtras.GetSetNfoPath(tDBElement.MovieSet.Title)
+                    If Not String.IsNullOrEmpty(setNfo) Then lstFiles.Add(setNfo)
                     lstFiles.AddRange(GetFilenameList.MovieSet(tDBElement, Enums.ModifierType.MainPoster))
                     lstFiles = lstFiles.Distinct().ToList()  'remove double entries
                     lstFiles.Sort()
@@ -2475,7 +2478,7 @@ Namespace FileUtils
         ''' </summary>
         ''' <param name="directoryName"></param>
         ''' <returns></returns>
-        Private Shared Function CleanDirectoryForKodi(ByVal directoryName As String) As String
+        Friend Shared Function CleanDirectoryForKodi(ByVal directoryName As String) As String
             'Same rules as Kodi: characters like ":" or "?" become "_" and trailing dots and spaces are removed
             For Each someChar In Path.GetInvalidFileNameChars()
                 directoryName = directoryName.Replace(someChar, "_"c)

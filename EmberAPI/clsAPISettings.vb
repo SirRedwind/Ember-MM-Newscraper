@@ -1592,7 +1592,8 @@ Public Class Settings
     End Function
 
     Public Function MovieSetNFOAnyEnabled() As Boolean
-        Return (MovieSetUseExpert AndAlso Not String.IsNullOrEmpty(MovieSetPathExpertSingle) AndAlso Not String.IsNullOrEmpty(MovieSetNFOExpertSingle))
+        Return (MovieSetUseMatrix AndAlso Not String.IsNullOrEmpty(MovieSetPathMatrix)) OrElse
+            (MovieSetUseExpert AndAlso Not String.IsNullOrEmpty(MovieSetPathExpertSingle) AndAlso Not String.IsNullOrEmpty(MovieSetNFOExpertSingle))
     End Function
 
     Public Function MovieSetPosterAnyEnabled() As Boolean

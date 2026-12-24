@@ -1285,6 +1285,19 @@ Namespace MediaContainers
             End Get
         End Property
 
+        ''' <summary>
+        ''' Original language as used by Kodi 22, for example "en". Not stored in the database, an existing NFO keeps it.
+        ''' </summary>
+        <XmlElement("originallanguage")>
+        Public Property OriginalLanguage() As String = String.Empty
+
+        <XmlIgnore()>
+        Public ReadOnly Property OriginalLanguageSpecified() As Boolean
+            Get
+                Return Not String.IsNullOrEmpty(OriginalLanguage)
+            End Get
+        End Property
+
         <XmlElement("originaltitle")>
         Public Property OriginalTitle() As String = String.Empty
 
@@ -2892,6 +2905,19 @@ Namespace MediaContainers
         Public ReadOnly Property TitleSpecified() As Boolean
             Get
                 Return Not String.IsNullOrEmpty(Title)
+            End Get
+        End Property
+
+        ''' <summary>
+        ''' Original language as used by Kodi 22, for example "en". Not stored in the database, an existing NFO keeps it.
+        ''' </summary>
+        <XmlElement("originallanguage")>
+        Public Property OriginalLanguage() As String = String.Empty
+
+        <XmlIgnore()>
+        Public ReadOnly Property OriginalLanguageSpecified() As Boolean
+            Get
+                Return Not String.IsNullOrEmpty(OriginalLanguage)
             End Get
         End Property
 

@@ -4,6 +4,18 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Kodi 22 NFO files (1.13.0, 2026-12-24, awaiting acceptance)
+
+Based on the source of Kodi 22.0 RC2. Kodi 21 keeps reading the same files as before.
+
+- **Files with several episodes:** Kodi 22 only reads the first episode of a shared NFO and gives its details to all of them, unless each episode has its own `<video>-S01E02.nfo`. Ember writes these in addition to the shared NFO when the Kodi (Frodo) episode NFO is enabled, reads them if the shared one is missing, and includes them when the video is renamed or deleted.
+- **Tags Ember does not use** and attributes of the first tag, for example `override="true"`, stay in movie, TV show and episode NFOs. They used to be lost at every save. They are not taken over if the IDs belong to another title.
+- **`originallanguage`** is written for movies and TV shows scraped from TMDb. It is kept from the existing NFO and not stored in the database, so the database is unchanged and older versions still open it.
+- **`set.nfo`** with title and plot is written to the folder of the set in Kodi's movie set folder. A title or other tags changed there by hand are kept, and an unreadable file is left alone.
+- **Command line:** `-updatemovies` and `-updatetvshows` without a source scanned nothing since 2021 because "all sources" was passed on as source -1. They scan all sources again.
+- New [Kodi NFO fixture](../EmberAPI_Test/Fixtures/KodiNfo/KodiNfo.cs) with 32 assertions. Both Release builds have zero errors and both architectures passed 586 assertions. A live TMDb scrape of test files produced all four kinds of files.
+- Not included: thumbs for each episode of a shared file, season names and season plots in `tvshow.nfo`.
+
 ## Language codes and flags (1.12.10, 2026-12-24)
 
 - A language chosen in the metadata editor, or reported by MediaInfo with a 2-letter code such as `en`, was saved with its name but without its 3-letter code for every language that has only one 3-letter code (7994 of the 8014 in the list, English included). The flag and the language in the NFO were therefore missing. The lookup now uses the one code there is. FumbDuck reported the missing flag on the Kodi forum.

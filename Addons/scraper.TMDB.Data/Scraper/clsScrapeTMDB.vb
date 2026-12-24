@@ -691,6 +691,9 @@ Public Class Scraper
 
         If checkSearchCancellation AndAlso bwTMDB.CancellationPending Then Return Nothing
 
+        'OriginalLanguage
+        nMovie.OriginalLanguage = GetOriginalLanguage(Result.OriginalLanguage)
+
         'OriginalTitle
         If FilteredOptions.bMainOriginalTitle Then
             nMovie.OriginalTitle = Result.OriginalTitle
@@ -826,6 +829,14 @@ Public Class Scraper
         If checkSearchCancellation AndAlso bwTMDB.CancellationPending Then Return Nothing
 
         Return nMovie
+    End Function
+
+    ''' <summary>
+    ''' TMDb uses "xx" for titles without spoken language and "cn" for Cantonese, neither is a language code Kodi accepts
+    ''' </summary>
+    Private Shared Function GetOriginalLanguage(value As String) As String
+        If String.IsNullOrWhiteSpace(value) OrElse value = "xx" Then Return String.Empty
+        Return If(value = "cn", "zh", value)
     End Function
 
     Private Shared Function ReturnedLanguage(movie As TMDbLib.Objects.Movies.Movie, value As String,
@@ -1485,6 +1496,9 @@ Public Class Scraper
         End If
 
         If bwTMDB.CancellationPending Then Return Nothing
+
+        'OriginalLanguage
+        nTVShow.OriginalLanguage = GetOriginalLanguage(Result.OriginalLanguage)
 
         'OriginalTitle
         If filteredOptions.bMainOriginalTitle Then
