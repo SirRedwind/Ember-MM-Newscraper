@@ -61,9 +61,18 @@ namespace XBMCRPC
 
         internal JsonSerializer Serializer { get; private set; }
 
+        // WebRequest.Timeout has no effect on asynchronous requests
+        const int RequestTimeout = 100000;
+
         async internal Task<T> GetData<T>(string method, object args)
         {
             var request = WebRequest.Create(_settings.JsonInterfaceAddress);
+            using (new global::System.Threading.Timer(state => ((WebRequest)state).Abort(), request, RequestTimeout, global::System.Threading.Timeout.Infinite))
+                return await GetData<T>(request, method, args).ConfigureAwait(false);
+        }
+
+        async Task<T> GetData<T>(WebRequest request, string method, object args)
+        {
             request.Credentials = new NetworkCredential(_settings.UserName, _settings.Password);
             request.ContentType = "application/json";
             request.Method = "POST";

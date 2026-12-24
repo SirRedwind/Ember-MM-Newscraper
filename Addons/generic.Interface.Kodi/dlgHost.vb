@@ -38,6 +38,9 @@ Public Class dlgHost
     'List of all show and movie sources in Ember
     Private LocalSources As New Dictionary(Of String, Enums.ContentType)
     Private RemoteSources As New List(Of String)
+    'Kodi path by Ember source, recognized by comparing the folders
+    Private matchedSources As New Dictionary(Of String, String)
+    Private kodiMovieSetFolder As String = String.Empty
 
 #End Region 'Fields
 
@@ -63,7 +66,8 @@ Public Class dlgHost
         Top = Master.AppPos.Top + (Master.AppPos.Height - Height) \ 2
         StartPosition = FormStartPosition.Manual
 
-        _currentHost = Host
+        'a copy, so that Cancel really cancels
+        _currentHost = Host.Copy
     End Sub
 
 #End Region
@@ -87,6 +91,8 @@ Public Class dlgHost
             txtUsername.Text = _currentHost.Username
             txtPassword.Text = _currentHost.Password
             chkHostRealTimeSync.Checked = _currentHost.RealTimeSync
+            chkHostRemoveItems.Checked = _currentHost.RemoveItems
+            chkHostRemoveItems.Enabled = _currentHost.RealTimeSync
             txtHostMoviesetPath.Text = _currentHost.MovieSetArtworksPath
         Else
             'new host entry (should not be possible)
@@ -114,7 +120,10 @@ Public Class dlgHost
         gbHostDetails.Text = Master.eLang.GetString(1425, "Kodi Host")
         gbHostMoviesetPath.Text = "Kodi " & Master.eLang.GetString(986, "MovieSet Artwork Folder")
 
-        chkHostRealTimeSync.Text = Master.eLang.GetString(1429, "Enable Real Time synchronization")
+        chkHostRealTimeSync.Text = Master.eLang.GetString(99999, "Update Kodi after each save")
+        chkHostRemoveItems.Text = Master.eLang.GetString(99999, "Also remove from Kodi")
+        ttHost.SetToolTip(chkHostRealTimeSync, Master.eLang.GetString(99999, "Watched marks and your ratings in Kodi are kept."))
+        ttHost.SetToolTip(chkHostRemoveItems, Master.eLang.GetString(99999, "Removes movies, TV shows and episodes from Kodi when they are removed from Ember. Kodi forgets that you have watched them."))
         lblCustomRemotePath.Text = String.Concat(Master.eLang.GetString(1074, "Add Custom Kodi Source"), ":")
         lblHostLabel.Text = String.Concat(Master.eLang.GetString(232, "Name"), ":")
         lblHostIP.Text = String.Concat(Master.eLang.GetString(1430, "Kodi IP"), ":")
@@ -255,6 +264,7 @@ Public Class dlgHost
         bwLoadInfo.RunWorkerAsync(1)
         While bwLoadInfo.IsBusy
             Application.DoEvents()
+            Threading.Thread.Sleep(50)
         End While
 
         'add new sources from host
@@ -262,13 +272,48 @@ Public Class dlgHost
             For Each source In currentHostRemoteSources
                 If Not RemoteSources.Contains(source.file) Then RemoteSources.Add(source.file)
             Next
+            For Each source In matchedSources.Values
+                If Not RemoteSources.Contains(source) Then RemoteSources.Add(source)
+            Next
             RemoteSources.Sort()
             colHostRemoteSource.DataSource = RemoteSources.ToArray
+            FillMatchedSources()
         Else
             MessageBox.Show(Master.eLang.GetString(1022, "There was a problem communicating with host or there are no sources configured in Kodi"), Master.eLang.GetString(356, "Warning"), MessageBoxButtons.OK, MessageBoxIcon.Exclamation)
         End If
 
         SetControlsEnabled(True)
+    End Sub
+
+    ''' <summary>
+    ''' Fills the empty Kodi folders with those that have been recognized and tells which ones are missing
+    ''' </summary>
+    Private Sub FillMatchedSources()
+        Dim filled As Integer = 0
+        Dim missing As New List(Of String)
+        For Each row As DataGridViewRow In dgvHostSources.Rows
+            Dim localSource = CStr(row.Cells(0).Value)
+            If Not String.IsNullOrEmpty(CStr(row.Cells(1).Value)) Then Continue For
+            If matchedSources.ContainsKey(localSource) Then
+                row.Cells(1).Value = matchedSources(localSource)
+                filled += 1
+            Else
+                missing.Add(localSource)
+            End If
+        Next
+        If String.IsNullOrEmpty(txtHostMoviesetPath.Text) Then txtHostMoviesetPath.Text = kodiMovieSetFolder
+
+        Dim message = String.Format(Master.eLang.GetString(99999, "{0} folders have been recognized and filled in. Please check them."), filled)
+        If missing.Count > 0 Then
+            message = String.Concat(message, Environment.NewLine, Environment.NewLine,
+                                    Master.eLang.GetString(99999, "Not found in Kodi (these are not updated, or you can choose a folder yourself):"), Environment.NewLine,
+                                    String.Join(Environment.NewLine, missing))
+        End If
+        MessageBox.Show(message, Text, MessageBoxButtons.OK, MessageBoxIcon.Information)
+    End Sub
+
+    Private Sub chkHostRealTimeSync_CheckedChanged(sender As Object, e As EventArgs) Handles chkHostRealTimeSync.CheckedChanged
+        chkHostRemoveItems.Enabled = chkHostRealTimeSync.Checked
     End Sub
 
     Private Sub btnOK_Click(sender As Object, e As EventArgs) Handles btnOK.Click
@@ -326,6 +371,11 @@ Public Class dlgHost
             Case 1
                 'API request: Get all sources of current host
                 currentHostRemoteSources = Kodi.APIKodi.GetSources(_currentHost)
+                matchedSources.Clear()
+                If currentHostRemoteSources IsNot Nothing AndAlso currentHostRemoteSources.Count > 0 Then
+                    matchedSources = Kodi.APIKodi.MatchSources(_currentHost, LocalSources.Keys, currentHostRemoteSources.Select(Function(f) f.file).Distinct.ToList)
+                    kodiMovieSetFolder = Kodi.APIKodi.GetMovieSetFolder(_currentHost)
+                End If
             Case 2
                 'API request: Get JSONRPC version of host
                 JsonHostVersionInfo = Kodi.APIKodi.GetHostJSONVersion(_currentHost)
@@ -339,6 +389,7 @@ Public Class dlgHost
         _currentHost.Password = txtPassword.Text
         _currentHost.Port = CInt(txtPort.Text)
         _currentHost.RealTimeSync = chkHostRealTimeSync.Checked
+        _currentHost.RemoveItems = chkHostRemoveItems.Checked
         _currentHost.Username = txtUsername.Text
         _currentHost.Sources.Clear()
         If dgvHostSources.Rows.Count > 0 Then

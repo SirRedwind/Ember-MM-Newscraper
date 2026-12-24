@@ -4,6 +4,16 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Kodi Interface for Kodi 22 (1.14.0, 2026-12-24, awaiting acceptance)
+
+- The *Kodi Interface* module of 1.13.7 was tested with a private Kodi 22 RC2. It found and updated all items, but each update reset the watched state, last played date and own rating, removed numbered fanart, character art and online images, and sent the runtime of TV shows in minutes instead of seconds. **Do not enable this module in 1.13.7 or older.**
+- Updates only send what Ember knows. The watched state is only raised, never lowered. Images that Ember does not manage and online images stay. Numbered fanart follows the files beside the media. Repeated or empty unique IDs no longer stop an update.
+- *Read Sources from Kodi* recognizes the Kodi folder of each Ember source by comparing the contents, also with other names or on Linux, and reads the movie set folder. It lists what was not found. Items in folders without a Kodi path are skipped for that Kodi.
+- Several Kodis can be updated, each with its own folders. One that is switched off is skipped for a minute instead of delaying every save.
+- Removing an item from Ember no longer removes it from Kodi, unless the new option *Also remove from Kodi* is enabled for that host.
+- Saves from several threads could start the task list twice, and disabling the module during an update could close Ember. Cancel in the host window discards all changes.
+- New [Kodi interface fixture](../EmberAPI_Test/Fixtures/KodiInterface/KodiInterface.cs) with two local servers that answer like Kodi 22. Both Release builds have zero errors and both architectures passed all fixtures.
+
 ## Faster image selection for movie sets (1.13.7, 2026-12-24)
 
 - The image selection of a movie set was never added to the loading that movies and TV shows use. It downloaded every image one after another and showed a list only when all of its images were there. For *Monsters, Inc. Collection* the log shows 28 seconds, 21 of them for 48 posters.

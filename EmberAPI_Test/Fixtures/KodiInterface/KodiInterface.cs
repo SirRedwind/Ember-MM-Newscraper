@@ -1,0 +1,366 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using EmberAPI;
+using EmberAPI.MediaContainers;
+using Newtonsoft.Json.Linq;
+
+// Updating Kodi keeps what only Kodi knows (watched marks, ratings, its own images), reaches every configured Kodi, and removes nothing unasked.
+// Uses two small local servers that answer like Kodi 22, and a hidden desktop for the settings window. --shot saves a picture of that window.
+static class KodiInterface
+{
+    [DllImport("user32", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr CreateDesktop(string name, IntPtr a, IntPtr b, int flags, uint access, IntPtr s);
+    [DllImport("user32", SetLastError = true)] static extern bool SetThreadDesktop(IntPtr desktop);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string type, string title);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string type, string title);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int max);
+    [DllImport("user32")] static extern bool PostMessage(IntPtr window, int message, IntPtr w, IntPtr l);
+    const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
+    static int checks, failed;
+    static Assembly module;
+    static Type tHost, tSource, tApi, tModule;
+    static string root;
+
+    static void Check(bool condition, string message)
+    {
+        checks++;
+        if (condition) return;
+        failed++;
+        Console.WriteLine("FAILED " + message);
+    }
+
+    // A Kodi with one movie, one show, one episode and one movie set.
+    sealed class FakeKodi
+    {
+        public readonly int Port;
+        public readonly List<JObject> Requests = new List<JObject>();
+        public readonly Dictionary<string, string[]> Folders = new Dictionary<string, string[]>();
+        public JObject MovieArt = new JObject();
+        public JObject ShowArt = new JObject();
+
+        public FakeKodi()
+        {
+            HttpListener server;
+            for (var random = new Random(Guid.NewGuid().GetHashCode()); ;)
+            {
+                Port = random.Next(20000, 60000);
+                server = new HttpListener();
+                server.Prefixes.Add("http://localhost:" + Port + "/");
+                try { server.Start(); break; } catch (HttpListenerException) { }
+            }
+            new Thread(() =>
+            {
+                while (true)
+                {
+                    var context = server.GetContext();
+                    JObject request;
+                    using (var reader = new StreamReader(context.Request.InputStream, Encoding.UTF8)) request = JObject.Parse(reader.ReadToEnd());
+                    lock (Requests) Requests.Add(request);
+                    var result = Answer((string)request["method"], request["params"] as JObject ?? new JObject());
+                    var answer = new JObject { ["jsonrpc"] = "2.0", ["id"] = request["id"] };
+                    if (result == null) answer["error"] = new JObject { ["code"] = -32602, ["message"] = "Invalid params." }; else answer["result"] = result;
+                    var bytes = Encoding.UTF8.GetBytes(answer.ToString());
+                    context.Response.OutputStream.Write(bytes, 0, bytes.Length);
+                    context.Response.Close();
+                }
+            }) { IsBackground = true }.Start();
+        }
+
+        JToken Answer(string method, JObject p)
+        {
+            var movie = new JObject { ["movieid"] = 1, ["title"] = "Film", ["playcount"] = 1, ["lastplayed"] = "2026-11-01 20:00:00", ["userrating"] = 8, ["art"] = MovieArt, ["uniqueid"] = new JObject { ["tmdb"] = "1", ["old"] = "x" } };
+            var show = new JObject { ["tvshowid"] = 2, ["title"] = "Show", ["art"] = ShowArt, ["uniqueid"] = new JObject() };
+            var episode = new JObject { ["episodeid"] = 3, ["title"] = "Episode", ["episode"] = 1, ["season"] = 1, ["playcount"] = 1, ["lastplayed"] = "2026-11-02 20:00:00", ["art"] = new JObject { ["thumb"] = "image://video@x/" } };
+            var set = new JObject { ["setid"] = 4, ["title"] = "Set", ["art"] = new JObject { ["fanart"] = "image://http%3a%2f%2fexample.invalid%2ff.jpg/" } };
+            switch (method)
+            {
+                case "JSONRPC.Ping": return "pong";
+                case "JSONRPC.Version": return new JObject { ["version"] = new JObject { ["major"] = 13, ["minor"] = 2000, ["patch"] = 0 } };
+                case "VideoLibrary.GetMovies": return new JObject { ["movies"] = new JArray(movie) };
+                case "VideoLibrary.GetMovieDetails": return new JObject { ["moviedetails"] = movie };
+                case "VideoLibrary.GetTVShows": return new JObject { ["tvshows"] = new JArray(show) };
+                case "VideoLibrary.GetTVShowDetails": return new JObject { ["tvshowdetails"] = show };
+                case "VideoLibrary.GetEpisodes": return new JObject { ["episodes"] = new JArray(episode) };
+                case "VideoLibrary.GetEpisodeDetails": return new JObject { ["episodedetails"] = episode };
+                case "VideoLibrary.GetMovieSets": return new JObject { ["sets"] = new JArray(set) };
+                case "VideoLibrary.GetMovieSetDetails": return new JObject { ["setdetails"] = set };
+                case "Textures.GetTextures": return new JObject { ["textures"] = new JArray() };
+                case "Settings.GetSettingValue": return new JObject { ["value"] = "/storage/Movies/MovieSets/" };
+                case "Files.GetSources": return new JObject { ["sources"] = new JArray(Folders.Keys.Where(k => k.Split('/').Length == 4).Select(k => new JObject { ["file"] = k, ["label"] = k })) };
+                case "Files.GetDirectory":
+                    var folder = (string)p["directory"];
+                    return Folders.ContainsKey(folder) ? new JObject { ["files"] = new JArray(Folders[folder].Select(n => new JObject { ["file"] = folder + n + "/", ["label"] = n, ["filetype"] = "directory" })) } : null;
+                default: return "OK";
+            }
+        }
+
+        public JObject Last(string method) { lock (Requests) return Requests.LastOrDefault(r => (string)r["method"] == method)?["params"] as JObject; }
+        public int Count(string part) { lock (Requests) return Requests.Count(r => ((string)r["method"]).Contains(part)); }
+        public void Clear() { lock (Requests) Requests.Clear(); }
+    }
+
+    static void Set(object target, string name, object value) => target.GetType().GetProperty(name).SetValue(target, value);
+    static object NewHost(FakeKodi kodi, string label, string movies, string tv)
+    {
+        var host = Activator.CreateInstance(tHost, true);
+        Set(host, "Label", label); Set(host, "Address", "localhost"); Set(host, "Port", kodi.Port); Set(host, "RealTimeSync", true); Set(host, "MovieSetArtworksPath", "/storage/Movies/MovieSets/");
+        AddSource(host, root + @"\Movies\Action", movies, Enums.ContentType.Movie);
+        AddSource(host, root + @"\TV", tv, Enums.ContentType.TV);
+        return host;
+    }
+    static void AddSource(object host, string local, string remote, Enums.ContentType type)
+    {
+        var source = Activator.CreateInstance(tSource, true);
+        Set(source, "LocalPath", local); Set(source, "RemotePath", remote); Set(source, "ContentType", type);
+        ((IList)tHost.GetProperty("Sources").GetValue(host)).Add(source);
+    }
+    static object Api(object host, bool automatic = false) => tApi.GetConstructors()[0].Invoke(new[] { host, automatic });
+    static bool Update(object host, string method, Database.DBElement element)
+    {
+        var info = tApi.GetMethod(method);
+        var args = new object[info.GetParameters().Length];
+        args[0] = element; if (args.Length > 1) args[1] = false;
+        return Task.Run(() => (Task<bool>)info.Invoke(Api(host), args)).Result;
+    }
+    static T Static<T>(string name, params object[] args) => (T)tApi.GetMethods(Any).Single(m => m.Name == name && m.GetParameters().Length == args.Length).Invoke(null, args);
+    static string Touch(string path) { Directory.CreateDirectory(Path.GetDirectoryName(path)); File.WriteAllText(path, "x"); return path; }
+
+    static Database.DBElement Movie(int playcount = 0)
+    {
+        string name = root + @"\Movies\Action\Film\Film";
+        var element = new Database.DBElement(Enums.ContentType.Movie) { Filename = name + ".mkv", NfoPath = name + ".nfo", IsOnline = true, Source = new Database.DBSource { Path = root + @"\Movies\Action" }, Movie = new Movie { Title = "Film", Plot = "New", PlayCount = playcount } };
+        element.ImagesContainer = new ImagesContainer();
+        element.ImagesContainer.Poster.LocalFilePath = name + "-poster.jpg";
+        element.Movie.UniqueIDs.TMDbId = 2;
+        return element;
+    }
+    static Database.DBElement Show()
+    {
+        var element = new Database.DBElement(Enums.ContentType.TVShow) { ShowPath = root + @"\TV\Show", NfoPath = root + @"\TV\Show\tvshow.nfo", IsOnline = true, Source = new Database.DBSource { Path = root + @"\TV" }, TVShow = new TVShow { Title = "Show", Runtime = "45" } };
+        element.ImagesContainer = new ImagesContainer();
+        element.TVShow.UniqueIDs.TVDbId = 77;
+        return element;
+    }
+
+    static void Paths()
+    {
+        Func<string, string, string, string> translate = (path, local, remote) => Static<string>("TranslatePath", path, local, remote);
+        Check(translate(@"G:\NAS\Movies\Action\A\a.mkv", @"g:\nas\movies", "/storage/Movies/") == "/storage/Movies/Action/A/a.mkv", "folder on Linux");
+        Check(translate(@"G:\Movies\A\", @"G:\Movies\", "smb://nas/Movies") == "smb://nas/Movies/A/", "network address, end of a folder stays");
+        Check(translate(@"G:\Movies\A\a.mkv", @"G:\Movies", @"\\nas\m$\Movies\") == @"\\nas\m$\Movies\A\a.mkv", "hidden share");
+        Check(translate(@"G:\Movies Shared\a.mkv", @"G:\Movies", "/m/") == "", "another folder with a similar name");
+        Check(translate(@"G:\Movies", @"G:\Movies", "/m/") == "/m/", "the source itself");
+        var host = Activator.CreateInstance(tHost, true);
+        AddSource(host, @"G:\Movies", "/all/", Enums.ContentType.Movie); AddSource(host, @"G:\Movies\Kids", "/kids/", Enums.ContentType.Movie); AddSource(host, @"G:\TV", "", Enums.ContentType.TV);
+        var remote2 = tApi.GetMethod("GetRemotePath");
+        Check((string)remote2.Invoke(Api(host), new object[] { @"G:\Movies\Kids\a.mkv" }) == "/kids/a.mkv", "the nearest source is used");
+        Check((string)remote2.Invoke(Api(host), new object[] { @"G:\TV\a.mkv" }) == "", "a source without a Kodi folder is unknown");
+    }
+
+    static void Artwork()
+    {
+        var ember = new Dictionary<string, string> { ["poster"] = "/p.jpg", ["banner"] = null, ["fanart"] = null, ["keyart"] = "", ["clearart"] = null };
+        var kodi = new Dictionary<string, string> { ["poster"] = "image://old/", ["banner"] = "image:///storage/banner.jpg/", ["fanart"] = "image://https%3a%2f%2fexample.invalid%2ff.jpg/", ["keyart"] = "image:///k.jpg/", ["characterart"] = "image:///c.jpg/", ["fanart1"] = "image:///1.jpg/", ["fanart2"] = "image:///2.jpg/", ["fanart3"] = "image://http%3a%2f%2fexample.invalid%2f3.jpg/" };
+        var changes = Static<Dictionary<string, string>>("GetArtworkChanges", ember, kodi, null);
+        Check(changes.Count == 2 && changes["poster"] == "/p.jpg" && changes["banner"] == null, "only known images change: " + string.Join(",", changes.Keys));
+        changes = Static<Dictionary<string, string>>("GetArtworkChanges", ember, kodi, new Dictionary<string, string> { ["fanart1"] = "/1.jpg", ["fanart4"] = "/4.jpg" });
+        Check(changes.Count == 5 && changes["fanart1"] == "/1.jpg" && changes["fanart4"] == "/4.jpg" && changes["fanart2"] == null, "numbered fanart follows the disk: " + string.Join(",", changes.Keys));
+        Check(Static<Dictionary<string, string>>("GetArtworkChanges", ember, null, null).Count == 1, "an item without images in Kodi");
+        var ids = Static<Dictionary<string, string>>("GetUniqueIDChanges", new[] { new KeyValuePair<string, string>("imdb", "tt1"), new KeyValuePair<string, string>("imdb", "tt2"), new KeyValuePair<string, string>("tmdb", "") }, new Dictionary<string, string> { ["tvdb"] = "3" });
+        Check(ids.Count == 2 && ids["imdb"] == "tt2" && ids["tvdb"] == null, "a repeated or empty ID does no harm");
+    }
+
+    static void Updates(FakeKodi kodi, object host)
+    {
+        Touch(root + @"\Movies\Action\Film\Film.mkv"); Touch(root + @"\Movies\Action\Film\Film.nfo"); Touch(root + @"\Movies\Action\Film\Film-poster.jpg");
+        Touch(root + @"\Movies\Action\Film\Film-fanart1.jpg"); Touch(root + @"\Movies\Action\Film\fanart2.jpg"); Touch(root + @"\Movies\Action\Film\Other-fanart3.jpg");
+        Touch(root + @"\TV\Show\tvshow.nfo"); Touch(root + @"\TV\Show\fanart1.jpg");
+        kodi.MovieArt = new JObject { ["fanart1"] = "image://x/", ["characterart"] = "image://c/", ["set.poster"] = "image://s/" };
+        kodi.ShowArt = new JObject { ["fanart1"] = "image://x/", ["fanart2"] = "image://gone/" };
+
+        Check(Update(host, "UpdateInfo_Movie", Movie()), "movie updated");
+        var sent = kodi.Last("VideoLibrary.SetMovieDetails");
+        foreach (string name in new[] { "playcount", "lastplayed", "userrating", "rating", "runtime", "year", "imdbnumber" }) Check(sent[name] == null, "movie: " + name + " is not overwritten");
+        var art = (JObject)sent["art"];
+        Check((string)art["poster"] == "/storage/Movies/Action/Film/Film-poster.jpg" && (string)art["fanart1"] == "/storage/Movies/Action/Film/Film-fanart1.jpg" && (string)art["fanart2"] == "/storage/Movies/Action/Film/fanart2.jpg", "movie images: " + art);
+        Check(art.Count == 3, "movie: other images stay, " + art.Count);
+        Check((string)sent["uniqueid"]["tmdb"] == "2" && sent["uniqueid"]["old"].Type == JTokenType.Null, "movie IDs");
+        Update(host, "UpdateInfo_Movie", Movie(3));
+        Check((int?)kodi.Last("VideoLibrary.SetMovieDetails")["playcount"] == 3, "a higher watched count of Ember is added");
+
+        Check(Update(host, "UpdateInfo_TVShow", Show()), "show updated");
+        sent = kodi.Last("VideoLibrary.SetTVShowDetails");
+        Check((int)sent["runtime"] == 2700, "show runtime in seconds, was " + sent["runtime"]);
+        Check(sent["art"]["fanart1"].Type == JTokenType.String && sent["art"]["fanart2"].Type == JTokenType.Null, "show: a deleted numbered fanart goes, the others stay");
+
+        var show = Show();
+        var episode = new Database.DBElement(Enums.ContentType.TVEpisode) { ShowPath = show.ShowPath, Filename = Touch(root + @"\TV\Show\S01E01.mkv"), Source = show.Source, IsOnline = true, TVShow = show.TVShow, TVEpisode = new EpisodeDetails { Title = "Episode", Season = 1, Episode = 1 } };
+        episode.ImagesContainer = new ImagesContainer();
+        Check(Update(host, "UpdateInfo_TVEpisode", episode), "episode updated");
+        sent = kodi.Last("VideoLibrary.SetEpisodeDetails");
+        foreach (string name in new[] { "playcount", "lastplayed", "userrating", "dateadded" }) Check(sent[name] == null, "episode: " + name + " is not overwritten");
+
+        var set = new Database.DBElement(Enums.ContentType.MovieSet) { MovieSet = new Movieset { Title = "Set" } };
+        set.ImagesContainer = new ImagesContainer();
+        set.ImagesContainer.Poster.LocalFilePath = root + @"\Sets\Set\poster.jpg";
+        Check(Update(host, "UpdateInfo_MovieSet", set), "movie set updated");
+        art = (JObject)kodi.Last("VideoLibrary.SetMovieSetDetails")["art"];
+        Check(art.Count == 1 && (string)art["poster"] == "/storage/Movies/MovieSets/Set/poster.jpg", "movie set images: " + art);
+    }
+
+    static void TwoKodis(FakeKodi first, FakeKodi second, object firstHost, object secondHost)
+    {
+        first.Clear(); second.Clear();
+        var instance = Activator.CreateInstance(tModule);
+        var settings = tModule.GetField("_SpecialSettings", Any).GetValue(instance);
+        var hosts = (IList)settings.GetType().GetProperty("Hosts").GetValue(settings);
+        hosts.Add(firstHost); hosts.Add(secondHost);
+        var run = tModule.GetMethod("RunGeneric");
+        Action<Enums.ModuleEventType> send = type => run.Invoke(instance, new object[] { type, null, null, Movie() });
+        Func<bool> busy = () => (bool)tModule.GetProperty("IsBusy").GetValue(instance);
+        Action wait = () => { var clock = Stopwatch.StartNew(); while (busy() && clock.ElapsedMilliseconds < 20000) { Application.DoEvents(); Thread.Sleep(5); } Check(!busy(), "tasks finished"); };
+
+        Parallel.For(0, 20, i => send(Enums.ModuleEventType.Sync_Movie));
+        wait();
+        Check(first.Count("SetMovieDetails") == 20 && second.Count("SetMovieDetails") == 20, "saves from several threads reach both Kodis: " + first.Count("SetMovieDetails") + " and " + second.Count("SetMovieDetails"));
+        Check((string)second.Last("VideoLibrary.SetMovieDetails")["art"]["poster"] == @"\\nas\Movies\Action\Film\Film-poster.jpg", "each Kodi gets its own paths");
+        send(Enums.ModuleEventType.Remove_Movie); wait();
+        Check(first.Count("RemoveMovie") + second.Count("RemoveMovie") == 0, "nothing is removed from Kodi unless it is wanted");
+        Set(secondHost, "RemoveItems", true);
+        send(Enums.ModuleEventType.Remove_Movie); wait();
+        Check(first.Count("RemoveMovie") == 0 && second.Count("RemoveMovie") == 1, "removed only from the Kodi where it is wanted");
+        Set(secondHost, "RemoveItems", false);
+
+        // a folder that only the first Kodi has
+        AddSource(firstHost, root + @"\Movies\Extra", "/storage/Extra/", Enums.ContentType.Movie);
+        first.Clear(); second.Clear();
+        var extra = Movie(); extra.Filename = Touch(root + @"\Movies\Extra\Film\Film.mkv");
+        run.Invoke(instance, new object[] { Enums.ModuleEventType.Sync_Movie, null, null, extra }); wait();
+        Check(first.Count("SetMovieDetails") == 1 && second.Count("") == 0, "a Kodi without this folder is left alone: " + first.Count("SetMovieDetails") + ", " + second.Count(""));
+
+        // the first Kodi is switched off
+        Set(firstHost, "Address", "localhost"); Set(firstHost, "Port", 1);
+        second.Clear();
+        var time = Stopwatch.StartNew();
+        for (int i = 0; i < 10; i++) send(Enums.ModuleEventType.Sync_Movie);
+        wait();
+        Check(second.Count("SetMovieDetails") == 10, "one Kodi that is off does not stop the other");
+        Check(time.ElapsedMilliseconds < 12000, "a Kodi that is off is asked once, took " + time.ElapsedMilliseconds + " ms");
+        Set(firstHost, "Port", first.Port);
+    }
+
+    static void Settings(FakeKodi kodi, bool shot)
+    {
+        foreach (string name in new[] { "Alpha", "Beta", "Gamma" }) { Directory.CreateDirectory(root + @"\A\Movies\Classics\" + name); Directory.CreateDirectory(root + @"\B\Movies\Kids TV\" + name + " Kids"); }
+        Directory.CreateDirectory(root + @"\B\Other\Unknown");
+        // two folders with the same name on different computers, only the contents tell them apart
+        kodi.Folders["/storage/Movies/"] = new[] { "Classics" }; kodi.Folders["/storage/Movies/Classics/"] = new[] { "Something", "Else" };
+        kodi.Folders["/storage/More/"] = new[] { "Classics" }; kodi.Folders["/storage/More/Classics/"] = new[] { "Alpha", "Beta", "Gamma" };
+        kodi.Folders["/storage/KidsTV/"] = new[] { "Alpha Kids", "Beta Kids", "Gamma Kids" };
+        foreach (string path in new[] { @"\A\Movies\Classics", @"\B\Movies\Kids TV", @"\B\Other" })
+            using (var command = Master.DB.MyVideosDBConn.CreateCommand())
+            {
+                command.CommandText = "INSERT INTO moviesource (strName, strPath, bRecursive, bFoldername, bSingle, strLastScan) VALUES ('m" + path.Length + "', '" + (root + path).Replace("'", "''") + "', 1, 0, 0, '')";
+                command.ExecuteNonQuery();
+            }
+
+        var original = Activator.CreateInstance(tHost, true);
+        Set(original, "Label", "Media PC"); Set(original, "Address", "localhost"); Set(original, "Port", kodi.Port);
+        string message = null;
+        IntPtr desktop = Desktop;
+        var closer = new Thread(() =>
+        {
+            SetThreadDesktop(desktop);
+            for (int i = 0; i < 400 && message == null; i++)
+            {
+                Thread.Sleep(50);
+                var box = FindWindow("#32770", null);
+                if (box == IntPtr.Zero) continue;
+                var text = new StringBuilder(2000);
+                for (var child = IntPtr.Zero; (child = FindWindowEx(box, child, "Static", null)) != IntPtr.Zero;) { var part = new StringBuilder(2000); GetWindowText(child, part, 2000); text.Append(part); }
+                PostMessage(box, 0x10, IntPtr.Zero, IntPtr.Zero);
+                message = text.ToString();
+            }
+        }) { IsBackground = true };
+        closer.Start();
+        using (var form = (Form)Activator.CreateInstance(module.GetTypes().Single(t => t.Name == "dlgHost"), new[] { original }))
+        {
+            Func<string, Control> find = name => form.Controls.Find(name, true).Single();
+            form.Shown += (s, e) => form.BeginInvoke(new Action(() =>
+            {
+                Check(!find("chkHostRemoveItems").Enabled && !((CheckBox)find("chkHostRemoveItems")).Checked, "removing is off, and needs automatic updates");
+                ((CheckBox)find("chkHostRealTimeSync")).Checked = true;
+                Check(find("chkHostRemoveItems").Enabled, "removing can be chosen");
+                ((Button)find("btnHostPopulateSources")).PerformClick();
+                var grid = (DataGridView)find("dgvHostSources");
+                Func<string, string> remote = path => (string)grid.Rows.Cast<DataGridViewRow>().Single(r => (string)r.Cells[0].Value == root + path).Cells[1].Value ?? "";
+                Check(remote(@"\A\Movies\Classics") == "/storage/More/Classics/", "recognized by its contents: " + remote(@"\A\Movies\Classics"));
+                Check(remote(@"\B\Movies\Kids TV") == "/storage/KidsTV/", "recognized with another name: " + remote(@"\B\Movies\Kids TV"));
+                Check(remote(@"\B\Other") == "", "an unknown folder stays empty: " + remote(@"\B\Other"));
+                Check(find("txtHostMoviesetPath").Text == "/storage/Movies/MovieSets/", "movie set folder read from Kodi");
+                if (shot) using (var picture = new Bitmap(form.Width, form.Height)) { form.DrawToBitmap(picture, new Rectangle(Point.Empty, picture.Size)); picture.Save("dlgHost.png"); }
+                form.DialogResult = DialogResult.Cancel;
+            }));
+            form.ShowDialog();
+        }
+        Check(message != null && message.Contains("2 ") && message.Contains(@"\B\Other"), "the message names what is missing: " + message);
+        Check(((IList)tHost.GetProperty("Sources").GetValue(original)).Count == 0 && !(bool)tHost.GetProperty("RealTimeSync").GetValue(original), "Cancel changes nothing");
+    }
+
+    static IntPtr Desktop;
+    static string step;
+    static void Step(string name) => step = name;
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static void Run(string[] args)
+    {
+        Master.SettingsPath = Directory.CreateDirectory("profile").FullName;
+        Master.eSettings = new Settings { MovieSetUseMatrix = true, MovieSetPathMatrix = root + @"\Sets" };
+        AdvancedSettings.Start();
+        Check(Master.DB.Connect_MyVideos(), "isolated database opened");
+        string folder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, @"Modules\generic.interface.kodi");
+        AppDomain.CurrentDomain.AssemblyResolve += (s, e) => { string file = Path.Combine(folder, new AssemblyName(e.Name).Name + ".dll"); return File.Exists(file) ? Assembly.LoadFrom(file) : null; };
+        module = Assembly.LoadFrom(Path.Combine(folder, "generic.Interface.Kodi.dll"));
+        tModule = module.GetTypes().Single(t => t.Name == "KodiInterface"); tHost = tModule.GetNestedType("Host", Any); tSource = tModule.GetNestedType("Source", Any); tApi = module.GetTypes().Single(t => t.Name == "APIKodi");
+        FakeKodi first = new FakeKodi(), second = new FakeKodi();
+        object firstHost = NewHost(first, "One", "/storage/Movies/Action/", "/storage/TV/"), secondHost = NewHost(second, "Two", @"\\nas\Movies\Action", @"\\nas\TV");
+        Step("Paths"); Paths();
+        Step("Artwork"); Artwork();
+        Step("Updates"); Updates(first, firstHost);
+        Step("TwoKodis"); TwoKodis(first, second, firstHost, secondHost);
+        Step("Settings"); Settings(first, args.Contains("--shot"));
+        Master.DB.Close_MyVideos();
+    }
+
+    static int Main(string[] args)
+    {
+        AppDomain.CurrentDomain.UnhandledException += (s, e) => { Console.WriteLine("Unhandled " + e.ExceptionObject); Environment.Exit(2); };
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException, false);
+        new Thread(() => { Thread.Sleep(50000); Console.WriteLine("FAILED no result after 50 seconds in " + step); Environment.Exit(3); }) { IsBackground = true }.Start();
+        Check(Environment.Is64BitProcess == args.Contains("--x64"), "requested fixture architecture");
+        WebRequest.DefaultWebProxy = null;
+        root = Directory.CreateDirectory("library").FullName;
+        Desktop = CreateDesktop("EmberKodiFixture" + Process.GetCurrentProcess().Id, IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero);
+        var thread = new Thread(() =>
+        {
+            // Run is a method of its own, because Ember's classes create windows as soon as they are loaded
+            if (!SetThreadDesktop(Desktop)) throw new Exception("no hidden desktop " + Marshal.GetLastWin32Error());
+            Run(args);
+        });
+        thread.SetApartmentState(ApartmentState.MTA);
+        thread.Start(); thread.Join();
+        Console.WriteLine(failed == 0 ? "Passed {0} Kodi interface assertions." : "FAILED {1} of {0} assertions.", checks, failed);
+        return failed == 0 ? 0 : 1;
+    }
+}

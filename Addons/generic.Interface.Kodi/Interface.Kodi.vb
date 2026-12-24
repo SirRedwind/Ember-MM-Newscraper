@@ -231,8 +231,14 @@ Public Class KodiInterface
     End Function
 
     Private Sub AddTask(ByRef nTask As KodiTask)
-        TaskList.Enqueue(nTask)
-        If TasksDone Then
+        Dim bStart As Boolean
+        'saves can come from several threads
+        SyncLock TaskList
+            TaskList.Enqueue(nTask)
+            bStart = TasksDone
+            TasksDone = False
+        End SyncLock
+        If bStart Then
             RunTasks()
         Else
             ChangeTaskManagerStatus(lblTaskManagerStatus, String.Concat("Pending Tasks: ", (TaskList.Count + 1).ToString))
@@ -244,16 +250,29 @@ Public Class KodiInterface
         Dim GenericEventActionAsync As New Action(Of GenericEventCallBackAsync)(AddressOf Handle_GenericEventAsync)
         Dim GenericEventProgressAsync = New Progress(Of GenericEventCallBackAsync)(GenericEventActionAsync)
 
-        TasksDone = False
-        While TaskList.Count > 0
-            ChangeTaskManagerStatus(lblTaskManagerStatus, String.Concat("Pending Tasks: ", TaskList.Count.ToString))
-            ChangeTaskManagerProgressBar(tspTaskManager, ProgressBarStyle.Marquee)
-            Dim kTask As KodiTask = TaskList.Dequeue()
-            If Not Await GenericRunCallBack(kTask.mType, kTask.mDBElement, GenericEventProgressAsync, kTask.mHost, kTask.mInternalType) Then
+        While True
+            Dim kTask As KodiTask
+            Dim iPending As Integer
+            SyncLock TaskList
+                iPending = TaskList.Count
+                If iPending = 0 Then
+                    TasksDone = True
+                    Exit While
+                End If
+                kTask = TaskList.Dequeue()
+            End SyncLock
+            Try
+                ChangeTaskManagerStatus(lblTaskManagerStatus, String.Concat("Pending Tasks: ", iPending.ToString))
+                ChangeTaskManagerProgressBar(tspTaskManager, ProgressBarStyle.Marquee)
+                If Not Await GenericRunCallBack(kTask.mType, kTask.mDBElement, GenericEventProgressAsync, kTask.mHost, kTask.mInternalType) Then
+                    getError = True
+                End If
+            Catch ex As Exception
+                'one failed task must not stop the others
+                logger.Error(ex, New StackFrame().GetMethod().Name)
                 getError = True
-            End If
+            End Try
         End While
-        TasksDone = True
         ChangeTaskManagerProgressBar(tspTaskManager, ProgressBarStyle.Continuous)
         ChangeTaskManagerStatus(lblTaskManagerStatus, "No Pending Tasks")
         If Not getError Then
@@ -466,8 +485,8 @@ Public Class KodiInterface
                                 getError = True
                             End If
                         Else
-                            For Each tHost As Host In _SpecialSettings.Hosts.Where(Function(f) f.RealTimeSync AndAlso f.Sources.Where(Function(c) c.ContentType = Enums.ContentType.Movie).Count > 0)
-                                Dim _APIKodi As New Kodi.APIKodi(tHost)
+                            For Each tHost As Host In _SpecialSettings.Hosts.Where(Function(f) f.RealTimeSync AndAlso f.RemoveItems AndAlso f.HasSourceFor(mDBElement))
+                                Dim _APIKodi As New Kodi.APIKodi(tHost, True)
 
                                 'connection test
                                 If Await Task.Run(Function() _APIKodi.GetConnectionToHost) Then
@@ -537,8 +556,8 @@ Public Class KodiInterface
                                 getError = True
                             End If
                         Else
-                            For Each tHost In _SpecialSettings.Hosts.Where(Function(f) f.RealTimeSync AndAlso f.Sources.Where(Function(c) c.ContentType = Enums.ContentType.TV).Count > 0)
-                                Dim _APIKodi As New Kodi.APIKodi(tHost)
+                            For Each tHost In _SpecialSettings.Hosts.Where(Function(f) f.RealTimeSync AndAlso f.RemoveItems AndAlso f.HasSourceFor(mDBElement))
+                                Dim _APIKodi As New Kodi.APIKodi(tHost, True)
 
                                 'connection test
                                 If Await Task.Run(Function() _APIKodi.GetConnectionToHost) Then
@@ -607,8 +626,8 @@ Public Class KodiInterface
                                 getError = True
                             End If
                         Else
-                            For Each tHost In _SpecialSettings.Hosts.Where(Function(f) f.RealTimeSync AndAlso f.Sources.Where(Function(c) c.ContentType = Enums.ContentType.TV).Count > 0)
-                                Dim _APIKodi As New Kodi.APIKodi(tHost)
+                            For Each tHost In _SpecialSettings.Hosts.Where(Function(f) f.RealTimeSync AndAlso f.RemoveItems AndAlso f.HasSourceFor(mDBElement))
+                                Dim _APIKodi As New Kodi.APIKodi(tHost, True)
 
                                 'connection test
                                 If Await Task.Run(Function() _APIKodi.GetConnectionToHost) Then
@@ -678,8 +697,8 @@ Public Class KodiInterface
                                     getError = True
                                 End If
                             Else
-                                For Each tHost As Host In _SpecialSettings.Hosts.Where(Function(f) f.RealTimeSync AndAlso f.Sources.Where(Function(c) c.ContentType = Enums.ContentType.Movie).Count > 0)
-                                    Dim _APIKodi As New Kodi.APIKodi(tHost)
+                                For Each tHost As Host In _SpecialSettings.Hosts.Where(Function(f) f.RealTimeSync AndAlso f.HasSourceFor(mDBElement))
+                                    Dim _APIKodi As New Kodi.APIKodi(tHost, True)
 
                                     'connection test
                                     If Await Task.Run(Function() _APIKodi.GetConnectionToHost) Then
@@ -755,7 +774,7 @@ Public Class KodiInterface
                             End If
                         Else
                             For Each tHost In _SpecialSettings.Hosts.Where(Function(f) f.RealTimeSync AndAlso Not String.IsNullOrEmpty(f.MovieSetArtworksPath))
-                                Dim _APIKodi As New Kodi.APIKodi(tHost)
+                                Dim _APIKodi As New Kodi.APIKodi(tHost, True)
 
                                 'connection test
                                 If Await Task.Run(Function() _APIKodi.GetConnectionToHost) Then
@@ -826,8 +845,8 @@ Public Class KodiInterface
                                     getError = True
                                 End If
                             Else
-                                For Each tHost In _SpecialSettings.Hosts.Where(Function(f) f.RealTimeSync AndAlso f.Sources.Where(Function(c) c.ContentType = Enums.ContentType.TV).Count > 0)
-                                    Dim _APIKodi As New Kodi.APIKodi(tHost)
+                                For Each tHost In _SpecialSettings.Hosts.Where(Function(f) f.RealTimeSync AndAlso f.HasSourceFor(mDBElement))
+                                    Dim _APIKodi As New Kodi.APIKodi(tHost, True)
 
                                     'connection test
                                     If Await Task.Run(Function() _APIKodi.GetConnectionToHost) Then
@@ -903,8 +922,8 @@ Public Class KodiInterface
                                     getError = True
                                 End If
                             Else
-                                For Each tHost In _SpecialSettings.Hosts.Where(Function(f) f.RealTimeSync AndAlso f.Sources.Where(Function(c) c.ContentType = Enums.ContentType.TV).Count > 0)
-                                    Dim _APIKodi As New Kodi.APIKodi(tHost)
+                                For Each tHost In _SpecialSettings.Hosts.Where(Function(f) f.RealTimeSync AndAlso f.HasSourceFor(mDBElement))
+                                    Dim _APIKodi As New Kodi.APIKodi(tHost, True)
 
                                     'connection test
                                     If Await Task.Run(Function() _APIKodi.GetConnectionToHost) Then
@@ -980,8 +999,8 @@ Public Class KodiInterface
                                     getError = True
                                 End If
                             Else
-                                For Each tHost In _SpecialSettings.Hosts.Where(Function(f) f.RealTimeSync AndAlso f.Sources.Where(Function(c) c.ContentType = Enums.ContentType.TV).Count > 0)
-                                    Dim _APIKodi As New Kodi.APIKodi(tHost)
+                                For Each tHost In _SpecialSettings.Hosts.Where(Function(f) f.RealTimeSync AndAlso f.HasSourceFor(mDBElement))
+                                    Dim _APIKodi As New Kodi.APIKodi(tHost, True)
 
                                     'connection test
                                     If Await Task.Run(Function() _APIKodi.GetConnectionToHost) Then
@@ -2303,19 +2322,33 @@ Public Class KodiInterface
     End Sub
 
     Public Sub ChangeTaskManagerStatus(control As ToolStripLabel, value As String)
-        If control.Owner.InvokeRequired Then
-            control.Owner.BeginInvoke(New Delegate_ChangeTaskManagerStatus(AddressOf ChangeTaskManagerStatus), New Object() {control, value})
-        Else
-            control.Text = value
-        End If
+        'no owner: the module has been disabled while it was still working
+        Dim owner = control.Owner
+        Try
+            If owner IsNot Nothing AndAlso owner.InvokeRequired Then
+                owner.BeginInvoke(New Delegate_ChangeTaskManagerStatus(AddressOf ChangeTaskManagerStatus), New Object() {control, value})
+            Else
+                control.Text = value
+            End If
+        Catch ex As InvalidOperationException
+            'the main window is closing
+            logger.Trace(ex.Message)
+        End Try
     End Sub
 
     Public Sub ChangeTaskManagerProgressBar(control As ToolStripProgressBar, value As ProgressBarStyle)
-        If control.Owner.InvokeRequired Then
-            control.Owner.BeginInvoke(New Delegate_ChangeTaskManagerProgressBar(AddressOf ChangeTaskManagerProgressBar), New Object() {control, value})
-        Else
-            control.Style = value
-        End If
+        'no owner: the module has been disabled while it was still working
+        Dim owner = control.Owner
+        Try
+            If owner IsNot Nothing AndAlso owner.InvokeRequired Then
+                owner.BeginInvoke(New Delegate_ChangeTaskManagerProgressBar(AddressOf ChangeTaskManagerProgressBar), New Object() {control, value})
+            Else
+                control.Style = value
+            End If
+        Catch ex As InvalidOperationException
+            'the main window is closing
+            logger.Trace(ex.Message)
+        End Try
     End Sub
 
     Public Sub RemoveToolStripItem_Movies(value As ToolStripItem)
@@ -2607,6 +2640,7 @@ Public Class KodiInterface
         Private _password As String
         Private _port As Integer
         Private _realtimesync As Boolean
+        Private _removeitems As Boolean
         Private _sources As New List(Of Source)
         Private _username As String
 
@@ -2674,6 +2708,19 @@ Public Class KodiInterface
             End Set
         End Property
 
+        ''' <summary>
+        ''' Removes an item from Kodi when it is removed from Ember
+        ''' </summary>
+        <XmlElement("removeitems")>
+        Public Property RemoveItems() As Boolean
+            Get
+                Return _removeitems
+            End Get
+            Set(ByVal value As Boolean)
+                _removeitems = value
+            End Set
+        End Property
+
         <XmlElement("moviesetartworkspath")>
         Public Property MovieSetArtworksPath() As String
             Get
@@ -2724,9 +2771,24 @@ Public Class KodiInterface
             _password = String.Empty
             _port = 8080
             _realtimesync = False
+            _removeitems = False
             _sources.Clear()
             _username = "kodi"
         End Sub
+
+        ''' <summary>
+        ''' Kodi does not need to have all folders of Ember, items in other folders are none of its business
+        ''' </summary>
+        Friend Function HasSourceFor(ByVal tDBElement As Database.DBElement) As Boolean
+            Dim path = If(tDBElement.ContentType = Enums.ContentType.Movie, tDBElement.Filename, tDBElement.ShowPath)
+            Return Sources.Any(Function(f) Not String.IsNullOrEmpty(Kodi.APIKodi.TranslatePath(path, f.LocalPath, f.RemotePath)))
+        End Function
+
+        Friend Function Copy() As Host
+            Dim nHost = DirectCast(MemberwiseClone(), Host)
+            nHost._sources = _sources.Select(Function(f) New Source With {.ContentType = f.ContentType, .LocalPath = f.LocalPath, .RemotePath = f.RemotePath}).ToList
+            Return nHost
+        End Function
 
 #End Region 'Methods
 

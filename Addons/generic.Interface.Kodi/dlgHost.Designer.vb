@@ -29,6 +29,8 @@ Partial Class dlgHost
         Me.txtPassword = New System.Windows.Forms.TextBox()
         Me.lblHostPassword = New System.Windows.Forms.Label()
         Me.chkHostRealTimeSync = New System.Windows.Forms.CheckBox()
+        Me.chkHostRemoveItems = New System.Windows.Forms.CheckBox()
+        Me.ttHost = New System.Windows.Forms.ToolTip()
         Me.lblHostUsername = New System.Windows.Forms.Label()
         Me.txtUsername = New System.Windows.Forms.TextBox()
         Me.lblHostWebserverPort = New System.Windows.Forms.Label()
@@ -96,7 +98,8 @@ Partial Class dlgHost
         Me.tblHostDetails.Controls.Add(Me.btnHostConnectionCheck, 4, 0)
         Me.tblHostDetails.Controls.Add(Me.txtPassword, 3, 2)
         Me.tblHostDetails.Controls.Add(Me.lblHostPassword, 2, 2)
-        Me.tblHostDetails.Controls.Add(Me.chkHostRealTimeSync, 4, 2)
+        Me.tblHostDetails.Controls.Add(Me.chkHostRealTimeSync, 4, 1)
+        Me.tblHostDetails.Controls.Add(Me.chkHostRemoveItems, 4, 2)
         Me.tblHostDetails.Controls.Add(Me.lblHostUsername, 0, 2)
         Me.tblHostDetails.Controls.Add(Me.txtUsername, 1, 2)
         Me.tblHostDetails.Controls.Add(Me.lblHostWebserverPort, 2, 1)
@@ -151,7 +154,7 @@ Partial Class dlgHost
         '
         'chkHostRealTimeSync
         '
-        Me.chkHostRealTimeSync.Anchor = CType((System.Windows.Forms.AnchorStyles.Bottom Or System.Windows.Forms.AnchorStyles.Right), System.Windows.Forms.AnchorStyles)
+        Me.chkHostRealTimeSync.Anchor = System.Windows.Forms.AnchorStyles.Left
         Me.chkHostRealTimeSync.AutoSize = True
         Me.chkHostRealTimeSync.Font = New System.Drawing.Font("Microsoft Sans Serif", 8.25!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(0, Byte))
         Me.chkHostRealTimeSync.Location = New System.Drawing.Point(363, 61)
@@ -160,6 +163,16 @@ Partial Class dlgHost
         Me.chkHostRealTimeSync.TabIndex = 5
         Me.chkHostRealTimeSync.Text = "Enable Real Time synchronization "
         Me.chkHostRealTimeSync.UseVisualStyleBackColor = True
+        '
+        'chkHostRemoveItems
+        '
+        Me.chkHostRemoveItems.Anchor = System.Windows.Forms.AnchorStyles.Left
+        Me.chkHostRemoveItems.AutoSize = True
+        Me.chkHostRemoveItems.Font = New System.Drawing.Font("Microsoft Sans Serif", 8.25!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(0, Byte))
+        Me.chkHostRemoveItems.Name = "chkHostRemoveItems"
+        Me.chkHostRemoveItems.TabIndex = 6
+        Me.chkHostRemoveItems.Text = "Also remove from Kodi"
+        Me.chkHostRemoveItems.UseVisualStyleBackColor = True
         '
         'lblHostUsername
         '
@@ -476,6 +489,8 @@ Partial Class dlgHost
     Friend WithEvents lblHostLabel As System.Windows.Forms.Label
     Friend WithEvents txtLabel As System.Windows.Forms.TextBox
     Friend WithEvents chkHostRealTimeSync As System.Windows.Forms.CheckBox
+    Friend WithEvents chkHostRemoveItems As System.Windows.Forms.CheckBox
+    Friend WithEvents ttHost As System.Windows.Forms.ToolTip
     Friend WithEvents btnOK As System.Windows.Forms.Button
     Friend WithEvents btnCancel As System.Windows.Forms.Button
     Friend WithEvents btnHostConnectionCheck As System.Windows.Forms.Button

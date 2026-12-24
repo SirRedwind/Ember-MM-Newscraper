@@ -1,6 +1,6 @@
 # Development configuration
 
-Ember Media Manager 1.13.7 is maintained on the `fernando-development` branch of the SirRedwind fork. The application targets Windows x86 and x64 using .NET Framework 4.8. Both architectures share one source tree and branch. Use x64 for primary side-by-side acceptance and verify shared changes on both x64 and x86.
+Ember Media Manager 1.14.0 is maintained on the `fernando-development` branch of the SirRedwind fork. The application targets Windows x86 and x64 using .NET Framework 4.8. Both architectures share one source tree and branch. Use x64 for primary side-by-side acceptance and verify shared changes on both x64 and x86.
 
 ## Development environment
 

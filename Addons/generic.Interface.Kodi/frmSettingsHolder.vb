@@ -163,6 +163,7 @@ Public Class frmSettingsHolder
         If dlgNew.ShowDialog = Windows.Forms.DialogResult.OK Then
             HostList.Add(dlgNew.Result)
             ReloadKodiHosts()
+            RaiseEvent ModuleSettingsChanged()
         End If
     End Sub
     ''' <summary>
@@ -177,8 +178,9 @@ Public Class frmSettingsHolder
             If oldHost IsNot Nothing Then
                 Dim dlgNew As New dlgHost(oldHost)
                 If dlgNew.ShowDialog = DialogResult.OK Then
-                    oldHost = dlgNew.Result
+                    HostList(HostList.IndexOf(oldHost)) = dlgNew.Result
                     ReloadKodiHosts()
+                    RaiseEvent ModuleSettingsChanged()
                 End If
             End If
         End If

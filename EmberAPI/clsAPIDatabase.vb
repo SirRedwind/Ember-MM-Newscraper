@@ -4049,7 +4049,7 @@ Public Class Database
             If sqlTransaction IsNot Nothing Then sqlTransaction.Commit()
         End Using
 
-        ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.Sync_MovieSet, Nothing, Nothing, False, dbElement)
+        If doSync Then ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.Sync_MovieSet, Nothing, Nothing, False, dbElement)
 
         Return dbElement
     End Function
