@@ -4,6 +4,13 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Faster saves of movies and movie sets (1.13.1, 2026-12-24, awaiting acceptance)
+
+- Saving a movie set also saves each of its movies. With 27 movies the main window did not respond for 26 seconds. Nearly all of the processing time went into the studio mapping: it was refreshed for every studio of every movie, and each refresh searched the list of 5600 studios once for each studio. Certifications, countries, genres, status and studios now use a lookup set with the same result. On a copy of the library the save took 0.8 instead of 11.9 seconds. Every movie and TV show save benefits.
+- A movie set that was edited is now saved in the background like a TV show, with progress in the status bar. Closing Ember waits for the save.
+- A movie set save that fails is rolled back. Its open transaction would have swallowed every later save of the session.
+- New [movie set save fixture](../EmberAPI_Test/Fixtures/MovieSetSave/MovieSetSave.cs) with 12 assertions. Both Release builds have zero errors and both architectures passed 598 assertions.
+
 ## Kodi 22 NFO files (1.13.0, 2026-12-24, awaiting acceptance)
 
 Based on the source of Kodi 22.0 RC2. Kodi 21 keeps reading the same files as before.

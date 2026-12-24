@@ -2134,24 +2134,23 @@ Public Class Database
         Return nResult
     End Function
 
-    Public Sub LoadAll_Certifications()
-        For Each aElement As String In GetAll_Certifications()
-            Dim nMapping As SimpleMapping = APIXML.CertificationMapping.Mappings.FirstOrDefault(Function(f) f.Input = aElement)
-            If nMapping Is Nothing Then
-                'add a new mapping if aElement is not in the MappingTable
-                APIXML.CertificationMapping.Mappings.Add(New SimpleMapping With {.Input = aElement, .MappedTo = aElement})
-            End If
+    ''' <summary>
+    ''' Adds a mapping for every value that has none. This runs for every studio and country of an item that is saved,
+    ''' so the known values are looked up in a set instead of searching a list of thousands for each value.
+    ''' </summary>
+    Private Shared Sub AddMissingMappings(ByVal mappings As List(Of SimpleMapping), ByVal values As IEnumerable(Of String))
+        Dim known As New HashSet(Of String)(mappings.Select(Function(f) If(f.Input, String.Empty)))
+        For Each value In values
+            If known.Add(value) Then mappings.Add(New SimpleMapping With {.Input = value, .MappedTo = value})
         Next
     End Sub
 
+    Public Sub LoadAll_Certifications()
+        AddMissingMappings(APIXML.CertificationMapping.Mappings, GetAll_Certifications())
+    End Sub
+
     Public Sub LoadAll_Countries()
-        For Each aElement As String In GetAll_Countries()
-            Dim nMapping As SimpleMapping = APIXML.CountryMapping.Mappings.FirstOrDefault(Function(f) f.Input = aElement)
-            If nMapping Is Nothing Then
-                'add a new mapping if aElement is not in the MappingTable
-                APIXML.CountryMapping.Mappings.Add(New SimpleMapping With {.Input = aElement, .MappedTo = aElement})
-            End If
-        Next
+        AddMissingMappings(APIXML.CountryMapping.Mappings, GetAll_Countries())
     End Sub
 
     Public Sub LoadAll_Genres()
@@ -2166,9 +2165,9 @@ Public Class Database
             End Using
         End Using
 
+        Dim known As New HashSet(Of String)(APIXML.GenreMapping.Mappings.Select(Function(f) If(f.SearchString, String.Empty)))
         For Each aGenre As String In nList
-            Dim gMapping As GenreMapping = APIXML.GenreMapping.Mappings.FirstOrDefault(Function(f) f.SearchString = aGenre)
-            If gMapping Is Nothing Then
+            If known.Add(aGenre) Then
                 'check if the tGenre is already existing in Gernes list
                 Dim gProperty As GenreProperty = APIXML.GenreMapping.Genres.FirstOrDefault(Function(f) f.Name = aGenre)
                 If gProperty Is Nothing Then
@@ -2266,23 +2265,11 @@ Public Class Database
     End Function
 
     Public Sub LoadAll_Status()
-        For Each aElement As String In GetAll_Status()
-            Dim nMapping As SimpleMapping = APIXML.StatusMapping.Mappings.FirstOrDefault(Function(f) f.Input = aElement)
-            If nMapping Is Nothing Then
-                'add a new mapping if aElement is not in the MappingTable
-                APIXML.StatusMapping.Mappings.Add(New SimpleMapping With {.Input = aElement, .MappedTo = aElement})
-            End If
-        Next
+        AddMissingMappings(APIXML.StatusMapping.Mappings, GetAll_Status())
     End Sub
 
     Public Sub LoadAll_Studios()
-        For Each aElement As String In GetAll_Studios()
-            Dim nMapping As SimpleMapping = APIXML.StudioMapping.Mappings.FirstOrDefault(Function(f) f.Input = aElement)
-            If nMapping Is Nothing Then
-                'add a new mapping if aElement is not in the MappingTable
-                APIXML.StudioMapping.Mappings.Add(New SimpleMapping With {.Input = aElement, .MappedTo = aElement})
-            End If
-        Next
+        AddMissingMappings(APIXML.StudioMapping.Mappings, GetAll_Studios())
     End Sub
 
     Public Function LoadAll_Tags() As List(Of TagContainer)
@@ -4048,11 +4035,23 @@ Public Class Database
     ''' <param name="batchMode">Is the function already part of a transaction?</param>
     ''' <param name="toDisk">Create NFO and Images</param>
     ''' <returns>Database.DBElement object</returns>
-    Public Function Save_MovieSet(ByVal dbElement As DBElement, ByVal batchMode As Boolean, ByVal toNfo As Boolean, ByVal toDisk As Boolean, ByVal doSync As Boolean, ByVal updateMovies As Boolean) As DBElement
+    ''' <param name="progress">Reports the number of saved movies and the number of movies in the set</param>
+    Public Function Save_MovieSet(ByVal dbElement As DBElement, ByVal batchMode As Boolean, ByVal toNfo As Boolean, ByVal toDisk As Boolean, ByVal doSync As Boolean, ByVal updateMovies As Boolean,
+                                  Optional ByVal progress As Action(Of Integer, Integer) = Nothing) As DBElement
         If dbElement.MovieSet Is Nothing Then Return dbElement
 
-        Dim sqlTransaction As SQLiteTransaction = Nothing
-        If Not batchMode Then sqlTransaction = _myvideosDBConn.BeginTransaction()
+        'a failed save is rolled back, otherwise everything saved later would be lost with it
+        Using sqlTransaction As SQLiteTransaction = If(batchMode, Nothing, _myvideosDBConn.BeginTransaction())
+            Save_MovieSet_Content(dbElement, toNfo, toDisk, updateMovies, progress)
+            If sqlTransaction IsNot Nothing Then sqlTransaction.Commit()
+        End Using
+
+        ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.Sync_MovieSet, Nothing, Nothing, False, dbElement)
+
+        Return dbElement
+    End Function
+
+    Private Sub Save_MovieSet_Content(ByVal dbElement As DBElement, ByVal toNfo As Boolean, ByVal toDisk As Boolean, ByVal updateMovies As Boolean, ByVal progress As Action(Of Integer, Integer))
         Using sqlCommand As SQLiteCommand = _myvideosDBConn.CreateCommand()
             sqlCommand.CommandText = "INSERT OR REPLACE INTO sets ("
             If dbElement.IDSpecified Then
@@ -4124,7 +4123,7 @@ Public Class Database
                         dbElement.ID = Convert.ToInt64(rdrMovieSet(0))
                     Else
                         logger.Error("Something very wrong here: Save_MovieSet", dbElement.ToString)
-                        Return dbElement
+                        Return
                     End If
                 End Using
             Else
@@ -4151,6 +4150,8 @@ Public Class Database
 
         'save set informations to movies
         If updateMovies Then
+            Dim completed As Integer = 0
+            progress?.Invoke(completed, dbElement.MoviesInSet.Count)
             For Each tMovie In dbElement.MoviesInSet
                 tMovie.DBMovie.Movie.Sets.Add(New MediaContainers.MoviesetDetails With {
                                               .ID = dbElement.ID,
@@ -4163,6 +4164,8 @@ Public Class Database
                 ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.AfterEdit_Movie, Nothing, Nothing, False, tMovie.DBMovie)
                 Save_Movie(tMovie.DBMovie, True, True, False, True, False)
                 RaiseEvent GenericEvent(Enums.ModuleEventType.AfterEdit_Movie, New List(Of Object)(New Object() {tMovie.DBMovie.ID}))
+                completed += 1
+                progress?.Invoke(completed, dbElement.MoviesInSet.Count)
             Next
         End If
 
@@ -4186,12 +4189,7 @@ Public Class Database
             End Using
         End Using
 
-        If Not batchMode Then sqlTransaction.Commit()
-
-        ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.Sync_MovieSet, Nothing, Nothing, False, dbElement)
-
-        Return dbElement
-    End Function
+    End Sub
     ''' <summary>
     ''' Saves all episode information from a Database.DBElement object to the database
     ''' </summary>

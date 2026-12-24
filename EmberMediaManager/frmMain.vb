@@ -269,7 +269,7 @@ Public Class frmMain
         If _tvShowSaveOperation IsNot Nothing Then
             e.Cancel = True
             _tvShowExitRequested = True
-            SetStatus("Ember will close after the TV show save finishes.")
+            SetStatus("Ember will close after the save finishes.")
             Return
         End If
         If _changeEpisodeIsRunning Then
@@ -9076,6 +9076,7 @@ Public Class frmMain
     End Sub
 
     Private Sub Edit_MovieSet(ByRef DBMovieSet As Database.DBElement)
+        If _tvShowSaveOperation IsNot Nothing OrElse _tvShowExitRequested Then Return
         SetControlsEnabled(False)
         'If DBMovieSet.IsOnline OrElse FileUtils.Common.CheckOnlineStatus_Movieset(DBMovieSet, True) Then
         Using dEditMovieSet As New dlgEdit_Movieset
@@ -9086,17 +9087,7 @@ Public Class frmMain
                 Case DialogResult.OK
                     DBMovieSet = dEditMovieSet.Result
                     ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.AfterEdit_MovieSet, Nothing, Nothing, False, DBMovieSet)
-                    tslLoading.Text = String.Concat(Master.eLang.GetString(399, "Downloading and Saving Contents into Database"), ":")
-                Try
-                    tslLoading.Visible = True
-                    tspbLoading.Style = ProgressBarStyle.Marquee
-                    tspbLoading.Visible = True
-                    Master.DB.Save_MovieSet(DBMovieSet, False, True, True, True, True)
-                Finally
-                    ResetScrapeProgress()
-                    If Not tspbLoading.Visible Then tslLoading.Visible = False
-                End Try
-                    DataGridView_Row_Update_Movieset(DBMovieSet.ID)
+                    SaveEditedMovieSet(DBMovieSet)
                 Case DialogResult.Retry
                     Dim ScrapeModifier As New Structures.ScrapeModifiers
                     Functions.SetScrapeModifiers(ScrapeModifier, Enums.ModifierType.All, True)
@@ -9209,13 +9200,24 @@ Public Class frmMain
 
     Private Sub SaveEditedTVShow(ByVal item As Database.DBElement)
         Dim saveItem = item
+        SaveEditedItem(item, item.TVShow.Title, Function(progress) Master.DB.Save_TVShow(saveItem, False, True, True, True, progress))
+    End Sub
+
+    Private Sub SaveEditedMovieSet(ByVal item As Database.DBElement)
+        SaveEditedItem(item, item.MovieSet.Title, Function(progress) Master.DB.Save_MovieSet(item, False, True, True, True, True, progress))
+    End Sub
+
+    ''' <summary>
+    ''' Saves a TV show or movie set in the background, every episode or movie that belongs to it is saved as well
+    ''' </summary>
+    Private Sub SaveEditedItem(ByVal item As Database.DBElement, ByVal title As String, ByVal save As Func(Of Action(Of Integer, Integer), Database.DBElement))
         Dim operation As New TVShowSaveOperation(
-            Function(progress) Master.DB.Save_TVShow(saveItem, False, True, True, True, progress),
+            save,
             Function() Not (AnyPrimaryScraperIsBusy() OrElse OtherMainProgressActive() OrElse fTaskManager.IsBusy OrElse _taskManagerProgressActive))
         SyncLock _tvShowSaveGate
             _tvShowSaveOperation = operation
         End SyncLock
-        _tvShowSaveTitle = item.TVShow.Title
+        _tvShowSaveTitle = title
         _tvShowSaveID = item.ID
         _saveToolsEnabled = mnuMainTools.Enabled
         _saveTrayToolsEnabled = cmnuTrayTools.Enabled
@@ -9248,11 +9250,16 @@ Public Class frmMain
     Private Sub TVShowSave_Completed(sender As Object, e As ComponentModel.RunWorkerCompletedEventArgs)
         Try
             If e.Error IsNot Nothing Then
-                logger.Error(e.Error, "TV show database save failed: ShowID={0}", _tvShowSaveID)
-                Notifications.NewNotification(Notifications.Type.Error, "TV show save failed",
+                logger.Error(e.Error, "Database save failed: {0} (ID={1})", _tvShowSaveTitle, _tvShowSaveID)
+                Notifications.NewNotification(Notifications.Type.Error, String.Concat(_tvShowSaveTitle, " was not saved"),
                                               "The database save did not complete. NFO or artwork files may already have been updated. Check the log for details.")
             ElseIf Not _tvShowExitRequested Then
-                DataGridView_Row_Update_TVShow(DirectCast(e.Result, Database.DBElement).ID)
+                Dim savedItem = DirectCast(e.Result, Database.DBElement)
+                If savedItem.ContentType = Enums.ContentType.MovieSet Then
+                    DataGridView_Row_Update_Movieset(savedItem.ID)
+                Else
+                    DataGridView_Row_Update_TVShow(savedItem.ID)
+                End If
                 SetStatus(String.Concat("Saved ", _tvShowSaveTitle))
             End If
         Finally
