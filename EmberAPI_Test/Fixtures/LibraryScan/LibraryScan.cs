@@ -9,7 +9,12 @@ using EmberAPI;
 
 static class LibraryScan
 {
-    static int checks;
+    static int checks, failures;
+    static void Expect(bool condition, string label)
+    {
+        checks++;
+        if (!condition) { failures++; Console.WriteLine("FAILED " + label); }
+    }
     static void Check(bool condition, string label)
     {
         if (!condition) throw new Exception(label);
@@ -248,6 +253,64 @@ static class LibraryScan
         File.WriteAllBytes(Path.Combine(special, "Reunion.mkv"), new byte[0]);
         Run();
         Check(unnumbered == special + " (1)", "a new file without a number is reported: " + unnumbered);
+        // A DVD folder does not turn the rest of a source into "one movie per folder".
+        string video = Directory.CreateDirectory(Path.Combine(multi, "A Disc", "VIDEO_TS")).FullName;
+        foreach (string name in new[] { "VIDEO_TS.IFO", "VIDEO_TS.BUP", "VIDEO_TS.VOB" }) File.WriteAllBytes(Path.Combine(video, name), new byte[0]);
+        string both = Directory.CreateDirectory(Path.Combine(multi, "B Double Feature")).FullName;
+        foreach (string name in new[] { "One.mkv", "Two.mkv" }) File.WriteAllBytes(Path.Combine(both, name), new byte[0]);
+        Run();
+        Expect(Movies().Count(p => p.StartsWith(both)) == 2, "both movies in a folder after a DVD folder");
+        Expect(Movies().Count(p => p.StartsWith(Path.Combine(multi, "A Disc"))) == 1, "the DVD is one movie");
+
+        // Scanning one show finds the same files as scanning its source.
+        string deep = Path.Combine(Directory.CreateDirectory(Path.Combine(season, "Disc 1", "Part 1")).FullName, "Fixture S02E05.mkv");
+        File.WriteAllBytes(deep, new byte[0]);
+        ended = false;
+        scan.Start(new Structures.ScanOrClean { SpecificFolder = true }, new List<long>(), showFolder);
+        for (var timer = Stopwatch.StartNew(); !ended && timer.ElapsedMilliseconds < 20000; Thread.Sleep(10)) Application.DoEvents();
+        Expect(Episodes().Contains(deep), "a show scan includes folders inside a season folder");
+
+        // Two episodes in one video: removing one keeps the video of the other.
+        string Trigger() => Query("SELECT sql FROM sqlite_master WHERE name='delete_episode'")[0];
+        string[] shared = null;
+        bool Survives()
+        {
+            shared = Query("SELECT idEpisode FROM episode WHERE idFile<>-1 ORDER BY idEpisode LIMIT 2");
+            string file = Query("SELECT idFile FROM episode WHERE idEpisode=" + shared[0])[0];
+            Execute("UPDATE episode SET idFile=" + file + " WHERE idEpisode=" + shared[1]);
+            Master.DB.Delete_TVEpisode(long.Parse(shared[0]), true, false, false);
+            return Query("SELECT 1 FROM files WHERE idFile=" + file).Length == 1;
+        }
+        Expect(Survives(), "new database: the shared video stays");
+        string last = Query("SELECT f.strFilename FROM episode e JOIN files f ON f.idFile=e.idFile WHERE e.idEpisode=" + shared[1]).FirstOrDefault();
+        if (last != null)
+        {
+            Master.DB.Delete_TVEpisode(long.Parse(shared[1]), true, false, false);
+            Expect(Query("SELECT 1 FROM files WHERE strFilename='" + last.Replace("'", "''") + "'").Length == 0, "the last episode takes the video entry with it");
+        }
+        const string guarded = " AND NOT EXISTS (SELECT 1 FROM episode WHERE idFile=old.idFile)";
+        string original = Trigger().Replace(guarded, "");
+        void Reopen(string trigger)
+        {
+            Execute("DROP TRIGGER delete_episode"); Execute(trigger);
+            Master.DB.Close_MyVideos(); Master.DB.Connect_MyVideos();
+        }
+        Reopen(original);
+        Expect(Trigger().Contains(guarded) && Survives(), "an existing database is repaired when it is opened");
+        string custom = original.Replace("DELETE FROM art ", "DELETE  FROM art ").Replace("DELETE FROM TVSubs WHERE TVEpID=old.idEpisode;", "");
+        Reopen(custom);
+        Expect(Trigger() == custom, "a changed rule is left alone");
+        Reopen(original);
+
+        // The whole video goes: every episode in it is handled.
+        shared = Query("SELECT idEpisode FROM episode WHERE idFile<>-1 ORDER BY idEpisode LIMIT 2");
+        Execute("UPDATE episode SET idFile=(SELECT idFile FROM episode WHERE idEpisode=" + shared[0] + ") WHERE idEpisode=" + shared[1]);
+        string path = Query("SELECT f.strFilename FROM episode e JOIN files f ON f.idFile=e.idFile WHERE e.idEpisode=" + shared[0])[0];
+        Master.DB.Delete_TVEpisode(path, false, false);
+        Expect(Query("SELECT idFile FROM episode WHERE idEpisode IN(" + string.Join(",", shared) + ")").SequenceEqual(new[] { "-1", "-1" }), "a removed video marks all its episodes as missing");
+        Expect(Query("SELECT 1 FROM files WHERE strFilename='" + path.Replace("'", "''") + "'").Length == 0, "and has no entry left");
+        Expect(Query("SELECT 1 FROM episode WHERE idFile<>-1 AND idFile NOT IN(SELECT idFile FROM files)").Length == 0, "no episode without its video");
+        if (failures > 0) throw new Exception(failures + " failed");
         Check(Query("PRAGMA integrity_check").SequenceEqual(new[] { "ok" }), "isolated database integrity");
         Console.WriteLine("Offline and unreadable folders verified; integrity ok.");
     }

@@ -4,6 +4,16 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Shared episode videos and folder scans (1.14.1, 2026-12-25, awaiting acceptance)
+
+These three faults were found by comparing notes with **Viper_1st**, who fixed them in the source of *Ember 2027* (also based on DanCooper's 1.11.1). Thank you! The changes here are written for this branch.
+
+- **Two episodes in one video:** removing one of them also removed the file entry of the other, and the next *Clean Database* removed that episode too. The database rule now keeps the entry as long as an episode uses it. Existing databases are repaired when they are opened; only the known original rule is replaced. Entries that were lost earlier come back with a scan.
+- **Disc folders:** after a folder with `VIDEO_TS` or `BDMV`, the rest of the source was scanned as if each folder had one movie, so further movies in a folder were not added.
+- **Scanning one TV show** now includes folders inside its season folders, like the scan of the whole source.
+- Removing a video with several episodes reads all of them before changing the database.
+- The library scan fixture has 10 new assertions; four of them fail with 1.14.0, which then stops at a later one. Both Release builds have zero errors and both architectures passed all fixtures.
+
 ## Kodi Interface for Kodi 22 (1.14.0, 2026-12-24, awaiting acceptance)
 
 - The *Kodi Interface* module of 1.13.7 was tested with a private Kodi 22 RC2. It found and updated all items, but each update reset the watched state, last played date and own rating, removed numbered fanart, character art and online images, and sent the runtime of TV shows in minutes instead of seconds. **Do not enable this module in 1.13.7 or older.**

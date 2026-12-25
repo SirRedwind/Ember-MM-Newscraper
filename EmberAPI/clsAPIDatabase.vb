@@ -1316,9 +1316,48 @@ Public Class Database
             Catch ex As SQLiteException
                 logger.Warn("Episode lookup indexes could not be created ({0}). The database will use the existing query plan.", ex.ResultCode)
             End Try
+            Try
+                RepairEpisodeTrigger()
+            Catch ex As SQLiteException
+                logger.Error(ex, "[Database] The rule for videos with several episodes could not be repaired")
+            End Try
         End If
         Return isNew
     End Function
+
+    ''' <summary>
+    ''' Removing one episode also removed the file entry that other episodes in the same video still need.
+    ''' Found and first fixed by Viper_1st (Ember 2027). Only the known original trigger is replaced.
+    ''' </summary>
+    Private Sub RepairEpisodeTrigger()
+        Const original As String = "CREATE TRIGGER delete_episode AFTER DELETE ON episode BEGIN " &
+            "DELETE FROM actorlinkepisode WHERE idEpisode=old.idEpisode; " &
+            "DELETE FROM art WHERE media_id=old.idEpisode AND media_type='episode'; " &
+            "DELETE FROM directorlinkepisode WHERE idEpisode=old.idEpisode; " &
+            "DELETE FROM files WHERE idFile=old.idFile; " &
+            "DELETE FROM rating WHERE media_id=old.idEpisode AND media_type='episode'; " &
+            "DELETE FROM gueststarlinkepisode WHERE idEpisode=old.idEpisode; " &
+            "DELETE FROM uniqueid WHERE media_id=old.idEpisode AND media_type='episode'; " &
+            "DELETE FROM writerlinkepisode WHERE idEpisode=old.idEpisode; " &
+            "DELETE FROM TVVStreams WHERE TVEpID=old.idEpisode; " &
+            "DELETE FROM TVAStreams WHERE TVEpID=old.idEpisode; " &
+            "DELETE FROM TVSubs WHERE TVEpID=old.idEpisode; END"
+        Const removeFile As String = "DELETE FROM files WHERE idFile=old.idFile"
+
+        Using transaction As SQLiteTransaction = _myvideosDBConn.BeginTransaction()
+            Using command As SQLiteCommand = _myvideosDBConn.CreateCommand()
+                command.CommandText = "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='delete_episode';"
+                Dim current = TryCast(command.ExecuteScalar(), String)
+                If current Is Nothing OrElse Not Regex.Replace(current.Trim, "\s+", " ") = original Then Return
+                command.CommandText = "DROP TRIGGER delete_episode;"
+                command.ExecuteNonQuery()
+                command.CommandText = original.Replace(removeFile, String.Concat(removeFile, " AND NOT EXISTS (SELECT 1 FROM episode WHERE idFile=old.idFile)"))
+                command.ExecuteNonQuery()
+            End Using
+            transaction.Commit()
+        End Using
+        logger.Info("[Database] The rule for videos with several episodes has been repaired")
+    End Sub
 
     Private Function Convert_ContentTypeToMediaType(contentType As Enums.ContentType) As String
         Select Case contentType
@@ -1581,24 +1620,23 @@ Public Class Database
     End Function
 
     Public Function Delete_TVEpisode(ByVal fullPath As String, ByVal force As Boolean, ByVal batchMode As Boolean) As Boolean
-        Dim SQLtransaction As SQLiteTransaction = Nothing
-        If Not batchMode Then SQLtransaction = _myvideosDBConn.BeginTransaction()
-        Using SQLPCommand As SQLiteCommand = _myvideosDBConn.CreateCommand()
-            SQLPCommand.CommandText = String.Concat("SELECT idFile FROM files WHERE strFilename = """, fullPath, """;")
-            Using SQLPReader As SQLiteDataReader = SQLPCommand.ExecuteReader
-                While SQLPReader.Read
-                    Using SQLCommand As SQLiteCommand = _myvideosDBConn.CreateCommand()
-                        SQLCommand.CommandText = String.Concat("SELECT idEpisode FROM episode WHERE idFile = ", SQLPReader("idFile"), ";")
-                        Using SQLReader As SQLiteDataReader = SQLCommand.ExecuteReader
-                            While SQLReader.Read
-                                Delete_TVEpisode(CInt(SQLReader("idEpisode")), force, False, batchMode)
-                            End While
-                        End Using
-                    End Using
-                End While
+        Using SQLtransaction As SQLiteTransaction = If(batchMode, Nothing, _myvideosDBConn.BeginTransaction())
+            'all episodes of the video are read first, removing them changes the tables
+            Dim episodeIds As New List(Of Long)
+            Using SQLCommand As SQLiteCommand = _myvideosDBConn.CreateCommand()
+                SQLCommand.CommandText = "SELECT episode.idEpisode FROM episode INNER JOIN files ON files.idFile = episode.idFile WHERE files.strFilename = @path;"
+                SQLCommand.Parameters.AddWithValue("@path", fullPath)
+                Using SQLReader As SQLiteDataReader = SQLCommand.ExecuteReader
+                    While SQLReader.Read
+                        episodeIds.Add(Convert.ToInt64(SQLReader("idEpisode")))
+                    End While
+                End Using
             End Using
+            For Each episodeId In episodeIds
+                Delete_TVEpisode(episodeId, force, False, True)
+            Next
+            If SQLtransaction IsNot Nothing Then SQLtransaction.Commit()
         End Using
-        If Not batchMode Then SQLtransaction.Commit()
 
         Return True
     End Function

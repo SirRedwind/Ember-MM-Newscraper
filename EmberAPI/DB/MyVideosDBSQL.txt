@@ -208,7 +208,7 @@ CREATE TABLE episode (
         DELETE FROM actorlinkepisode WHERE idEpisode=old.idEpisode;
         DELETE FROM art WHERE media_id=old.idEpisode AND media_type='episode';
         DELETE FROM directorlinkepisode WHERE idEpisode=old.idEpisode;
-        DELETE FROM files WHERE idFile=old.idFile;
+        DELETE FROM files WHERE idFile=old.idFile AND NOT EXISTS (SELECT 1 FROM episode WHERE idFile=old.idFile);
         DELETE FROM rating WHERE media_id=old.idEpisode AND media_type='episode';
         DELETE FROM gueststarlinkepisode WHERE idEpisode=old.idEpisode;
         DELETE FROM uniqueid WHERE media_id=old.idEpisode AND media_type='episode';

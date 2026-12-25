@@ -1309,14 +1309,16 @@ Public Class Scanner
         Dim bdmvSingle As Boolean = False
         Dim tFile As String = String.Empty
         Dim autoCheck As Boolean = False
+        'a disc folder says nothing about the other folders of the source (reported by Viper_1st)
+        Dim isSingle As Boolean = sSource.IsSingle
 
         Try
             If Directory.Exists(Path.Combine(strPath, "VIDEO_TS")) Then
                 di = New DirectoryInfo(Path.Combine(strPath, "VIDEO_TS"))
-                sSource.IsSingle = True
+                isSingle = True
             ElseIf Directory.Exists(Path.Combine(strPath, String.Concat("BDMV", Path.DirectorySeparatorChar, "STREAM"))) Then
                 di = New DirectoryInfo(Path.Combine(strPath, String.Concat("BDMV", Path.DirectorySeparatorChar, "STREAM")))
-                sSource.IsSingle = True
+                isSingle = True
             Else
                 di = New DirectoryInfo(strPath)
                 autoCheck = True
@@ -1386,7 +1388,7 @@ Public Class Scanner
                              Not Regex.IsMatch(f.Name, AdvancedSettings.GetSetting("NotValidFileContains", "[^\w\s]\s?trailer|[^\w\s]\s?sample"), RegexOptions.IgnoreCase) AndAlso ((Master.eSettings.MovieSkipStackedSizeCheck AndAlso
                             FileUtils.Common.isStacked(f.FullName)) OrElse (Not Convert.ToInt32(Master.eSettings.MovieSkipLessThan) > 0 OrElse f.Length >= Master.eSettings.MovieSkipLessThan * 1048576))).OrderBy(Function(f) f.FullName).ToArray()
 
-                    If tList.Length > 1 AndAlso sSource.IsSingle Then
+                    If tList.Length > 1 AndAlso isSingle Then
                         'check if we already have a movie from this folder
                         HasFile = tList.Any(Function(l) knownPaths.Contains(FileUtils.Common.RemoveStackingMarkers(l.FullName).ToLower))
                     End If
@@ -1405,7 +1407,7 @@ Public Class Scanner
                                 knownPaths.Add(pathKey)
                                 fList.Add(lFile.FullName)
                             End If
-                            If sSource.IsSingle AndAlso Not SkipStack Then Exit For
+                            If isSingle AndAlso Not SkipStack Then Exit For
                             If bwPrelim.CancellationPending Then Return
                         Next
                     End If
@@ -1414,7 +1416,7 @@ Public Class Scanner
                         currMovieContainer = New Database.DBElement(Enums.ContentType.Movie)
                         currMovieContainer.ActorThumbs = New List(Of String)
                         currMovieContainer.Filename = s
-                        currMovieContainer.IsSingle = sSource.IsSingle
+                        currMovieContainer.IsSingle = isSingle
                         currMovieContainer.Language = sSource.Language
                         currMovieContainer.Source = sSource
                         currMovieContainer.Subtitles = New List(Of MediaContainers.Subtitle)
@@ -1801,6 +1803,7 @@ Public Class Scanner
 
                             For Each sDirs As DirectoryInfo In inList
                                 ScanForFiles_TV(currShowContainer, sDirs.FullName, knownPaths)
+                                ScanSubDirectory_TV(currShowContainer, sDirs.FullName, knownPaths)
                             Next
 
                             Dim Result = Load_TVShow(currShowContainer, True, True, True)
