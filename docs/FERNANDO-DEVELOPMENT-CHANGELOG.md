@@ -4,7 +4,7 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
-## IMDb ratings from the official data file (1.16.0, 2026-12-26, not yet accepted)
+## IMDb ratings from the official data file (1.16.0, 2026-12-26, accepted 2026-12-26)
 
 - IMDb refuses programs that read its website (HTTP 202 with a WAF challenge, 18 of 18 logged requests on 2026-12-26), and its terms do not allow it. Ember does not try to get around that. IMDb offers a data file with ratings and votes for personal and non-commercial use.
 - New command *Tools > Update IMDb Ratings*. It downloads `title.ratings.tsv.gz` (9 MB) from `datasets.imdbws.com` to the Temp folder, at most once in 24 hours, and first only shows what would change. Movies, TV shows and episodes are found by their IMDb ID.
@@ -13,6 +13,7 @@ The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c
 - Ratings of other websites are kept. The IMDb rating becomes the shown one if the settings prefer it and no other named rating was chosen. An old rating without a source stays in the list, but is no longer the shown one.
 - The settings of the IMDb scraper say that IMDb often gives no answer and name the new command. The scraper is off in a new profile, as before.
 - On a private copy of the production library the comparison took 0.4 s and storing 11,577 ratings with the backup 0.7 s; a second run had nothing left to change.
+- Production run: 11,577 ratings stored, all equal to the file.
 - IMDbRatings covers IDs, download (cache, refusal, incomplete file, cancel), reading, comparing, storing, a database error and a missing backup.
 
 ## Missed changes of a Kodi that was switched off (1.15.0, 2026-12-26, accepted 2026-12-26)
