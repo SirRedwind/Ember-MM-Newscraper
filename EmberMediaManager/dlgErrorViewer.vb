@@ -19,126 +19,79 @@
 ' ################################################################################
 
 Imports EmberAPI
-Imports System.Net
-Imports System.Text
+Imports System.IO
 
+''' <summary>
+''' Lists the errors of this session
+''' </summary>
 Public Class dlgErrorViewer
+    Inherits Form
 
-#Region "Fields"
-
-    Private sBuilder As StringBuilder
-
-#End Region 'Fields
-
-#Region "Methods"
+    Private ReadOnly lvErrors As New ListView With {
+        .Dock = DockStyle.Fill, .FullRowSelect = True, .HeaderStyle = ColumnHeaderStyle.Nonclickable, .HideSelection = False, .MultiSelect = False, .ShowItemToolTips = True, .View = View.Details}
+    Private ReadOnly txtDetails As New TextBox With {.Dock = DockStyle.Fill, .BackColor = SystemColors.Window, .Multiline = True, .ReadOnly = True, .ScrollBars = ScrollBars.Both, .WordWrap = False}
 
     Public Sub New()
-        ' This call is required by the designer.
-        InitializeComponent()
-        Left = Master.AppPos.Left + (Master.AppPos.Width - Width) \ 2
-        Top = Master.AppPos.Top + (Master.AppPos.Height - Height) \ 2
-        StartPosition = FormStartPosition.Manual
+        SuspendLayout()
+        AutoScaleDimensions = New SizeF(96.0F, 96.0F)
+        AutoScaleMode = AutoScaleMode.Dpi
+        Font = New Font("Segoe UI", 8.25F)
+        ClientSize = New Size(760, 440)
+        MinimumSize = New Size(520, 320)
+        MaximizeBox = False
+        MinimizeBox = False
+        ShowIcon = False
+        ShowInTaskbar = False
+        StartPosition = FormStartPosition.CenterParent
+        Text = Master.eLang.GetString(99999, "Errors Since Ember Started")
+
+        lvErrors.Columns.Add(Master.eLang.GetString(99999, "Time"), 80)
+        lvErrors.Columns.Add(Master.eLang.GetString(99999, "What happened"), 630)
+        Dim entries = ErrorCollector.GetAll
+        entries.Reverse()
+        lvErrors.Items.AddRange(entries.Select(Function(f) New ListViewItem({f.Time.ToString("T"), f.Message}) With {.Tag = f, .ToolTipText = f.Message}).ToArray)
+
+        Dim btnClose As New Button With {.AutoSize = True, .DialogResult = DialogResult.Cancel, .Text = Master.eLang.GetString(19, "Close")}
+        Dim btnClear As New Button With {.AutoSize = True, .Text = Master.eLang.GetString(99999, "Clear List")}
+        Dim btnCopy As New Button With {.AutoSize = True, .Text = Master.eLang.GetString(806, "Copy to Clipboard")}
+        Dim btnFolder As New Button With {.AutoSize = True, .Text = Master.eLang.GetString(99999, "Open Log Folder")}
+        Dim buttons As New FlowLayoutPanel With {.AutoSize = True, .Dock = DockStyle.Fill, .FlowDirection = FlowDirection.RightToLeft, .Margin = Padding.Empty}
+        buttons.Controls.AddRange({btnClose, btnClear, btnCopy, btnFolder})
+
+        Dim layout As New TableLayoutPanel With {.ColumnCount = 1, .Dock = DockStyle.Fill, .Padding = New Padding(9), .RowCount = 4}
+        layout.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100.0F))
+        layout.RowStyles.Add(New RowStyle(SizeType.AutoSize))
+        layout.RowStyles.Add(New RowStyle(SizeType.Percent, 65.0F))
+        layout.RowStyles.Add(New RowStyle(SizeType.Percent, 35.0F))
+        layout.RowStyles.Add(New RowStyle(SizeType.AutoSize))
+        layout.Controls.Add(New Label With {
+            .AutoSize = True, .Dock = DockStyle.Fill, .Margin = New Padding(3, 0, 3, 9),
+            .Text = Master.eLang.GetString(99999, "Ember kept working after these errors, but something may be missing: an image, a website or a Kodi that did not answer. Select a line for the details.")}, 0, 0)
+        layout.Controls.Add(lvErrors, 0, 1)
+        layout.Controls.Add(txtDetails, 0, 2)
+        layout.Controls.Add(buttons, 0, 3)
+        Controls.Add(layout)
+        CancelButton = btnClose
+
+        AddHandler lvErrors.SelectedIndexChanged,
+            Sub() txtDetails.Text = If(lvErrors.SelectedItems.Count = 0, String.Empty, DirectCast(lvErrors.SelectedItems(0).Tag, ErrorCollector.Entry).Details)
+        AddHandler btnClear.Click,
+            Sub()
+                ErrorCollector.Clear()
+                Close()
+            End Sub
+        AddHandler btnCopy.Click,
+            Sub()
+                Dim text = String.Join(Environment.NewLine, entries.Select(Function(f) String.Concat(f.Time.ToString("s"), " ", f.Details)))
+                If text.Length > 0 Then Clipboard.SetText(text)
+            End Sub
+        AddHandler btnFolder.Click,
+            Sub()
+                Dim folder = Path.Combine(Functions.AppPath, "Log")
+                If Directory.Exists(folder) Then Process.Start(folder)
+            End Sub
+        ResumeLayout(True)
+        If lvErrors.Items.Count > 0 Then lvErrors.Items(0).Selected = True
     End Sub
-
-    Public Overloads Sub Show(ByVal owner As Form)
-        If Visible Then
-            BuildErrorLog()
-            Activate()
-        Else
-            MyBase.Owner = owner
-            MyBase.Show(owner)
-        End If
-    End Sub
-
-    Public Sub UpdateLog()
-        BuildErrorLog()
-    End Sub
-
-    Private Sub btnCopy_Click(ByVal sender As Object, ByVal e As EventArgs) Handles btnCopy.Click
-        Select Case btnCopy.Tag.ToString
-            Case "p"
-                Dim bReturn As String = String.Empty
-                Using wc As New WebClient
-                    ServicePointManager.Expect100Continue = False
-                    Dim nvColl As New Specialized.NameValueCollection
-                    nvColl.Add("paste_code", sBuilder.ToString)
-                    nvColl.Add("paste_subdomain", "embermm")
-                    wc.Headers.Add("Content-Type", "application/x-www-form-urlencoded")
-                    bReturn = Encoding.ASCII.GetString(wc.UploadValues("http://pastebin.com/api_public.php", "POST", nvColl))
-                    nvColl = Nothing
-                End Using
-
-                If Not String.IsNullOrEmpty(bReturn) OrElse Not bReturn.ToLower.Contains("error") Then
-                    txtPastebinURL.Text = bReturn
-                Else
-                    txtPastebinURL.Text = Master.eLang.GetString(807, "An error occurred when attempting to send data to Pastebin.com")
-                End If
-            Case Else
-                Clipboard.SetText(sBuilder.ToString)
-        End Select
-    End Sub
-    ''' <summary>
-    ''' Builds the text that will be displayed in the Error Viewer dialog, and places it in the textbox. 
-    ''' It also enables the action buttons (copy to clipboard/pastebin)
-    ''' </summary>
-    ''' <remarks></remarks>
-    Private Sub BuildErrorLog()
-        btnCopy.Enabled = False
-
-        sBuilder = New StringBuilder
-
-        sBuilder.AppendLine("================= <Assembly Versions> =================")
-        sBuilder.AppendLine(String.Empty)
-        sBuilder.AppendLine("Platform: x86")
-        For Each v As ModulesManager.VersionItem In ModulesManager.VersionList
-            sBuilder.AppendLine(String.Format("{0} (Revision: {1})", v.Name, v.Version))
-        Next
-        sBuilder.AppendLine(String.Empty)
-        sBuilder.AppendLine("================= <Assembly Versions> =================")
-
-        sBuilder.AppendLine(String.Empty)
-        sBuilder.AppendLine(String.Empty)
-
-        txtError.Text = sBuilder.ToString
-
-        If txtError.Lines.Count > 50 Then
-            btnCopy.Text = Master.eLang.GetString(805, "Send to PasteBin.com")
-            btnCopy.Tag = "p"
-            btnCopy.Visible = True
-            txtPastebinURL.Visible = True
-            lblPastebinURL.Visible = True
-        Else
-            btnCopy.Text = Master.eLang.GetString(806, "Copy to Clipboard")
-            btnCopy.Tag = "c"
-            btnCopy.Visible = True
-            txtPastebinURL.Visible = False
-            lblPastebinURL.Visible = False
-        End If
-
-        btnCopy.Enabled = True
-    End Sub
-
-    Private Sub dlgErrorViewer_Load(ByVal sender As Object, ByVal e As EventArgs) Handles Me.Load
-        SetUp()
-        BuildErrorLog()
-    End Sub
-
-    Private Sub llblURL_LinkClicked(ByVal sender As Object, ByVal e As LinkLabelLinkClickedEventArgs) Handles llblURL.LinkClicked
-        Process.Start("http://bugs.embermediamanager.org/thebuggenie/embermediamanager/issues/open")
-    End Sub
-
-    Private Sub OK_Button_Click(ByVal sender As Object, ByVal e As EventArgs) Handles OK_Button.Click
-        Close()
-    End Sub
-
-    Private Sub SetUp()
-        Text = Master.eLang.GetString(808, "Error Log Viewer")
-        lblInfo.Text = Master.eLang.GetString(809, "Before submitting bug reports, please verify that the bug has not already been reported. You can view a listing of all known bugs here:")
-        llblURL.Text = Master.eLang.GetString(810, "https://sourceforge.net/apps/trac/emm-r/")
-        lblPastebinURL.Text = Master.eLang.GetString(811, "PasteBin URL:")
-        OK_Button.Text = Master.eLang.GetString(179, "OK")
-    End Sub
-
-#End Region 'Methods
 
 End Class

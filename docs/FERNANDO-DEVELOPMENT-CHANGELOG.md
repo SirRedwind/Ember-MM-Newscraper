@@ -4,6 +4,17 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## A message for everything that is skipped or fails (1.14.7, 2026-12-26, awaiting acceptance)
+
+- **Nothing to scrape**: a scrape that has nothing to do now says why, for example because the selected movies are locked, and how to unlock them. It used to end without any sign.
+- **After a scrape** of several items a window lists what was not scraped, grouped by reason, and how many locked items were skipped. It only appears if there is something to tell. The status bar says "4 of 7 movies scraped."
+- **During a scrape** a blue panel shows the position ("3 of 7"), the title, a progress bar and *Cancel Scraper*. It now also appears for a single item. Before, only the status bar moved. While a movie set is saved, the panel counts its movies.
+- **Errors in the background** are counted in red at the top right ("2 errors"). A click opens the list with the details. The old error window, which sent the log to a public website, is gone.
+- NFO or image files that could not be saved were only logged. The item is now listed as not scraped, and saving an edited TV show or movie set shows a message.
+- Many commands that only wrote an error to the log now show a message, for example opening images and websites, exports, cleaning the database and *Rewrite Content*. A Kodi that does not answer is named, with the note that the changes are saved in Ember.
+- One item without an ID no longer ends the whole scrape of sets, TV shows, seasons or episodes. Cancelling *Rewrite Content* keeps what was finished.
+- New fixture ScrapeReport. MetadataOutcomes checks the new messages.
+
 ## Cancel, startup and saving (1.14.6, 2026-12-26, awaiting acceptance)
 
 - **Cancel** during a scrape now stops within a moment. It used to wait for the running request, and for all images of the item. IMDb, TVDB, movie sets, collection IDs, trailers and image downloads now react to it.

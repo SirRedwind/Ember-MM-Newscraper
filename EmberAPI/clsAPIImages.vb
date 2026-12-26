@@ -467,6 +467,8 @@ Public Class Images
                         fs.Flush()
                         fs.Close()
                     End Using
+                Else
+                    logger.Error(String.Format("SaveToFile | The path is too long: {0}", sPath))
                 End If
             Catch ex As Exception
                 logger.Error(ex, New StackFrame().GetMethod().Name)

@@ -1239,6 +1239,11 @@ Public Class ModulesManager
     ''' <returns><c>True</c> if one of the scrapers was cancelled</returns>
     ''' <remarks>Note that if no movie set scrapers are enabled, a silent warning is generated.</remarks>
     Public Function ScrapeData_MovieSet(ByRef DBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByVal ScrapeType As Enums.ScrapeType, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal showMessage As Boolean, Optional cancellationPending As Func(Of Boolean) = Nothing) As Boolean
+        Return ScrapeData_MovieSetWithOutcome(DBElement, ScrapeModifiers, ScrapeType, ScrapeOptions, cancellationPending) <> MetadataScrapeOutcome.Success
+    End Function
+
+    Public Function ScrapeData_MovieSetWithOutcome(ByRef DBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByVal ScrapeType As Enums.ScrapeType, ByVal ScrapeOptions As Structures.ScrapeOptions,
+                                                   cancellationPending As Func(Of Boolean)) As MetadataScrapeOutcome
         logger.Trace(String.Format("[ModulesManager] [ScrapeData_MovieSet] [Start] {0}", DBElement.MovieSet.Title))
         'If DBMovieSet.IsOnline OrElse FileUtils.Common.CheckOnlineStatus_MovieSet(DBMovieSet, showMessage) Then
         Dim modules As IEnumerable(Of _externalScraperModuleClass_Data_MovieSet) = externalScrapersModules_Data_MovieSet.Where(Function(e) e.ProcessorModule.ScraperEnabled).OrderBy(Function(e) e.ModuleOrder)
@@ -1266,7 +1271,7 @@ Public Class ModulesManager
             logger.Warn("[ModulesManager] [ScrapeData_MovieSet] [Abort] No scrapers enabled")
         Else
             For Each _externalScraperModule As _externalScraperModuleClass_Data_MovieSet In modules
-                If If(cancellationPending?.Invoke(), False) Then Return True
+                If If(cancellationPending?.Invoke(), False) Then Return MetadataScrapeOutcome.Cancelled
                 logger.Trace(String.Format("[ModulesManager] [ScrapeData_MovieSet] [Using] {0}", _externalScraperModule.ProcessorModule.ModuleName))
                 AddHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_MovieSet
 
@@ -1279,10 +1284,10 @@ Public Class ModulesManager
                     RemoveHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_MovieSet
                 End Try
 
-                If If(cancellationPending?.Invoke(), False) Then Return True
+                If If(cancellationPending?.Invoke(), False) Then Return MetadataScrapeOutcome.Cancelled
                 If ret.Cancelled Then
                     logger.Trace(String.Format("[ModulesManager] [ScrapeData_MovieSet] [Cancelled] [No Scraper Results] {0}", DBElement.MovieSet.Title))
-                    Return ret.Cancelled
+                    Return MetadataScrapeOutcome.Cancelled
                 End If
 
                 If ret.Result IsNot Nothing Then
@@ -1307,9 +1312,9 @@ Public Class ModulesManager
             logger.Trace(String.Format("[ModulesManager] [ScrapeData_MovieSet] [Done] {0}", DBElement.MovieSet.Title))
         Else
             logger.Trace(String.Format("[ModulesManager] [ScrapeData_MovieSet] [Done] [No Scraper Results] {0}", DBElement.MovieSet.Title))
-            Return True 'TODO: need a new trigger
+            Return MetadataScrapeOutcome.NoResult
         End If
-        Return ret.Cancelled
+        Return MetadataScrapeOutcome.Success
         'Else
         'Return True 'Cancelled
         'End If

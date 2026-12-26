@@ -254,10 +254,9 @@
     <Compile Include="dlgEdit_TVShow.vb">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="ErrorCollector.vb" />
+    <Compile Include="ScrapeReport.vb" />
     <Compile Include="TVShowSaveOperation.vb" />
-    <Compile Include="dlgErrorViewer.Designer.vb">
-      <DependentUpon>dlgErrorViewer.vb</DependentUpon>
-    </Compile>
     <Compile Include="dlgErrorViewer.vb">
       <SubType>Form</SubType>
     </Compile>
@@ -426,9 +425,6 @@
     </EmbeddedResource>
     <EmbeddedResource Include="dlgEdit_TVShow.resx">
       <DependentUpon>dlgEdit_TVShow.vb</DependentUpon>
-    </EmbeddedResource>
-    <EmbeddedResource Include="dlgErrorViewer.resx">
-      <DependentUpon>dlgErrorViewer.vb</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="dlgFileInfo.resx">
       <DependentUpon>dlgFileInfo.vb</DependentUpon>

@@ -1,4 +1,4 @@
-' ################################################################################
+﻿' ################################################################################
 ' #                             EMBER MEDIA MANAGER                              #
 ' ################################################################################
 ' ################################################################################
@@ -66,6 +66,7 @@ Public Class frmMain
     Private _tvShowSaveOperation As TVShowSaveOperation
     Private _tvShowSaveTitle As String
     Private _tvShowSaveID As Long
+    Private _tvShowSaveErrors As Integer
     Private _saveToolsEnabled As Boolean
     Private _saveTrayToolsEnabled As Boolean
     Private _saveProfileEnabled As Boolean
@@ -311,6 +312,7 @@ Public Class frmMain
             If bwMovieScraper.IsBusy Then bwMovieScraper.CancelAsync()
 
             lblCanceling.Text = Master.eLang.GetString(99, "Canceling All Processes...")
+            _isClosing = True
             btnCancel.Visible = False
             lblCanceling.Visible = True
             prbCanceling.Visible = True
@@ -460,6 +462,9 @@ Public Class frmMain
         AddHandler fTaskManager.ProgressUpdate, AddressOf TaskManager_ProgressChanged
         AddHandler Master.ScrapeDialogWaitingChanged, AddressOf ScrapeDialogWaitingChanged
         AddHandler Notifications.ShowNotification, AddressOf ShowNotification
+        AddHandler ErrorCollector.Changed, AddressOf ErrorCollector_Changed
+        ErrorCollector.Start()
+        CancelPanel_Setup()
         AddHandler ModulesManager.Instance.GenericEvent, AddressOf GenericRunCallBack
         AddHandler Master.DB.GenericEvent, AddressOf GenericRunCallBack
 
@@ -680,7 +685,7 @@ Public Class frmMain
             ImageUtils.ResizePB(pbBackground, pbBackgroundCache, scMain.Panel2.Height - 90, scMain.Panel2.Width, True)
             pbBackground.Left = Convert.ToInt32((scMain.Panel2.Width - pbBackground.Width) / 2)
             pnlNoInfo.Location = New Point(Convert.ToInt32((scMain.Panel2.Width - pnlNoInfo.Width) / 2), Convert.ToInt32((scMain.Panel2.Height - pnlNoInfo.Height) / 2))
-            pnlCancel.Location = New Point(Convert.ToInt32((scMain.Panel2.Width - pnlNoInfo.Width) / 2), 124)
+            pnlCancel.Location = New Point(Convert.ToInt32((scMain.Panel2.Width - pnlCancel.Width) / 2), 124)
             pnlFilterCountries_Movies.Location = New Point(pnlFilter_Movies.Left + tblFilter_Movies.Left + gbFilterSpecific_Movies.Left + tblFilterSpecific_Movies.Left + tblFilterSpecificData_Movies.Left + txtFilterCountry_Movies.Left + 1,
                                                               (pnlFilter_Movies.Top + tblFilter_Movies.Top + gbFilterSpecific_Movies.Top + tblFilterSpecific_Movies.Top + tblFilterSpecificData_Movies.Top + txtFilterCountry_Movies.Top) - pnlFilterCountries_Movies.Height)
             pnlFilterGenres_Movies.Location = New Point(pnlFilter_Movies.Left + tblFilter_Movies.Left + gbFilterSpecific_Movies.Left + tblFilterSpecific_Movies.Left + tblFilterSpecificData_Movies.Left + txtFilterGenre_Movies.Left + 1,
@@ -711,6 +716,7 @@ Public Class frmMain
         If Not CloseApp Then
             BringToFront()
             Activate()
+            ShowErrorCount()
             cmnuTray.Enabled = True
             If Not Master.isCL Then
                 Database_ShowBackupResult()
@@ -1479,6 +1485,147 @@ Public Class frmMain
 
 #Region "Methods"
 
+    Private _scrapeReport As ScrapeReport
+    Private _isClosing As Boolean
+    Private ReadOnly lblProgressCount As New Label With {.Font = New Font("Segoe UI", 9.75!, FontStyle.Bold), .ForeColor = Color.White, .Location = New Point(8, 8), .Size = New Size(342, 20), .TextAlign = ContentAlignment.MiddleCenter}
+    Private ReadOnly lblProgressName As New Label With {.AutoEllipsis = True, .Font = New Font("Segoe UI", 9.75!), .ForeColor = Color.White, .Location = New Point(8, 28), .Size = New Size(342, 20), .TextAlign = ContentAlignment.MiddleCenter, .UseMnemonic = False}
+    Private ReadOnly prbProgress As New ProgressBar With {.Location = New Point(8, 52), .Size = New Size(342, 10), .Style = ProgressBarStyle.Continuous}
+
+    ''' <summary>
+    ''' The panel over the details shows what is running, how far it is and the button to stop it
+    ''' </summary>
+    Private Sub CancelPanel_Setup()
+        pnlCancel.SuspendLayout()
+        pnlCancel.Controls.Add(lblProgressCount)
+        pnlCancel.Controls.Add(lblProgressName)
+        pnlCancel.Controls.Add(prbProgress)
+        'it has to be noticed on a large screen too
+        pnlCancel.BackColor = Color.FromArgb(31, 78, 121)
+        pnlCancel.Size = New Size(360, 134)
+        btnCancel.Location = New Point(76, 70)
+        lblCanceling.ForeColor = Color.White
+        lblCanceling.Location = New Point(8, 74)
+        prbCanceling.Location = New Point(8, 98)
+        prbCanceling.Width = 342
+        pnlCancel.Location = New Point(Convert.ToInt32((scMain.Panel2.Width - pnlCancel.Width) / 2), 124)
+        pnlCancel.ResumeLayout()
+    End Sub
+
+    Private Sub CancelPanel_Show(ByVal cancelText As String, ByVal cancelingText As String)
+        lblProgressCount.Text = String.Empty
+        lblProgressName.Text = String.Empty
+        prbProgress.Style = ProgressBarStyle.Marquee
+        btnCancel.Text = cancelText
+        lblCanceling.Text = cancelingText
+        btnCancel.Visible = True
+        lblCanceling.Visible = False
+        prbCanceling.Visible = False
+        pnlCancel.Visible = True
+        pnlCancel.BringToFront()
+    End Sub
+
+    Private Sub CancelPanel_SetProgress(ByVal current As Integer, ByVal total As Integer, ByVal name As String)
+        lblProgressCount.Text = If(total > 1, String.Format(Master.eLang.GetString(99999, "{0} of {1}"), current.ToString("N0"), total.ToString("N0")), Master.eLang.GetString(99999, "Working on"))
+        lblProgressName.Text = name
+        If total > 1 Then
+            prbProgress.Style = ProgressBarStyle.Continuous
+            prbProgress.Maximum = total
+            prbProgress.Value = Math.Min(current, total)
+        End If
+    End Sub
+
+    ''' <summary>
+    ''' A user action failed. It must never end without a message, because then it looks as if nothing was clicked.
+    ''' </summary>
+    Private Sub ShowActionFailed(ByVal ex As Exception, Optional ByVal explanation As String = "")
+        If Master.isCL OrElse _isClosing Then Return
+        MessageBox.Show(String.Concat(If(String.IsNullOrEmpty(explanation), Master.eLang.GetString(99999, "That did not work, because of an error:"), explanation), Environment.NewLine, Environment.NewLine,
+                                      ex.Message, Environment.NewLine, Environment.NewLine,
+                                      Master.eLang.GetString(99999, "Try again. If it happens again, the details are in the log.")),
+                        Master.eLang.GetString(99999, "Something Went Wrong"), MessageBoxButtons.OK, MessageBoxIcon.Error)
+    End Sub
+
+    Private Shared Function Scraper_GetName(ByVal row As DataRow, ByVal contentType As Enums.ContentType) As String
+        Select Case contentType
+            Case Enums.ContentType.TVEpisode
+                Return String.Format("S{0:00}E{1:00} {2}", row.Item("Season"), row.Item("Episode"), row.Item("Title"))
+            Case Enums.ContentType.TVSeason
+                Return row.Item("SeasonText").ToString
+            Case Else
+                Return row.Item("ListTitle").ToString
+        End Select
+    End Function
+
+    Private Sub Scraper_ShowNothingToDo(ByVal report As ScrapeReport)
+        Dim text = report.GetNothingToDoText
+        logger.Info(text)
+        If Master.isCL Then Return
+        SetStatus(Master.eLang.GetString(99999, "Nothing was scraped."))
+        MessageBox.Show(text, Master.eLang.GetString(99999, "Nothing to Scrape"), MessageBoxButtons.OK, MessageBoxIcon.Information)
+    End Sub
+
+    ''' <summary>
+    ''' Called by the scrapers for an item that was not scraped. Nothing is reported if the user stopped it.
+    ''' </summary>
+    Private Sub Scraper_Fail(ByVal worker As System.ComponentModel.BackgroundWorker, ByVal outcome As MetadataScrapeOutcome)
+        If Not worker.CancellationPending Then _scrapeReport.Fail(outcome)
+    End Sub
+
+    Private Sub Scraper_CheckImages(ByVal scrapeType As Enums.ScrapeType, ByVal withData As Boolean, ByVal images As MediaContainers.SearchResultsContainer)
+        If Not withData AndAlso Not scrapeType = Enums.ScrapeType.SingleScrape AndAlso ScrapeReport.HasNoImages(images) Then _scrapeReport.Fail(Master.eLang.GetString(99999, "No images were found"))
+    End Sub
+
+    Private Sub Scraper_FailImages(ByVal worker As System.ComponentModel.BackgroundWorker)
+        If Not worker.CancellationPending AndAlso Not _scrapeReport.IsSingle Then _scrapeReport.Fail(Master.eLang.GetString(99999, "The images could not be retrieved"))
+    End Sub
+
+    ''' <summary>
+    ''' Says how a scrape ended, after the main window can be used again
+    ''' </summary>
+    Private Sub Scraper_ShowReport(ByVal e As System.ComponentModel.RunWorkerCompletedEventArgs, ByVal preview As Boolean)
+        Dim report = _scrapeReport
+        _scrapeReport = Nothing
+        If report Is Nothing OrElse preview Then Return
+
+        Dim problems As String
+        If e.Error IsNot Nothing Then
+            problems = String.Concat(String.Format(Master.eLang.GetString(99999, "The scrape stopped at ""{0}"", because of an error:"), report.CurrentName), Environment.NewLine,
+                                     e.Error.Message, Environment.NewLine, Environment.NewLine,
+                                     Master.eLang.GetString(99999, "What was finished before is kept. The details are in the log."))
+            If report.HasFailures Then problems = String.Concat(problems, Environment.NewLine, Environment.NewLine, report.GetProblemText)
+        Else
+            problems = report.GetProblemText
+        End If
+        Dim status = report.GetStatusText
+        logger.Info(String.Concat(status, If(problems.Length > 0, String.Concat(Environment.NewLine, problems), String.Empty)))
+        If Master.isCL OrElse _isClosing OrElse _tvShowExitRequested OrElse Not IsHandleCreated Then Return
+
+        BeginInvoke(Sub()
+                        If _isClosing Then Return
+                        If Not report.IsSingle OrElse report.CancelledByUser Then SetStatus(If(report.IsSingle, Master.eLang.GetString(99999, "Stopped. Nothing was changed."), status))
+                        If problems.Length = 0 Then Return
+                        MessageBox.Show(problems, If(report.IsSingle, Master.eLang.GetString(99999, "Not Scraped"), Master.eLang.GetString(99999, "Scrape Finished")),
+                                        MessageBoxButtons.OK, If(e.Error IsNot Nothing, MessageBoxIcon.Error, If(report.HasFailures, MessageBoxIcon.Warning, MessageBoxIcon.Information)))
+                    End Sub)
+    End Sub
+
+    ''' <summary>
+    ''' Errors from background work are counted at the top right of the window
+    ''' </summary>
+    Private Sub ErrorCollector_Changed()
+        If IsDisposed OrElse Disposing OrElse Not IsHandleCreated Then Return
+        BeginInvoke(New Action(AddressOf ShowErrorCount))
+    End Sub
+
+    Private Sub ShowErrorCount()
+        Dim count = ErrorCollector.GetAll.Count
+        mnuMainError.DisplayStyle = ToolStripItemDisplayStyle.ImageAndText
+        mnuMainError.ForeColor = Color.DarkRed
+        mnuMainError.Text = String.Format(If(count = 1, Master.eLang.GetString(99999, "{0} error"), Master.eLang.GetString(99999, "{0} errors")), count)
+        mnuMainError.ToolTipText = Master.eLang.GetString(99999, "Click to see what went wrong")
+        mnuMainError.Visible = count > 0
+    End Sub
+
     Private _scrapeDialogDepth As Integer
     Private _progressBeforeScrapeDialog As Boolean
     Private _taskManagerProgressActive As Boolean
@@ -1493,8 +1640,10 @@ Public Class frmMain
             If _scrapeDialogDepth = 0 Then _progressBeforeScrapeDialog = tspbLoading.Visible
             _scrapeDialogDepth += 1
             tspbLoading.Visible = _taskManagerProgressActive OrElse OtherMainProgressActive()
+            pnlCancel.Visible = False
         ElseIf _scrapeDialogDepth > 0 Then
             _scrapeDialogDepth -= 1
+            If _scrapeDialogDepth = 0 AndAlso AnyPrimaryScraperIsBusy() Then pnlCancel.Visible = True
             If _scrapeDialogDepth = 0 Then
                 tspbLoading.Visible = (_progressBeforeScrapeDialog AndAlso AnyPrimaryScraperIsBusy()) OrElse
                     _taskManagerProgressActive OrElse OtherMainProgressActive()
@@ -1569,6 +1718,7 @@ Public Class frmMain
             End If
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name)
+            ShowActionFailed(ex)
         End Try
     End Sub
 
@@ -1594,6 +1744,7 @@ Public Class frmMain
             End If
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name)
+            ShowActionFailed(ex)
         End Try
     End Sub
 
@@ -1602,6 +1753,7 @@ Public Class frmMain
         lblCanceling.Visible = True
         prbCanceling.Visible = True
 
+        If _scrapeReport IsNot Nothing Then _scrapeReport.CancelledByUser = True
         If bwMovieScraper.IsBusy Then bwMovieScraper.CancelAsync()
         If bwMovieSetScraper.IsBusy Then bwMovieSetScraper.CancelAsync()
         If bwReload_Movies.IsBusy Then bwReload_Movies.CancelAsync()
@@ -4099,7 +4251,11 @@ Public Class frmMain
         Try
             If e.Error IsNot Nothing Then
                 logger.Error(e.Error, "Database_Clean")
-                If TypeOf e.Error Is DatabaseBackupException AndAlso Not Master.isCL Then Database_ShowNotCleaned(e.Error.Message)
+                If TypeOf e.Error Is DatabaseBackupException Then
+                    If Not Master.isCL Then Database_ShowNotCleaned(e.Error.Message)
+                Else
+                    ShowActionFailed(e.Error, Master.eLang.GetString(99999, "The database was not cleaned, because of an error:"))
+                End If
             ElseIf e.Cancelled Then
                 logger.Trace("[Database Clean] [Cancelled]")
             Else
@@ -9234,6 +9390,7 @@ Public Class frmMain
             _tvShowSaveOperation = operation
         End SyncLock
         _tvShowSaveTitle = title
+        _tvShowSaveErrors = ErrorCollector.SaveErrors
         _tvShowSaveID = item.ID
         _saveToolsEnabled = mnuMainTools.Enabled
         _saveTrayToolsEnabled = cmnuTrayTools.Enabled
@@ -9267,8 +9424,7 @@ Public Class frmMain
         Try
             If e.Error IsNot Nothing Then
                 logger.Error(e.Error, "Database save failed: {0} (ID={1})", _tvShowSaveTitle, _tvShowSaveID)
-                Notifications.NewNotification(Notifications.Type.Error, String.Concat(_tvShowSaveTitle, " was not saved"),
-                                              "The database save did not complete. NFO or artwork files may already have been updated. Check the log for details.")
+                ShowActionFailed(e.Error, String.Format(Master.eLang.GetString(99999, """{0}"" was not saved completely, because of an error. Some of its NFO or image files may already be new:"), _tvShowSaveTitle))
             ElseIf Not _tvShowExitRequested Then
                 Dim savedItem = DirectCast(e.Result, Database.DBElement)
                 If savedItem.ContentType = Enums.ContentType.MovieSet Then
@@ -9277,6 +9433,10 @@ Public Class frmMain
                     DataGridView_Row_Update_TVShow(savedItem.ID)
                 End If
                 SetStatus(String.Concat("Saved ", _tvShowSaveTitle))
+                If ErrorCollector.SaveErrors > _tvShowSaveErrors AndAlso Not Master.isCL Then
+                    Dim text = String.Concat(_tvShowSaveTitle, Environment.NewLine, Environment.NewLine, ScrapeReport.FilesNotSavedText, ".")
+                    BeginInvoke(Sub() MessageBox.Show(text, Master.eLang.GetString(99999, "Something Went Wrong"), MessageBoxButtons.OK, MessageBoxIcon.Warning))
+                End If
             End If
         Finally
             SyncLock _tvShowSaveGate
@@ -12157,6 +12317,7 @@ Public Class frmMain
             End If
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name)
+            ShowActionFailed(ex)
             SetControlsEnabled(True)
         End Try
     End Sub
@@ -12216,6 +12377,7 @@ Public Class frmMain
             End If
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name)
+            ShowActionFailed(ex)
             SetControlsEnabled(True)
         End Try
     End Sub
@@ -12321,6 +12483,7 @@ Public Class frmMain
             End If
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name)
+            ShowActionFailed(ex)
             SetControlsEnabled(True)
         End Try
     End Sub
@@ -12426,6 +12589,7 @@ Public Class frmMain
             End If
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name)
+            ShowActionFailed(ex)
             SetControlsEnabled(True)
         End Try
     End Sub
@@ -12508,6 +12672,7 @@ Public Class frmMain
             End If
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name)
+            ShowActionFailed(ex)
             SetControlsEnabled(True)
         End Try
     End Sub
@@ -12672,6 +12837,7 @@ Public Class frmMain
             End If
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name)
+            ShowActionFailed(ex)
             SetControlsEnabled(True)
         End Try
     End Sub
@@ -12777,6 +12943,7 @@ Public Class frmMain
             End If
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name)
+            ShowActionFailed(ex)
             SetControlsEnabled(True)
         End Try
     End Sub
@@ -12909,6 +13076,7 @@ Public Class frmMain
             End If
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name)
+            ShowActionFailed(ex)
             SetControlsEnabled(True)
         End Try
     End Sub
@@ -13064,6 +13232,7 @@ Public Class frmMain
             End If
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name)
+            ShowActionFailed(ex)
             SetControlsEnabled(True)
         End Try
     End Sub
@@ -14284,7 +14453,7 @@ Public Class frmMain
                 ImageUtils.ResizePB(pbBackground, pbBackgroundCache, scMain.Panel2.Height - 90, scMain.Panel2.Width, True)
                 pbBackground.Left = Convert.ToInt32((scMain.Panel2.Width - pbBackground.Width) / 2)
                 pnlNoInfo.Location = New Point(Convert.ToInt32((scMain.Panel2.Width - pnlNoInfo.Width) / 2), Convert.ToInt32((scMain.Panel2.Height - pnlNoInfo.Height) / 2))
-                pnlCancel.Location = New Point(Convert.ToInt32((scMain.Panel2.Width - pnlNoInfo.Width) / 2), 124)
+                pnlCancel.Location = New Point(Convert.ToInt32((scMain.Panel2.Width - pnlCancel.Width) / 2), 124)
                 pnlFilterCountries_Movies.Location = New Point(pnlFilter_Movies.Left + tblFilter_Movies.Left + gbFilterSpecific_Movies.Left + tblFilterSpecific_Movies.Left + tblFilterSpecificData_Movies.Left + txtFilterCountry_Movies.Left + 1,
                                                                   (pnlFilter_Movies.Top + tblFilter_Movies.Top + gbFilterSpecific_Movies.Top + tblFilterSpecific_Movies.Top + tblFilterSpecificData_Movies.Top + txtFilterCountry_Movies.Top) - pnlFilterCountries_Movies.Height)
                 pnlFilterGenres_Movies.Location = New Point(pnlFilter_Movies.Left + tblFilter_Movies.Left + gbFilterSpecific_Movies.Left + tblFilterSpecific_Movies.Left + tblFilterSpecificData_Movies.Left + txtFilterGenre_Movies.Left + 1,
@@ -14682,12 +14851,7 @@ Public Class frmMain
             Filter_Enable_Movieset(False)
             Filter_Enable_TVShow(False)
 
-            btnCancel.Text = Master.eLang.GetString(1299, "Cancel Rewriting")
-            lblCanceling.Text = Master.eLang.GetString(1300, "Canceling Rewriting...")
-            btnCancel.Visible = True
-            lblCanceling.Visible = False
-            prbCanceling.Visible = False
-            pnlCancel.Visible = True
+            CancelPanel_Show(Master.eLang.GetString(1299, "Cancel Rewriting"), Master.eLang.GetString(1300, "Canceling Rewriting..."))
 
             tspbLoading.Maximum = dtMovies.Rows.Count + 1
             tspbLoading.Value = 0
@@ -14711,12 +14875,7 @@ Public Class frmMain
             Filter_Enable_Movieset(False)
             Filter_Enable_TVShow(False)
 
-            btnCancel.Text = Master.eLang.GetString(1299, "Cancel Rewriting")
-            lblCanceling.Text = Master.eLang.GetString(1300, "Canceling Rewriting...")
-            btnCancel.Visible = True
-            lblCanceling.Visible = False
-            prbCanceling.Visible = False
-            pnlCancel.Visible = True
+            CancelPanel_Show(Master.eLang.GetString(1299, "Cancel Rewriting"), Master.eLang.GetString(1300, "Canceling Rewriting..."))
 
             tspbLoading.Maximum = dtMovieSets.Rows.Count + 1
             tspbLoading.Value = 0
@@ -14761,12 +14920,7 @@ Public Class frmMain
         Filter_Enable_Movieset(False)
         Filter_Enable_TVShow(False)
 
-        btnCancel.Text = Master.eLang.GetString(1299, "Cancel Rewriting")
-        lblCanceling.Text = Master.eLang.GetString(1300, "Canceling Rewriting...")
-        btnCancel.Visible = True
-        lblCanceling.Visible = False
-        prbCanceling.Visible = False
-        pnlCancel.Visible = True
+        CancelPanel_Show(Master.eLang.GetString(1299, "Cancel Rewriting"), Master.eLang.GetString(1300, "Canceling Rewriting..."))
 
         tspbLoading.Maximum = itemCount + 1
         tspbLoading.Value = 0
@@ -14782,6 +14936,8 @@ Public Class frmMain
         Dim Args As Arguments = DirectCast(e.Argument, Arguments)
         Dim iCount As Integer = 0
         Dim dicIDs As New Dictionary(Of Long, String)
+        Dim offline As New List(Of String)
+        e.Result = offline
 
         Select Case Args.ContentType
             Case Enums.ContentType.Movie
@@ -14791,9 +14947,9 @@ Public Class frmMain
 
                 Using SQLtransaction As SQLite.SQLiteTransaction = Master.DB.MyVideosDBConn.BeginTransaction()
                     For Each KVP As KeyValuePair(Of Long, String) In dicIDs
-                        If bwRewriteContent.CancellationPending Then Return
+                        If bwRewriteContent.CancellationPending Then Exit For
                         bwRewriteContent.ReportProgress(iCount, KVP.Value)
-                        RewriteContent_Save_Movie(KVP.Key, True, Args.Trigger)
+                        If Not RewriteContent_Save_Movie(KVP.Key, True, Args.Trigger) Then offline.Add(KVP.Value)
                         iCount += 1
                     Next
                     SQLtransaction.Commit()
@@ -14805,9 +14961,9 @@ Public Class frmMain
 
                 Using SQLtransaction As SQLite.SQLiteTransaction = Master.DB.MyVideosDBConn.BeginTransaction()
                     For Each KVP As KeyValuePair(Of Long, String) In dicIDs
-                        If bwRewriteContent.CancellationPending Then Return
+                        If bwRewriteContent.CancellationPending Then Exit For
                         bwRewriteContent.ReportProgress(iCount, KVP.Value)
-                        RewriteContent_Save_Movieset(KVP.Key, True, Args.Trigger)
+                        If Not RewriteContent_Save_Movieset(KVP.Key, True, Args.Trigger) Then offline.Add(KVP.Value)
                         iCount += 1
                     Next
                     SQLtransaction.Commit()
@@ -14819,9 +14975,9 @@ Public Class frmMain
 
                 Using SQLtransaction As SQLite.SQLiteTransaction = Master.DB.MyVideosDBConn.BeginTransaction()
                     For Each KVP As KeyValuePair(Of Long, String) In dicIDs
-                        If bwRewriteContent.CancellationPending Then Return
+                        If bwRewriteContent.CancellationPending Then Exit For
                         bwRewriteContent.ReportProgress(iCount, KVP.Value)
-                        RewriteContent_Save_TVShow(KVP.Key, True, Args.Trigger)
+                        If Not RewriteContent_Save_TVShow(KVP.Key, True, Args.Trigger) Then offline.Add(KVP.Value)
                         iCount += 1
                     Next
                     SQLtransaction.Commit()
@@ -14844,6 +15000,7 @@ Public Class frmMain
     Private Sub RewriteContent_ProgressChanged(ByVal sender As Object, ByVal e As System.ComponentModel.ProgressChangedEventArgs) Handles bwRewriteContent.ProgressChanged
         SetStatus(e.UserState.ToString)
         tspbLoading.Value = e.ProgressPercentage
+        CancelPanel_SetProgress(e.ProgressPercentage + 1, tspbLoading.Maximum - 1, e.UserState.ToString)
     End Sub
 
     Private Sub RewriteContent_RunWorkerCompleted(ByVal sender As Object, ByVal e As System.ComponentModel.RunWorkerCompletedEventArgs) Handles bwRewriteContent.RunWorkerCompleted
@@ -14859,6 +15016,21 @@ Public Class frmMain
 
         Dim episodeNfos = If(e.Error Is Nothing, TryCast(e.Result, EpisodeNfoResult), Nothing)
         If episodeNfos IsNot Nothing Then RewriteContent_ShowEpisodeNfoResult(episodeNfos)
+
+        If e.Error IsNot Nothing Then
+            logger.Error(e.Error, "RewriteContent")
+            ShowActionFailed(e.Error, Master.eLang.GetString(99999, "Rewriting stopped before the end, because of an error:"))
+            Return
+        End If
+        Dim offline = TryCast(e.Result, List(Of String))
+        If offline Is Nothing Then Return
+        SetStatus(Master.eLang.GetString(99999, "Rewriting has ended."))
+        If offline.Count = 0 Then Return
+        logger.Warn(String.Concat("[RewriteContent] Offline: ", String.Join(" | ", offline)))
+        MessageBox.Show(String.Concat(Master.eLang.GetString(99999, "These were not rewritten, because their files could not be reached:"), Environment.NewLine, Environment.NewLine,
+                                      JoinForMessage(offline), Environment.NewLine, Environment.NewLine,
+                                      Master.eLang.GetString(99999, "Check that the drive is connected, then run this again.")),
+                        Master.eLang.GetString(99999, "Rewriting Finished"), MessageBoxButtons.OK, MessageBoxIcon.Warning)
     End Sub
 
     Private Sub RewriteContent_ShowEpisodeNfoResult(ByVal result As EpisodeNfoResult)
@@ -14961,6 +15133,7 @@ Public Class frmMain
             Filter_Enable_TVShow(True)
             SetControlsEnabled(True)
             logger.Error(ex, New StackFrame().GetMethod().Name)
+            ShowActionFailed(ex)
         End Try
     End Sub
 
@@ -15022,6 +15195,7 @@ Public Class frmMain
         Try
         Dim DataRowList As New List(Of DataRow)
         Dim ScrapeList As New List(Of ScrapeItem)
+        Dim report As New ScrapeReport(Enums.ContentType.Movie, sType)
 
         Select Case sType
             Case Enums.ScrapeType.SelectedAsk, Enums.ScrapeType.SelectedAuto, Enums.ScrapeType.SelectedSkip,
@@ -15052,8 +15226,6 @@ Public Class frmMain
 
         'create ScrapeList of movies acording to scrapetype
         For Each drvRow As DataRow In DataRowList
-            If Convert.ToBoolean(drvRow.Item("Lock")) AndAlso Not sType = Enums.ScrapeType.SingleScrape Then Continue For
-
             Dim sModifier As New Structures.ScrapeModifiers With {
                 .DoSearch = ScrapeModifiers.DoSearch,
                 .MainActorthumbs = ScrapeModifiers.MainActorthumbs AndAlso ActorThumbsAllowed,
@@ -15097,12 +15269,21 @@ Public Class frmMain
                     If Not String.IsNullOrEmpty(drvRow.Item("ThemePath").ToString) Then sModifier.MainTheme = False
                     If Not String.IsNullOrEmpty(drvRow.Item("TrailerPath").ToString) Then sModifier.MainTrailer = False
             End Select
+            report.Requested += 1
             If Functions.ScrapeModifiersAnyEnabled(sModifier) Then
-                ScrapeList.Add(New ScrapeItem With {.DataRow = drvRow, .ScrapeModifiers = sModifier})
+                If Convert.ToBoolean(drvRow.Item("Lock")) AndAlso Not sType = Enums.ScrapeType.SingleScrape Then
+                    report.Locked.Add(Scraper_GetName(drvRow, Enums.ContentType.Movie))
+                Else
+                    ScrapeList.Add(New ScrapeItem With {.DataRow = drvRow, .ScrapeModifiers = sModifier})
+                End If
             End If
         Next
 
-        If Not ScrapeList.Count = 0 Then
+        _scrapeReport = report
+        report.Total = ScrapeList.Count
+        If ScrapeList.Count = 0 Then
+            Scraper_ShowNothingToDo(report)
+        Else
             SetControlsEnabled(False)
 
             tspbLoading.Value = 0
@@ -15157,14 +15338,7 @@ Public Class frmMain
                     tslLoading.Text = Master.eLang.GetString(139, "Scraping:")
             End Select
 
-            If Not sType = Enums.ScrapeType.SingleScrape Then
-                btnCancel.Text = Master.eLang.GetString(54, "Cancel Scraper")
-                lblCanceling.Text = Master.eLang.GetString(53, "Canceling Scraper...")
-                btnCancel.Visible = True
-                lblCanceling.Visible = False
-                prbCanceling.Visible = False
-                pnlCancel.Visible = True
-            End If
+            CancelPanel_Show(Master.eLang.GetString(54, "Cancel Scraper"), Master.eLang.GetString(53, "Canceling Scraper..."))
 
             tslLoading.Visible = True
             tspbLoading.Visible = True
@@ -15216,6 +15390,7 @@ Public Class frmMain
         If MovieSetArtworkFolderIsWanted(ScrapeModifiers) Then Return
         Dim DataRowList As New List(Of DataRow)
         Dim ScrapeList As New List(Of ScrapeItem)
+        Dim report As New ScrapeReport(Enums.ContentType.MovieSet, sType)
 
         Select Case sType
             Case Enums.ScrapeType.SelectedAsk, Enums.ScrapeType.SelectedAuto, Enums.ScrapeType.SelectedSkip,
@@ -15241,8 +15416,6 @@ Public Class frmMain
 
         'create ScrapeList of moviesets acording to scrapetype
         For Each drvRow As DataRow In DataRowList
-            If Convert.ToBoolean(drvRow.Item("Lock")) AndAlso Not sType = Enums.ScrapeType.SingleScrape Then Continue For
-
             Dim sModifier As New Structures.ScrapeModifiers With {
                 .DoSearch = ScrapeModifiers.DoSearch,
                 .MainBanner = ScrapeModifiers.MainBanner AndAlso BannerAllowed,
@@ -15275,12 +15448,21 @@ Public Class frmMain
                     If Not String.IsNullOrEmpty(drvRow.Item("NfoPath").ToString) Then sModifier.MainNFO = False
                     If Not String.IsNullOrEmpty(drvRow.Item("PosterPath").ToString) Then sModifier.MainPoster = False
             End Select
+            report.Requested += 1
             If Functions.ScrapeModifiersAnyEnabled(sModifier) Then
-                ScrapeList.Add(New ScrapeItem With {.DataRow = drvRow, .ScrapeModifiers = sModifier})
+                If Convert.ToBoolean(drvRow.Item("Lock")) AndAlso Not sType = Enums.ScrapeType.SingleScrape Then
+                    report.Locked.Add(Scraper_GetName(drvRow, Enums.ContentType.MovieSet))
+                Else
+                    ScrapeList.Add(New ScrapeItem With {.DataRow = drvRow, .ScrapeModifiers = sModifier})
+                End If
             End If
         Next
 
-        If Not ScrapeList.Count = 0 Then
+        _scrapeReport = report
+        report.Total = ScrapeList.Count
+        If ScrapeList.Count = 0 Then
+            Scraper_ShowNothingToDo(report)
+        Else
             SetControlsEnabled(False)
 
             tspbLoading.Value = 0
@@ -15336,14 +15518,7 @@ Public Class frmMain
             End Select
 
 
-            If Not sType = Enums.ScrapeType.SingleScrape Then
-                btnCancel.Text = Master.eLang.GetString(54, "Cancel Scraper")
-                lblCanceling.Text = Master.eLang.GetString(53, "Canceling Scraper...")
-                btnCancel.Visible = True
-                lblCanceling.Visible = False
-                prbCanceling.Visible = False
-                pnlCancel.Visible = True
-            End If
+            CancelPanel_Show(Master.eLang.GetString(54, "Cancel Scraper"), Master.eLang.GetString(53, "Canceling Scraper..."))
 
             tslLoading.Visible = True
             tspbLoading.Visible = True
@@ -15367,6 +15542,7 @@ Public Class frmMain
         Try
         Dim DataRowList As New List(Of DataRow)
         Dim ScrapeList As New List(Of ScrapeItem)
+        Dim report As New ScrapeReport(Enums.ContentType.TVEpisode, sType)
 
         Select Case sType
             Case Enums.ScrapeType.SelectedAsk, Enums.ScrapeType.SelectedAuto, Enums.ScrapeType.SelectedSkip,
@@ -15388,8 +15564,6 @@ Public Class frmMain
 
         'create ScrapeList of episodes acording to scrapetype
         For Each drvRow As DataRow In DataRowList
-            If Convert.ToBoolean(drvRow.Item("Lock")) AndAlso Not sType = Enums.ScrapeType.SingleScrape Then Continue For
-
             Dim sModifier As New Structures.ScrapeModifiers With {
                 .DoSearch = ScrapeModifiers.DoSearch,
                 .EpisodeActorThumbs = ScrapeModifiers.EpisodeActorThumbs AndAlso ActorThumbsAllowed,
@@ -15414,12 +15588,21 @@ Public Class frmMain
                     If Not String.IsNullOrEmpty(drvRow.Item("NfoPath").ToString) Then sModifier.EpisodeNFO = False
                     If Not String.IsNullOrEmpty(drvRow.Item("PosterPath").ToString) Then sModifier.EpisodePoster = False
             End Select
+            report.Requested += 1
             If Functions.ScrapeModifiersAnyEnabled(sModifier) Then
-                ScrapeList.Add(New ScrapeItem With {.DataRow = drvRow, .ScrapeModifiers = sModifier})
+                If Convert.ToBoolean(drvRow.Item("Lock")) AndAlso Not sType = Enums.ScrapeType.SingleScrape Then
+                    report.Locked.Add(Scraper_GetName(drvRow, Enums.ContentType.TVEpisode))
+                Else
+                    ScrapeList.Add(New ScrapeItem With {.DataRow = drvRow, .ScrapeModifiers = sModifier})
+                End If
             End If
         Next
 
-        If Not ScrapeList.Count = 0 Then
+        _scrapeReport = report
+        report.Total = ScrapeList.Count
+        If ScrapeList.Count = 0 Then
+            Scraper_ShowNothingToDo(report)
+        Else
             SetControlsEnabled(False)
 
             tspbLoading.Value = 0
@@ -15474,14 +15657,7 @@ Public Class frmMain
                     tslLoading.Text = Master.eLang.GetString(139, "Scraping:")
             End Select
 
-            If sType <> Enums.ScrapeType.SingleScrape OrElse ScrapeModifiers.TVEpisodeMetadataPreview Then
-                btnCancel.Text = Master.eLang.GetString(54, "Cancel Scraper")
-                lblCanceling.Text = Master.eLang.GetString(53, "Canceling Scraper...")
-                btnCancel.Visible = True
-                lblCanceling.Visible = False
-                prbCanceling.Visible = False
-                pnlCancel.Visible = True
-            End If
+            CancelPanel_Show(Master.eLang.GetString(54, "Cancel Scraper"), Master.eLang.GetString(53, "Canceling Scraper..."))
 
             tslLoading.Visible = True
             tspbLoading.Visible = True
@@ -15505,6 +15681,7 @@ Public Class frmMain
         Try
         Dim DataRowList As New List(Of DataRow)
         Dim ScrapeList As New List(Of ScrapeItem)
+        Dim report As New ScrapeReport(Enums.ContentType.TVSeason, sType)
 
         Select Case sType
             Case Enums.ScrapeType.SelectedAsk, Enums.ScrapeType.SelectedAuto, Enums.ScrapeType.SelectedSkip,
@@ -15530,8 +15707,6 @@ Public Class frmMain
 
         'create ScrapeList of tv seasons acording to scrapetype
         For Each drvRow As DataRow In DataRowList
-            If Convert.ToBoolean(drvRow.Item("Lock")) AndAlso Not sType = Enums.ScrapeType.SingleScrape Then Continue For
-
             Dim sModifier As New Structures.ScrapeModifiers With {
                 .DoSearch = ScrapeModifiers.DoSearch,
                 .AllSeasonsBanner = ScrapeModifiers.AllSeasonsBanner AndAlso AllSeasonsBannerAllowed AndAlso CInt(drvRow.Item("Season")) = -1,
@@ -15560,12 +15735,21 @@ Public Class frmMain
                     If Not String.IsNullOrEmpty(drvRow.Item("LandscapePath").ToString) Then sModifier.SeasonLandscape = False
                     If Not String.IsNullOrEmpty(drvRow.Item("PosterPath").ToString) Then sModifier.SeasonPoster = False
             End Select
+            report.Requested += 1
             If Functions.ScrapeModifiersAnyEnabled(sModifier) Then
-                ScrapeList.Add(New ScrapeItem With {.DataRow = drvRow, .ScrapeModifiers = sModifier})
+                If Convert.ToBoolean(drvRow.Item("Lock")) AndAlso Not sType = Enums.ScrapeType.SingleScrape Then
+                    report.Locked.Add(Scraper_GetName(drvRow, Enums.ContentType.TVSeason))
+                Else
+                    ScrapeList.Add(New ScrapeItem With {.DataRow = drvRow, .ScrapeModifiers = sModifier})
+                End If
             End If
         Next
 
-        If Not ScrapeList.Count = 0 Then
+        _scrapeReport = report
+        report.Total = ScrapeList.Count
+        If ScrapeList.Count = 0 Then
+            Scraper_ShowNothingToDo(report)
+        Else
             SetControlsEnabled(False)
 
             tspbLoading.Value = 0
@@ -15620,14 +15804,7 @@ Public Class frmMain
                     tslLoading.Text = Master.eLang.GetString(139, "Scraping:")
             End Select
 
-            If sType <> Enums.ScrapeType.SingleScrape OrElse ScrapeModifiers.TVSeasonMetadataPreview Then
-                btnCancel.Text = Master.eLang.GetString(54, "Cancel Scraper")
-                lblCanceling.Text = Master.eLang.GetString(53, "Canceling Scraper...")
-                btnCancel.Visible = True
-                lblCanceling.Visible = False
-                prbCanceling.Visible = False
-                pnlCancel.Visible = True
-            End If
+            CancelPanel_Show(Master.eLang.GetString(54, "Cancel Scraper"), Master.eLang.GetString(53, "Canceling Scraper..."))
 
             tslLoading.Visible = True
             tspbLoading.Visible = True
@@ -15651,6 +15828,7 @@ Public Class frmMain
         Try
         Dim DataRowList As New List(Of DataRow)
         Dim ScrapeList As New List(Of ScrapeItem)
+        Dim report As New ScrapeReport(Enums.ContentType.TVShow, sType)
 
         Select Case sType
             Case Enums.ScrapeType.SelectedAsk, Enums.ScrapeType.SelectedAuto, Enums.ScrapeType.SelectedSkip,
@@ -15691,8 +15869,6 @@ Public Class frmMain
 
         'create ScrapeList of tv shows acording to scrapetype
         For Each drvRow As DataRow In DataRowList
-            If Convert.ToBoolean(drvRow.Item("Lock")) AndAlso Not sType = Enums.ScrapeType.SingleScrape Then Continue For
-
             Dim sModifier As New Structures.ScrapeModifiers With {
                 .DoSearch = ScrapeModifiers.DoSearch,
                 .AllSeasonsBanner = ScrapeModifiers.AllSeasonsBanner AndAlso AllSeasonsBannerAllowed,
@@ -15747,12 +15923,21 @@ Public Class frmMain
                     If Not String.IsNullOrEmpty(drvRow.Item("PosterPath").ToString) Then sModifier.MainPoster = False
                     If Not String.IsNullOrEmpty(drvRow.Item("ThemePath").ToString) Then sModifier.MainTheme = False
             End Select
+            report.Requested += 1
             If Functions.ScrapeModifiersAnyEnabled(sModifier) Then
-                ScrapeList.Add(New ScrapeItem With {.DataRow = drvRow, .ScrapeModifiers = sModifier})
+                If Convert.ToBoolean(drvRow.Item("Lock")) AndAlso Not sType = Enums.ScrapeType.SingleScrape Then
+                    report.Locked.Add(Scraper_GetName(drvRow, Enums.ContentType.TVShow))
+                Else
+                    ScrapeList.Add(New ScrapeItem With {.DataRow = drvRow, .ScrapeModifiers = sModifier})
+                End If
             End If
         Next
 
-        If Not ScrapeList.Count = 0 Then
+        _scrapeReport = report
+        report.Total = ScrapeList.Count
+        If ScrapeList.Count = 0 Then
+            Scraper_ShowNothingToDo(report)
+        Else
             SetControlsEnabled(False)
 
             tspbLoading.Value = 0
@@ -15807,14 +15992,7 @@ Public Class frmMain
                     tslLoading.Text = Master.eLang.GetString(139, "Scraping:")
             End Select
 
-            If sType <> Enums.ScrapeType.SingleScrape OrElse ScrapeModifiers.TVShowMetadataPreview Then
-                btnCancel.Text = Master.eLang.GetString(54, "Cancel Scraper")
-                lblCanceling.Text = Master.eLang.GetString(53, "Canceling Scraper...")
-                btnCancel.Visible = True
-                lblCanceling.Visible = False
-                prbCanceling.Visible = False
-                pnlCancel.Visible = True
-            End If
+            CancelPanel_Show(Master.eLang.GetString(54, "Cancel Scraper"), Master.eLang.GetString(53, "Canceling Scraper..."))
 
             tslLoading.Visible = True
             tspbLoading.Visible = True
@@ -15839,6 +16017,7 @@ Public Class frmMain
         Dim mediaInfoContext As New MediaInfoOperationContext(Function() bwMovieScraper.CancellationPending)
 
         If Args.ArtworkOnly Then
+            _scrapeReport.BeginItem(Scraper_GetName(Args.ScrapeList(0).DataRow, Enums.ContentType.Movie))
             ScrapeMovieArtwork(Args.ScrapeList(0), e)
             Return
         End If
@@ -15852,6 +16031,7 @@ Public Class frmMain
             Dim NewTitle As String = String.Empty
 
             Cancelled = False
+            _scrapeReport.BeginItem(Scraper_GetName(tScrapeItem.DataRow, Enums.ContentType.Movie))
 
             If bwMovieScraper.CancellationPending Then Exit For
             OldTitle = tScrapeItem.DataRow.Item("Title").ToString
@@ -15870,6 +16050,7 @@ Public Class frmMain
                     cancellationPending:=Function() bwMovieScraper.CancellationPending)
                 If FinishSingleMetadataScrape(Args.ScrapeType, outcome, bwMovieScraper.CancellationPending, e) Then Return
                 Cancelled = outcome <> MetadataScrapeOutcome.Success
+                If Cancelled Then Scraper_Fail(bwMovieScraper, outcome)
             Else
                 ' if we do not have the movie ID we need to retrive it even if is just a Poster/Fanart/Trailer/Actors update
                 If Not DBScrapeMovie.Movie.UniqueIDsSpecified AndAlso (
@@ -15888,8 +16069,10 @@ Public Class frmMain
                     tScrapeItem.ScrapeModifiers.MainTrailer) Then
                     Dim tModifiers As New Structures.ScrapeModifiers With {.MainNFO = True}
                     Dim tOptions As New Structures.ScrapeOptions 'set all values to false to not override any field. ID's are always determined.
-                    If ModulesManager.Instance.ScrapeData_MovieWithOutcome(DBScrapeMovie, tModifiers, Args.ScrapeType, tOptions, Args.ScrapeList.Count = 1, False,
-                                                                           Function() bwMovieScraper.CancellationPending) <> MetadataScrapeOutcome.Success Then
+                    Dim outcome = ModulesManager.Instance.ScrapeData_MovieWithOutcome(DBScrapeMovie, tModifiers, Args.ScrapeType, tOptions, Args.ScrapeList.Count = 1, False,
+                                                                                      Function() bwMovieScraper.CancellationPending)
+                    If outcome <> MetadataScrapeOutcome.Success Then
+                        If Not (Args.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso outcome = MetadataScrapeOutcome.Cancelled) Then Scraper_Fail(bwMovieScraper, outcome)
                         logger.Trace(String.Format("[Movie Scraper] [Cancelled] Scraping {0}", OldTitle))
                         Cancelled = True
                         If Args.ScrapeType = Enums.ScrapeType.SingleAuto OrElse Args.ScrapeType = Enums.ScrapeType.SingleField OrElse Args.ScrapeType = Enums.ScrapeType.SingleScrape Then
@@ -15944,8 +16127,11 @@ Public Class frmMain
                             End Using
                         Else
                             'autoscraping
+                            Scraper_CheckImages(Args.ScrapeType, tScrapeItem.ScrapeModifiers.MainNFO, SearchResultsContainer)
                             Images.SetPreferredImages(DBScrapeMovie, SearchResultsContainer, tScrapeItem.ScrapeModifiers, IsAutoScraper:=True, cancellationPending:=Function() bwMovieScraper.CancellationPending)
                         End If
+                    Else
+                        Scraper_FailImages(bwMovieScraper)
                     End If
                 End If
 
@@ -16028,6 +16214,7 @@ Public Class frmMain
                     If Not ArtworkDownloads.Prepare(DBScrapeMovie, False, Function() bwMovieScraper.CancellationPending) Then Exit For
                     ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.ScraperMulti_Movie, Nothing, Nothing, False, DBScrapeMovie)
                     Master.DB.Save_Movie(DBScrapeMovie, False, tScrapeItem.ScrapeModifiers.MainNFO OrElse tScrapeItem.ScrapeModifiers.MainMeta OrElse trailerLinkUpdated, True, True, False)
+                    _scrapeReport.ItemSaved()
                     bwMovieScraper.ReportProgress(-2, DBScrapeMovie.ID)
                     bwMovieScraper.ReportProgress(-1, If(Not OldTitle = NewTitle, String.Format(Master.eLang.GetString(812, "Old Title: {0} | New Title: {1}"), OldTitle, NewTitle), NewTitle))
                 End If
@@ -16056,7 +16243,10 @@ Public Class frmMain
         Dim candidates As New MediaContainers.SearchResultsContainer
         bwMovieScraper.ReportProgress(-3, Master.eLang.GetString(254, "Scraping Images"))
         If ModulesManager.Instance.ScrapeImage_Movie(movie, candidates, item.ScrapeModifiers, True, Function() bwMovieScraper.CancellationPending) OrElse
-            bwMovieScraper.CancellationPending Then Return
+            bwMovieScraper.CancellationPending Then
+            If Not bwMovieScraper.CancellationPending AndAlso movie.IsOnline Then _scrapeReport.Fail(Master.eLang.GetString(99999, "The images could not be retrieved"))
+            Return
+        End If
 
         Using picker As New dlgImgSelect
             If picker.ShowDialog(movie, candidates, item.ScrapeModifiers, PreserveMovieArtwork:=True) <> DialogResult.OK OrElse
@@ -16087,6 +16277,7 @@ Public Class frmMain
             Dim tURL As String = String.Empty
 
             Cancelled = False
+            _scrapeReport.BeginItem(Scraper_GetName(tScrapeItem.DataRow, Enums.ContentType.MovieSet))
 
             If bwMovieSetScraper.CancellationPending Then Exit For
             OldTitle = tScrapeItem.DataRow.Item("Title").ToString
@@ -16103,8 +16294,10 @@ Public Class frmMain
 
             If tScrapeItem.ScrapeModifiers.MainNFO Then
                 bwMovieSetScraper.ReportProgress(-3, String.Concat(Master.eLang.GetString(253, "Scraping Data"), ":"))
-                If ModulesManager.Instance.ScrapeData_Movieset(DBScrapeMovieSet, tScrapeItem.ScrapeModifiers, Args.ScrapeType, Args.ScrapeOptions, Args.ScrapeList.Count = 1,
-                                                                       Function() bwMovieSetScraper.CancellationPending) Then
+                Dim outcome = ModulesManager.Instance.ScrapeData_MovieSetWithOutcome(DBScrapeMovieSet, tScrapeItem.ScrapeModifiers, Args.ScrapeType, Args.ScrapeOptions,
+                                                                                     Function() bwMovieSetScraper.CancellationPending)
+                If outcome <> MetadataScrapeOutcome.Success Then
+                    If Not outcome = MetadataScrapeOutcome.Cancelled Then Scraper_Fail(bwMovieSetScraper, outcome)
                     logger.Trace(String.Format("[MovieSet Scraper] [Cancelled] Scraping {0}", OldTitle))
                     Cancelled = True
                     If Args.ScrapeType = Enums.ScrapeType.SingleAuto OrElse Args.ScrapeType = Enums.ScrapeType.SingleField OrElse Args.ScrapeType = Enums.ScrapeType.SingleScrape Then
@@ -16123,11 +16316,13 @@ Public Class frmMain
                     tScrapeItem.ScrapeModifiers.MainLandscape Or
                     tScrapeItem.ScrapeModifiers.MainPoster) Then
                     Dim tOpt As New Structures.ScrapeOptions 'all false value not to override any field
-                    If ModulesManager.Instance.ScrapeData_Movieset(DBScrapeMovieSet, tScrapeItem.ScrapeModifiers, Args.ScrapeType, tOpt, Args.ScrapeList.Count = 1,
-                                                                           Function() bwMovieSetScraper.CancellationPending) Then
+                    Dim outcome = ModulesManager.Instance.ScrapeData_MovieSetWithOutcome(DBScrapeMovieSet, tScrapeItem.ScrapeModifiers, Args.ScrapeType, tOpt,
+                                                                                         Function() bwMovieSetScraper.CancellationPending)
+                    If outcome <> MetadataScrapeOutcome.Success Then
+                        If Not outcome = MetadataScrapeOutcome.Cancelled Then Scraper_Fail(bwMovieSetScraper, outcome)
                         logger.Trace(String.Format("[MovieSet Scraper] [Cancelled] Scraping {0}", OldTitle))
                         Cancelled = True
-                        Exit For
+                        If IsSingleMetadataScrape(Args.ScrapeType) Then Exit For
                     End If
                 End If
             End If
@@ -16167,8 +16362,11 @@ Public Class frmMain
                             End Using
                         Else
                             'autoscraping
+                            Scraper_CheckImages(Args.ScrapeType, tScrapeItem.ScrapeModifiers.MainNFO, SearchResultsContainer)
                             Images.SetPreferredImages(DBScrapeMovieSet, SearchResultsContainer, tScrapeItem.ScrapeModifiers, IsAutoScraper:=True, cancellationPending:=Function() bwMovieSetScraper.CancellationPending)
                         End If
+                    Else
+                        Scraper_FailImages(bwMovieSetScraper)
                     End If
                 End If
 
@@ -16177,7 +16375,12 @@ Public Class frmMain
                 If Not (Args.ScrapeType = Enums.ScrapeType.SingleScrape) Then
                     bwMovieSetScraper.ReportProgress(-3, String.Concat(Master.eLang.GetString(399, "Downloading and Saving Contents into Database"), ":"))
                     If Not ArtworkDownloads.Prepare(DBScrapeMovieSet, False, Function() bwMovieSetScraper.CancellationPending) Then Exit For
-                    Master.DB.Save_MovieSet(DBScrapeMovieSet, True, True, True, True, True)
+                    'every movie of the set is saved too, that can take a while
+                    Master.DB.Save_MovieSet(DBScrapeMovieSet, True, True, True, True, True,
+                                            Sub(saved, count)
+                                                If count > 0 Then bwMovieSetScraper.ReportProgress(-10, String.Format(Master.eLang.GetString(99999, "Saving movie {0} of {1}"), Math.Min(saved + 1, count), count))
+                                            End Sub)
+                    _scrapeReport.ItemSaved()
                     bwMovieSetScraper.ReportProgress(-2, DBScrapeMovieSet.ID)
                     bwMovieSetScraper.ReportProgress(-1, If(Not OldTitle = NewTitle, String.Format(Master.eLang.GetString(812, "Old Title: {0} | New Title: {1}"), OldTitle, NewTitle), NewTitle))
                 End If
@@ -16210,6 +16413,7 @@ Public Class frmMain
             Dim NewEpisodeTitle As String = String.Empty
 
             Cancelled = False
+            _scrapeReport.BeginItem(Scraper_GetName(tScrapeItem.DataRow, Enums.ContentType.TVEpisode))
 
             If bwTVEpisodeScraper.CancellationPending Then Exit For
             OldEpisodeTitle = tScrapeItem.DataRow.Item("Title").ToString
@@ -16235,6 +16439,7 @@ Public Class frmMain
                     DBScrapeEpisode, Args.ScrapeOptions, Args.ScrapeList.Count = 1, Function() bwTVEpisodeScraper.CancellationPending)
                 If FinishSingleMetadataScrape(Args.ScrapeType, outcome, bwTVEpisodeScraper.CancellationPending, e) Then Return
                 Cancelled = outcome <> MetadataScrapeOutcome.Success
+                If Cancelled Then Scraper_Fail(bwTVEpisodeScraper, outcome)
             Else
                 ' if we do not have the episode ID we need to retrive it even if is just a Poster/Fanart/Trailer/Actors update
                 If Not DBScrapeEpisode.TVEpisode.UniqueIDsSpecified AndAlso (
@@ -16250,10 +16455,12 @@ Public Class frmMain
                     tScrapeItem.ScrapeModifiers.MainPoster Or
                     tScrapeItem.ScrapeModifiers.MainTheme) Then
                     Dim tOpt As New Structures.ScrapeOptions 'all false value not to override any field
-                    If ModulesManager.Instance.ScrapeData_TVEpisodeWithOutcome(DBScrapeEpisode, tOpt, Args.ScrapeList.Count = 1,
-                                                                               Function() bwTVEpisodeScraper.CancellationPending) <> MetadataScrapeOutcome.Success Then
+                    Dim outcome = ModulesManager.Instance.ScrapeData_TVEpisodeWithOutcome(DBScrapeEpisode, tOpt, Args.ScrapeList.Count = 1,
+                                                                                          Function() bwTVEpisodeScraper.CancellationPending)
+                    If outcome <> MetadataScrapeOutcome.Success Then
+                        If Not (Args.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso outcome = MetadataScrapeOutcome.Cancelled) Then Scraper_Fail(bwTVEpisodeScraper, outcome)
                         Cancelled = True
-                        Exit For
+                        If IsSingleMetadataScrape(Args.ScrapeType) Then Exit For
                     End If
                 End If
             End If
@@ -16293,8 +16500,11 @@ Public Class frmMain
                             End Using
                         Else
                             'autoscraping
+                            Scraper_CheckImages(Args.ScrapeType, tScrapeItem.ScrapeModifiers.EpisodeNFO, SearchResultsContainer)
                             Images.SetPreferredImages(DBScrapeEpisode, SearchResultsContainer, tScrapeItem.ScrapeModifiers, IsAutoScraper:=True, cancellationPending:=Function() bwTVEpisodeScraper.CancellationPending)
                         End If
+                    Else
+                        Scraper_FailImages(bwTVEpisodeScraper)
                     End If
                 End If
 
@@ -16305,6 +16515,7 @@ Public Class frmMain
                     If Not ArtworkDownloads.Prepare(DBScrapeEpisode, False, Function() bwTVEpisodeScraper.CancellationPending) Then Exit For
                     ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.ScraperMulti_TVEpisode, Nothing, Nothing, False, DBScrapeEpisode)
                     Master.DB.Save_TVEpisode(DBScrapeEpisode, False, tScrapeItem.ScrapeModifiers.EpisodeNFO OrElse tScrapeItem.ScrapeModifiers.EpisodeMeta, True, True, True)
+                    _scrapeReport.ItemSaved()
                     bwTVEpisodeScraper.ReportProgress(-2, DBScrapeEpisode.ID)
                     bwTVEpisodeScraper.ReportProgress(-1, If(Not OldEpisodeTitle = NewEpisodeTitle, String.Format(Master.eLang.GetString(812, "Old Title: {0} | New Title: {1}"), OldEpisodeTitle, NewEpisodeTitle), NewEpisodeTitle))
                 End If
@@ -16336,6 +16547,8 @@ Public Class frmMain
             Cancelled = False
 
             If bwTVSeasonScraper.CancellationPending Then Exit For
+            _scrapeReport.BeginItem(Scraper_GetName(tScrapeItem.DataRow, Enums.ContentType.TVSeason))
+            bwTVSeasonScraper.ReportProgress(1, _scrapeReport.CurrentName)
 
             Dim dScrapeRow As DataRow = tScrapeItem.DataRow
 
@@ -16345,6 +16558,7 @@ Public Class frmMain
                     e.Cancel = True
                     Return
                 End If
+                _scrapeReport.Fail(Master.eLang.GetString(99999, "It is no longer in the database. Update the library"))
                 Continue For
             End If
             'ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.BeforeEdit_Movie, Nothing, DBScrapeMovie)
@@ -16362,6 +16576,7 @@ Public Class frmMain
                 End If
                 If outcome <> MetadataScrapeOutcome.Success Then
                     Cancelled = True
+                    If Not (IsSingleMetadataScrape(Args.ScrapeType) AndAlso outcome = MetadataScrapeOutcome.Cancelled) Then Scraper_Fail(bwTVSeasonScraper, outcome)
                     If Args.ScrapeType = Enums.ScrapeType.SingleAuto OrElse Args.ScrapeType = Enums.ScrapeType.SingleField OrElse Args.ScrapeType = Enums.ScrapeType.SingleScrape Then
                         logger.Trace(String.Format("Canceled scraping: {0}: Season {1}", DBScrapeSeason.TVShow.Title, DBScrapeSeason.TVSeason.Season))
                         bwTVSeasonScraper.CancelAsync()
@@ -16375,10 +16590,12 @@ Public Class frmMain
                     tScrapeItem.ScrapeModifiers.SeasonLandscape Or
                     tScrapeItem.ScrapeModifiers.SeasonPoster) Then
                     Dim tOpt As New Structures.ScrapeOptions 'all false value not to override any field
-                    If ModulesManager.Instance.ScrapeData_TVSeason(DBScrapeSeason, tOpt, Args.ScrapeList.Count = 1,
-                                                                   Function() bwTVSeasonScraper.CancellationPending, allowParentSelection) Then
+                    Dim outcome = ModulesManager.Instance.ScrapeData_TVSeasonWithOutcome(DBScrapeSeason, tOpt, Args.ScrapeList.Count = 1,
+                                                                                         Function() bwTVSeasonScraper.CancellationPending, allowParentSelection, False)
+                    If outcome <> MetadataScrapeOutcome.Success Then
+                        If Not (Args.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso outcome = MetadataScrapeOutcome.Cancelled) Then Scraper_Fail(bwTVSeasonScraper, outcome)
                         Cancelled = True
-                        Exit For
+                        If IsSingleMetadataScrape(Args.ScrapeType) Then Exit For
                     End If
                 End If
             End If
@@ -16411,8 +16628,11 @@ Public Class frmMain
                             End Using
                         Else
                             'autoscraping
+                            Scraper_CheckImages(Args.ScrapeType, tScrapeItem.ScrapeModifiers.SeasonNFO, SearchResultsContainer)
                             Images.SetPreferredImages(DBScrapeSeason, SearchResultsContainer, tScrapeItem.ScrapeModifiers, IsAutoScraper:=True, cancellationPending:=Function() bwTVSeasonScraper.CancellationPending)
                         End If
+                    Else
+                        Scraper_FailImages(bwTVSeasonScraper)
                     End If
                 End If
 
@@ -16423,6 +16643,7 @@ Public Class frmMain
                     If Not ArtworkDownloads.Prepare(DBScrapeSeason, False, Function() bwTVSeasonScraper.CancellationPending) Then Exit For
                     ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.ScraperMulti_TVSeason, Nothing, Nothing, False, DBScrapeSeason)
                     Master.DB.Save_TVSeason(DBScrapeSeason, False, True, True)
+                    _scrapeReport.ItemSaved()
                     bwTVSeasonScraper.ReportProgress(-2, DBScrapeSeason.ID)
                 End If
             End If
@@ -16456,6 +16677,7 @@ Public Class frmMain
             Dim NewTitle As String = String.Empty
 
             Cancelled = False
+            _scrapeReport.BeginItem(Scraper_GetName(tScrapeItem.DataRow, Enums.ContentType.TVShow))
 
             If bwTVScraper.CancellationPending Then Exit For
             OldTitle = tScrapeItem.DataRow.Item("ListTitle").ToString
@@ -16477,6 +16699,7 @@ Public Class frmMain
                     Function() bwTVScraper.CancellationPending)
                 If FinishSingleMetadataScrape(Args.ScrapeType, outcome, bwTVScraper.CancellationPending, e) Then Return
                 Cancelled = outcome <> MetadataScrapeOutcome.Success
+                If Cancelled Then Scraper_Fail(bwTVScraper, outcome)
                 If tScrapeItem.ScrapeModifiers.TVShowMetadataPreview Then Continue For
             Else
                 ' if we do not have the tvshow ID we need to retrive it even if is just a Poster/Fanart/Trailer/Actors update
@@ -16493,10 +16716,12 @@ Public Class frmMain
                     tScrapeItem.ScrapeModifiers.MainPoster Or
                     tScrapeItem.ScrapeModifiers.MainTheme) Then
                     Dim tOpt As New Structures.ScrapeOptions 'all false value not to override any field
-                    If ModulesManager.Instance.ScrapeData_TVShowWithOutcome(DBScrapeShow, tScrapeItem.ScrapeModifiers, Args.ScrapeType, tOpt, Args.ScrapeList.Count = 1,
-                                                                            Function() bwTVScraper.CancellationPending) <> MetadataScrapeOutcome.Success Then
+                    Dim outcome = ModulesManager.Instance.ScrapeData_TVShowWithOutcome(DBScrapeShow, tScrapeItem.ScrapeModifiers, Args.ScrapeType, tOpt, Args.ScrapeList.Count = 1,
+                                                                                       Function() bwTVScraper.CancellationPending)
+                    If outcome <> MetadataScrapeOutcome.Success Then
+                        If Not (Args.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso outcome = MetadataScrapeOutcome.Cancelled) Then Scraper_Fail(bwTVScraper, outcome)
                         Cancelled = True
-                        Exit For
+                        If IsSingleMetadataScrape(Args.ScrapeType) Then Exit For
                     End If
                 End If
             End If
@@ -16527,8 +16752,11 @@ Public Class frmMain
                         End Using
                     Else
                         'autoscraping
+                        Scraper_CheckImages(Args.ScrapeType, tScrapeItem.ScrapeModifiers.MainNFO, SearchResultsContainer)
                         Images.SetPreferredImages(DBScrapeShow, SearchResultsContainer, tScrapeItem.ScrapeModifiers, IsAutoScraper:=True, cancellationPending:=Function() bwTVScraper.CancellationPending)
                     End If
+                Else
+                    Scraper_FailImages(bwTVScraper)
                 End If
 
                 If bwTVScraper.CancellationPending Then Exit For
@@ -16579,6 +16807,7 @@ Public Class frmMain
                     If Not ArtworkDownloads.Prepare(DBScrapeShow, tScrapeItem.ScrapeModifiers.withEpisodes, Function() bwTVScraper.CancellationPending) Then Exit For
                     ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.ScraperMulti_TVShow, Nothing, Nothing, False, DBScrapeShow)
                     Master.DB.Save_TVShow(DBScrapeShow, False, tScrapeItem.ScrapeModifiers.MainNFO OrElse tScrapeItem.ScrapeModifiers.MainMeta, True, tScrapeItem.ScrapeModifiers.withEpisodes)
+                    _scrapeReport.ItemSaved()
                     bwTVScraper.ReportProgress(-2, DBScrapeShow.ID)
                     bwTVScraper.ReportProgress(-1, If(Not OldTitle = NewTitle, String.Format(Master.eLang.GetString(812, "Old Title: {0} | New Title: {1}"), OldTitle, NewTitle), NewTitle))
                 End If
@@ -16606,6 +16835,7 @@ Public Class frmMain
             SetStatus(e.UserState.ToString)
         Else
             tspbLoading.Value += e.ProgressPercentage
+            If e.ProgressPercentage = 1 AndAlso _scrapeReport IsNot Nothing Then CancelPanel_SetProgress(tspbLoading.Value, _scrapeReport.Total, e.UserState.ToString)
             SetStatus(e.UserState.ToString)
         End If
     End Sub
@@ -16615,10 +16845,13 @@ Public Class frmMain
             Notifications.NewNotification(Notifications.Type.Scraped_Movieset, e.UserState.ToString)
         ElseIf e.ProgressPercentage = -2 Then
             DataGridView_Row_Update_Movieset(CLng(e.UserState))
+        ElseIf e.ProgressPercentage = -10 Then
+            lblProgressName.Text = e.UserState.ToString
         ElseIf e.ProgressPercentage = -3 Then
             tslLoading.Text = e.UserState.ToString
         Else
             tspbLoading.Value += e.ProgressPercentage
+            If e.ProgressPercentage = 1 AndAlso _scrapeReport IsNot Nothing Then CancelPanel_SetProgress(tspbLoading.Value, _scrapeReport.Total, e.UserState.ToString)
             SetStatus(e.UserState.ToString)
         End If
     End Sub
@@ -16634,6 +16867,7 @@ Public Class frmMain
             SetStatus(e.UserState.ToString)
         Else
             tspbLoading.Value += e.ProgressPercentage
+            If e.ProgressPercentage = 1 AndAlso _scrapeReport IsNot Nothing Then CancelPanel_SetProgress(tspbLoading.Value, _scrapeReport.Total, e.UserState.ToString)
             SetStatus(e.UserState.ToString)
         End If
     End Sub
@@ -16647,6 +16881,7 @@ Public Class frmMain
             tslLoading.Text = e.UserState.ToString
         Else
             tspbLoading.Value += e.ProgressPercentage
+            If e.ProgressPercentage = 1 AndAlso _scrapeReport IsNot Nothing Then CancelPanel_SetProgress(tspbLoading.Value, _scrapeReport.Total, e.UserState.ToString)
             SetStatus(e.UserState.ToString)
         End If
     End Sub
@@ -16662,18 +16897,20 @@ Public Class frmMain
             SetStatus(e.UserState.ToString)
         Else
             tspbLoading.Value += e.ProgressPercentage
+            If e.ProgressPercentage = 1 AndAlso _scrapeReport IsNot Nothing Then CancelPanel_SetProgress(tspbLoading.Value, _scrapeReport.Total, e.UserState.ToString)
             SetStatus(e.UserState.ToString)
         End If
     End Sub
 
     Private Sub Scraper_RunWorkerCompleted_Movie(ByVal sender As Object, ByVal e As System.ComponentModel.RunWorkerCompletedEventArgs) Handles bwMovieScraper.RunWorkerCompleted
+        pnlCancel.Visible = False
         Try
             If e.Error IsNot Nothing Then
                 logger.Error(e.Error, "Scraper_RunWorkerCompleted_Movie")
             ElseIf e.Cancelled Then
                 logger.Trace("[Movie Scraper] [Cancelled] BackgroundWorker")
             ElseIf TypeOf e.Result Is MetadataScrapeOutcome Then
-                NotifyMetadataScrapeOutcome(DirectCast(e.Result, MetadataScrapeOutcome))
+                Scraper_FailSingle(DirectCast(e.Result, MetadataScrapeOutcome))
             ElseIf e.Result Is Nothing Then
                 ' Artwork selection dismissed or unavailable. No library changes.
             Else
@@ -16704,10 +16941,12 @@ Public Class frmMain
             prbCanceling.Visible = False
             pnlCancel.Visible = False
             SetControlsEnabled(True)
+            Scraper_ShowReport(e, False)
         End Try
     End Sub
 
     Private Sub Scraper_RunWorkerCompleted_Movieset(ByVal sender As Object, ByVal e As System.ComponentModel.RunWorkerCompletedEventArgs) Handles bwMovieSetScraper.RunWorkerCompleted
+        pnlCancel.Visible = False
         Try
             If e.Error IsNot Nothing Then
                 logger.Error(e.Error, "Scraper_RunWorkerCompleted_Movieset")
@@ -16737,11 +16976,13 @@ Public Class frmMain
             prbCanceling.Visible = False
             pnlCancel.Visible = False
             SetControlsEnabled(True)
+            Scraper_ShowReport(e, False)
         End Try
     End Sub
 
     Private Sub Scraper_RunWorkerCompleted_TVEpisode(ByVal sender As Object, ByVal e As System.ComponentModel.RunWorkerCompletedEventArgs) Handles bwTVEpisodeScraper.RunWorkerCompleted
         Dim preview = ReferenceEquals(_metadataPreviewWorker, sender)
+        pnlCancel.Visible = False
         Try
             If e.Error IsNot Nothing Then
                 logger.Error(e.Error, "Scraper_RunWorkerCompleted_TVEpisode")
@@ -16750,7 +16991,7 @@ Public Class frmMain
             ElseIf preview Then
                 Return
             ElseIf TypeOf e.Result Is MetadataScrapeOutcome Then
-                NotifyMetadataScrapeOutcome(DirectCast(e.Result, MetadataScrapeOutcome))
+                Scraper_FailSingle(DirectCast(e.Result, MetadataScrapeOutcome))
             Else
                 Dim Res As Results = DirectCast(e.Result, Results)
                 ShowMediaInfoWarningSummary(Res.MediaInfoWarningCount)
@@ -16776,12 +17017,14 @@ Public Class frmMain
             prbCanceling.Visible = False
             pnlCancel.Visible = False
             SetControlsEnabled(True)
+            Scraper_ShowReport(e, preview)
             If preview Then CompleteMetadataPreview("Episode", e)
         End Try
     End Sub
 
     Private Sub Scraper_RunWorkerCompleted_TVSeason(ByVal sender As Object, ByVal e As System.ComponentModel.RunWorkerCompletedEventArgs) Handles bwTVSeasonScraper.RunWorkerCompleted
         Dim preview = ReferenceEquals(_metadataPreviewWorker, sender)
+        pnlCancel.Visible = False
         Try
             If e.Error IsNot Nothing Then
                 logger.Error(e.Error, "Scraper_RunWorkerCompleted_TVSeason")
@@ -16814,12 +17057,14 @@ Public Class frmMain
             prbCanceling.Visible = False
             pnlCancel.Visible = False
             SetControlsEnabled(True)
+            Scraper_ShowReport(e, preview)
             If preview Then CompleteMetadataPreview("Season", e)
         End Try
     End Sub
 
     Private Sub Scraper_RunWorkerCompleted_TVShow(ByVal sender As Object, ByVal e As System.ComponentModel.RunWorkerCompletedEventArgs) Handles bwTVScraper.RunWorkerCompleted
         Dim preview = ReferenceEquals(_metadataPreviewWorker, sender)
+        pnlCancel.Visible = False
         Try
             If e.Error IsNot Nothing Then
                 logger.Error(e.Error, "Scraper_RunWorkerCompleted_TVShow")
@@ -16828,7 +17073,7 @@ Public Class frmMain
             ElseIf preview AndAlso TypeOf e.Result Is MetadataScrapeOutcome Then
                 Return
             ElseIf TypeOf e.Result Is MetadataScrapeOutcome Then
-                NotifyMetadataScrapeOutcome(DirectCast(e.Result, MetadataScrapeOutcome))
+                Scraper_FailSingle(DirectCast(e.Result, MetadataScrapeOutcome))
             Else
                 Dim Res As Results = DirectCast(e.Result, Results)
                 ShowMediaInfoWarningSummary(Res.MediaInfoWarningCount)
@@ -16854,6 +17099,7 @@ Public Class frmMain
             prbCanceling.Visible = False
             pnlCancel.Visible = False
             SetControlsEnabled(True)
+            Scraper_ShowReport(e, preview)
             If preview Then CompleteMetadataPreview("Show", e)
             If _closeAfterTVScrape Then
                 _closeAfterTVScrape = False
@@ -16914,15 +17160,9 @@ Public Class frmMain
         Return True
     End Function
 
-    Private Shared Sub NotifyMetadataScrapeOutcome(outcome As MetadataScrapeOutcome)
-        Select Case outcome
-            Case MetadataScrapeOutcome.RetrievalFailed
-                Notifications.NewNotification(Notifications.Type.Warning, "Metadata scrape failed",
-                                              "No provider returned metadata. A retrieval request failed. See the log for details.")
-            Case MetadataScrapeOutcome.NoResult
-                Notifications.NewNotification(Notifications.Type.Warning, "No metadata found",
-                                              "No enabled metadata provider returned a result.")
-        End Select
+    Private Sub Scraper_FailSingle(outcome As MetadataScrapeOutcome)
+        'an offline file has already been reported with the possibility to retry
+        If Not outcome = MetadataScrapeOutcome.Offline Then _scrapeReport?.Fail(outcome)
     End Sub
 
     Private Sub ShowMediaInfoWarningSummary(ByVal warningCount As Integer)
@@ -17576,7 +17816,9 @@ Public Class frmMain
     End Sub
 
     Private Sub mnuMainError_Click(ByVal sender As Object, ByVal e As EventArgs) Handles mnuMainError.Click
-        dlgErrorViewer.Show(Me)
+        Using dlg As New dlgErrorViewer
+            dlg.ShowDialog(Me)
+        End Using
     End Sub
 
     Private Sub mnuMainFileExit_Click(ByVal sender As Object, ByVal e As EventArgs) Handles mnuMainFileExit.Click, cmnuTrayExit.Click
@@ -19181,6 +19423,7 @@ Public Class frmMain
             End If
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name)
+            ShowActionFailed(ex)
         End Try
     End Sub
     ''' <summary>
@@ -19208,6 +19451,7 @@ Public Class frmMain
             End If
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name)
+            ShowActionFailed(ex)
         End Try
     End Sub
     ''' <summary>
@@ -19237,6 +19481,7 @@ Public Class frmMain
             End If
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name)
+            ShowActionFailed(ex)
         End Try
     End Sub
     ''' <summary>
@@ -19267,6 +19512,7 @@ Public Class frmMain
             End If
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name)
+            ShowActionFailed(ex)
         End Try
     End Sub
     ''' <summary>
@@ -19295,6 +19541,7 @@ Public Class frmMain
             End If
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name)
+            ShowActionFailed(ex)
         End Try
     End Sub
     ''' <summary>
@@ -19323,6 +19570,7 @@ Public Class frmMain
             End If
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name)
+            ShowActionFailed(ex)
         End Try
     End Sub
     ''' <summary>
@@ -19353,6 +19601,7 @@ Public Class frmMain
             End If
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name)
+            ShowActionFailed(ex)
         End Try
     End Sub
     ''' <summary>
@@ -19380,6 +19629,7 @@ Public Class frmMain
             End If
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name)
+            ShowActionFailed(ex)
         End Try
     End Sub
     ''' <summary>
@@ -19409,6 +19659,7 @@ Public Class frmMain
             End If
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name)
+            ShowActionFailed(ex)
         End Try
     End Sub
     ''' <summary>
@@ -19439,6 +19690,7 @@ Public Class frmMain
             End If
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name)
+            ShowActionFailed(ex)
         End Try
     End Sub
     ''' <summary>
@@ -19467,6 +19719,7 @@ Public Class frmMain
             End If
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name)
+            ShowActionFailed(ex)
         End Try
     End Sub
     ''' <summary>
@@ -19495,6 +19748,7 @@ Public Class frmMain
             End If
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name)
+            ShowActionFailed(ex)
         End Try
     End Sub
 
@@ -19842,6 +20096,7 @@ Public Class frmMain
         Catch ex As Exception
             mnuMainEditSettings.Enabled = True
             logger.Error(ex, New StackFrame().GetMethod().Name)
+            ShowActionFailed(ex)
         End Try
     End Sub
 

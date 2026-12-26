@@ -1340,15 +1340,9 @@ Namespace Kodi
                 SyncLock _unreachable
                     _unreachable(address) = Date.UtcNow
                 End SyncLock
-                logger.Error(ex, New StackFrame().GetMethod().Name)
-                logger.Error(String.Format("[APIKodi] [{0}] GetConnectionToHost | No connection to Host!", _currenthost.Label))
-                Notifications.NewNotification(
-                    Notifications.Type.Error,
-                    Master.eLang.GetString(1422, "Kodi Interface"),
-                    String.Format("{0} | {1}",
-                                  _currenthost.Label,
-                                  "No Connection to Host"
-                                  ))
+                Dim text = String.Format(Master.eLang.GetString(99999, "The Kodi ""{0}"" did not answer. It may be switched off. Your changes are saved in Ember."), _currenthost.Label)
+                logger.Error(ex, text)
+                Notifications.NewNotification(Notifications.Type.Error, Master.eLang.GetString(1422, "Kodi Interface"), text)
                 Return False
             End Try
         End Function
@@ -1358,15 +1352,9 @@ Namespace Kodi
                 Dim Response = Await _kodi.JSONRPC.Ping
                 Return True
             Catch ex As Exception
-                logger.Error(ex, New StackFrame().GetMethod().Name)
-                logger.Error(String.Format("[APIKodi] [{0}] TestConnectionToHost | No connection to Host!", _currenthost.Label))
-                Notifications.NewNotification(
-                    Notifications.Type.Error,
-                    Master.eLang.GetString(1422, "Kodi Interface"),
-                    String.Format("{0} | {1}",
-                                  _currenthost.Label,
-                                  "No Connection to Host"
-                                  ))
+                Dim text = String.Format(Master.eLang.GetString(99999, "The Kodi ""{0}"" did not answer. It may be switched off, or its address is wrong."), _currenthost.Label)
+                logger.Error(ex, text)
+                Notifications.NewNotification(Notifications.Type.Error, Master.eLang.GetString(1422, "Kodi Interface"), text)
                 Return False
             End Try
         End Function

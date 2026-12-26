@@ -46,24 +46,23 @@ static class MetadataOutcomes
 
         var form = Assembly.LoadFrom(args[0]).GetType("Ember_Media_Manager.frmMain", true);
         var finish = form.GetMethod("FinishSingleMetadataScrape", BindingFlags.NonPublic | BindingFlags.Static);
-        var notify = form.GetMethod("NotifyMetadataScrapeOutcome", BindingFlags.NonPublic | BindingFlags.Static);
-        var messages = new List<string>();
-        Master.eSettings.GeneralNotificationWarning = true;
-        Notifications.ShowNotification += (timeout, title, message, icon) => messages.Add(title);
+        // the main window says what went wrong, with the text of the scrape report
+        var reportType = form.Assembly.GetType("Ember_Media_Manager.ScrapeReport", true);
 
         foreach (var test in new[] { Outcome.RetrievalFailed, Outcome.NoResult, Outcome.Success, Outcome.Cancelled })
         {
             var work = new DoWorkEventArgs(null);
-            messages.Clear();
             Check("single scrape finishes early on non-success",
                 finish.Invoke(null, new object[] { ScrapeType.SingleScrape, test, false, work }), test != Outcome.Success);
             Check("only cancellation marks the worker cancelled", work.Cancel, test == Outcome.Cancelled);
-            if (work.Result != null) notify.Invoke(null, new[] { work.Result });
+            var report = Activator.CreateInstance(reportType, EmberAPI.Enums.ContentType.Movie, ScrapeType.SingleScrape);
+            reportType.GetMethod("BeginItem").Invoke(report, new object[] { "Movie" });
+            if (work.Result != null) reportType.GetMethod("Fail", new[] { typeof(Outcome) }).Invoke(report, new[] { work.Result });
+            var text = (string)reportType.GetMethod("GetProblemText").Invoke(report, null);
             if (test == Outcome.RetrievalFailed || test == Outcome.NoResult)
-                Check("one distinct notification", string.Join("|", messages),
-                    test == Outcome.RetrievalFailed ? "Metadata scrape failed" : "No metadata found");
+                Check("one distinct message", text.StartsWith(test == Outcome.RetrievalFailed ? "A website did not answer" : "No enabled scraper found it"), true);
             else
-                Check("success or cancellation stays quiet", messages.Count, 0);
+                Check("success or cancellation stays quiet", text, "");
         }
 
         var pending = new DoWorkEventArgs(null);
