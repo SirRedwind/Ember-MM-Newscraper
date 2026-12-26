@@ -48,7 +48,7 @@ static class KodiInterface
         public readonly Dictionary<string, string[]> Folders = new Dictionary<string, string[]>();
         public JObject MovieArt = new JObject();
         public JObject ShowArt = new JObject();
-        public bool Scanning, Empty; // Empty: a library without movies
+        public bool Scanning, Empty, Stale; // Empty: a library without movies, Stale: only the answer about videos is old
         public int FailingEpisode, Delay, ClosesAfter = -1; // number of answers until this Kodi is closed
 
         public FakeKodi()
@@ -103,7 +103,7 @@ static class KodiInterface
                 case "VideoLibrary.GetEpisodeDetails": return new JObject { ["episodedetails"] = episode };
                 case "VideoLibrary.GetMovieSets": return new JObject { ["sets"] = new JArray(set) };
                 case "VideoLibrary.GetMovieSetDetails": return new JObject { ["setdetails"] = set };
-                case "XBMC.GetInfoBooleans": return new JObject { ["Library.IsScanningVideo"] = Scanning };
+                case "XBMC.GetInfoBooleans": return (string)p["booleans"][0] == "Library.IsScanning" ? new JObject { ["Library.IsScanning"] = Scanning && !Stale } : new JObject { ["Library.IsScanningVideo"] = Scanning };
                 case "Textures.GetTextures": return new JObject { ["textures"] = new JArray() };
                 case "Settings.GetSettingValue": return new JObject { ["value"] = "/storage/Movies/MovieSets/" };
                 case "Files.GetSources": return new JObject { ["sources"] = new JArray(Folders.Keys.Where(k => k.Split('/').Length == 4).Select(k => new JObject { ["file"] = k, ["label"] = k })) };
@@ -244,7 +244,13 @@ static class KodiInterface
         kodi.Clear(); kodi.Scanning = true;
         Task.Delay(6500).ContinueWith(t => { kodi.Empty = false; kodi.Scanning = false; });
         Check(Update(host, "UpdateInfo_Movie", Movie()) && kodi.Count("SetMovieDetails") == 1, "after a finished scan the full time counts again and the new movie is updated");
-        kodi.Empty = false; kodi.Scanning = false; limit.SetValue(null, normal);
+        // a minimized Kodi repeats an old answer, found by asking the other way
+        var cross = tApi.GetField("ScanWaitCrossCheck", Any); var minute = cross.GetValue(null); cross.SetValue(null, TimeSpan.FromSeconds(1.5));
+        kodi.Empty = true; kodi.Scanning = true; kodi.Stale = true;
+        clock.Restart(); Update(host, "UpdateInfo_Movie", Movie());
+        Check(clock.ElapsedMilliseconds >= 1400 && clock.ElapsedMilliseconds < 8000, "an old answer is noticed before the time limit: " + clock.ElapsedMilliseconds + " ms");
+        kodi.Stale = false; cross.SetValue(null, minute);
+        kodi.Empty = false; kodi.Scanning = false; limit.SetValue(null, normal); Update(host, "UpdateInfo_Movie", Movie());
     }
 
     static void TwoKodis(FakeKodi first, FakeKodi second, object firstHost, object secondHost)

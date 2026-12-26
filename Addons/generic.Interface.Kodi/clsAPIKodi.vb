@@ -55,6 +55,7 @@ Namespace Kodi
         ''' <summary>
         ''' Time limits for a scan of one folder and of the whole library. A Kodi may report a running scan long after it finished.
         ''' </summary>
+        Friend Shared ScanWaitCrossCheck As TimeSpan = TimeSpan.FromMinutes(1)
         Friend Shared ScanWaitItem As TimeSpan = TimeSpan.FromMinutes(5)
         Friend Shared ScanWaitLibrary As TimeSpan = TimeSpan.FromMinutes(60)
         Private Shared ReadOnly ScanWaitEndless As TimeSpan = TimeSpan.FromSeconds(5)
@@ -2578,7 +2579,13 @@ Namespace Kodi
                 If _endlessScans.Contains(address) AndAlso limit > ScanWaitEndless Then limit = ScanWaitEndless
             End SyncLock
             Dim waited = Stopwatch.StartNew
+            Dim checkedAgain As Boolean = False
             While Await IsScanningVideo().ConfigureAwait(False)
+                If Not checkedAgain AndAlso waited.Elapsed >= ScanWaitCrossCheck Then
+                    'a Kodi that does not draw its window, for example a minimized one, repeats an old answer. The other question is not affected, because it was not asked during the scan
+                    checkedAgain = True
+                    If Not Await IsScanningAnything().ConfigureAwait(False) Then limit = TimeSpan.Zero
+                End If
                 If waited.Elapsed >= limit Then
                     SyncLock _endlessScans
                         _endlessScans.Add(address)
@@ -2592,6 +2599,19 @@ Namespace Kodi
                 _endlessScans.Remove(address)
             End SyncLock
             Return True
+        End Function
+
+        ''' <summary>
+        ''' Asks Kodi if it is scanning its video or music library
+        ''' </summary>
+        Private Async Function IsScanningAnything() As Task(Of Boolean)
+            Try
+                Dim answer = Await _kodi.XBMC.GetInfoBooleans(New List(Of String)({"Library.IsScanning"})).ConfigureAwait(False)
+                Return answer Is Nothing OrElse answer.IsScanning
+            Catch ex As Exception
+                logger.Error(ex, New StackFrame().GetMethod().Name)
+                Return True
+            End Try
         End Function
 
 #Region "Unused code"

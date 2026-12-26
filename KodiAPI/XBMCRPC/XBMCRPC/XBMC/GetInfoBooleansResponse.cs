@@ -9,5 +9,7 @@ namespace XBMCRPC.XBMC
     {
         [Newtonsoft.Json.JsonProperty(PropertyName = "Library.IsScanningVideo")]
         public bool IsScanningVideo { get; set; }
+        [Newtonsoft.Json.JsonProperty(PropertyName = "Library.IsScanning")]
+        public bool IsScanning { get; set; }
     }
 }
