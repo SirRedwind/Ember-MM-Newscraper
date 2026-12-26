@@ -4,7 +4,7 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
-## Fewer Kodi messages (1.14.3, 2026-12-25, awaiting acceptance)
+## Fewer Kodi messages (1.14.3, 2026-12-25, accepted 2026-12-25)
 
 - **One message after a save**, not one for each season and episode. Several saves in a row are combined, for example "25 items: Sync OK".
 - **Failures** are listed in a window that stays open, with *Try Again* and *Close*. It names the movie, season or episode; failed episodes inside a show used to be only in the log. A Kodi that is switched off still gets just its short message.
@@ -13,14 +13,14 @@ The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c
 - The task manager in the toolbar is only visible while an update takes longer than a moment.
 - 14 new assertions in the Kodi fixture.
 
-## Kodi home screen, version notice and corrected matches (1.14.2, 2026-12-25, awaiting acceptance)
+## Kodi home screen, version notice and corrected matches (1.14.2, 2026-12-25, accepted 2026-12-25)
 
 - **Kodi home screen:** Kodi showed a saved title in its lists at once, but the rows on its home screen (*In progress*, *Recently added* and so on) kept the old one. After the last save Ember now asks Kodi to reload them, with the scan of a folder that does not exist. Kodi 22 skips the scan and the cleaning, also with `cleanonupdate`. A scan that is already running is left alone.
 - **New version available:** the notice compared Ember with the source code on GitHub, so it appeared without a newer download. It now looks for the highest published release. Version 1.14.1 and older read the first version in `EmberMediaManager/My Project/AssemblyInfo.vb`; a comment there names the published release for them and **has to be updated with each public release**.
 - **Correcting a wrong match** no longer loses the date added, the watched count and the last played date of a movie or episode. They belong to the file.
 - New assertions: 10 in the Kodi fixture and 3 in the library scan fixture (two fail with 1.14.1). Home screen reload checked with a private Kodi 22.
 
-## Shared episode videos and folder scans (1.14.1, 2026-12-25, awaiting acceptance)
+## Shared episode videos and folder scans (1.14.1, 2026-12-25, accepted 2026-12-25)
 
 These three faults were found by comparing notes with **Viper_1st**, who fixed them in the source of *Ember 2027* (also based on DanCooper's 1.11.1). Thank you! The changes here are written for this branch.
 
@@ -30,7 +30,7 @@ These three faults were found by comparing notes with **Viper_1st**, who fixed t
 - Removing a video with several episodes reads all of them before changing the database.
 - The library scan fixture has 10 new assertions; four of them fail with 1.14.0, which then stops at a later one. Both Release builds have zero errors and both architectures passed all fixtures.
 
-## Kodi Interface for Kodi 22 (1.14.0, 2026-12-24, awaiting acceptance)
+## Kodi Interface for Kodi 22 (1.14.0, 2026-12-24, accepted 2026-12-25)
 
 - The *Kodi Interface* module of 1.13.7 was tested with a private Kodi 22 RC2. It found and updated all items, but each update reset the watched state, last played date and own rating, removed numbered fanart, character art and online images, and sent the runtime of TV shows in minutes instead of seconds. **Do not enable this module in 1.13.7 or older.**
 - Updates only send what Ember knows. The watched state is only raised, never lowered. Images that Ember does not manage and online images stay. Numbered fanart follows the files beside the media. Repeated or empty unique IDs no longer stop an update.
