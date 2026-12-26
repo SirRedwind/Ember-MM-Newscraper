@@ -4,7 +4,7 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
-## A message for everything that is skipped or fails (1.14.7, 2026-12-26, awaiting acceptance)
+## A message for everything that is skipped or fails (1.14.7, 2026-12-26, accepted 2026-12-26)
 
 - **Nothing to scrape**: a scrape that has nothing to do now says why, for example because the selected movies are locked, and how to unlock them. It used to end without any sign.
 - **After a scrape** of several items a window lists what was not scraped, grouped by reason, and how many locked items were skipped. It only appears if there is something to tell. The status bar says "4 of 7 movies scraped."
@@ -15,7 +15,7 @@ The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c
 - One item without an ID no longer ends the whole scrape of sets, TV shows, seasons or episodes. Cancelling *Rewrite Content* keeps what was finished.
 - New fixture ScrapeReport. MetadataOutcomes checks the new messages.
 
-## Cancel, startup and saving (1.14.6, 2026-12-26, awaiting acceptance)
+## Cancel, startup and saving (1.14.6, 2026-12-26, accepted 2026-12-26)
 
 - **Cancel** during a scrape now stops within a moment. It used to wait for the running request, and for all images of the item. IMDb, TVDB, movie sets, collection IDs, trailers and image downloads now react to it.
 - An item is saved completely or not at all: its images are loaded first, and only then the renamer runs and the files and the database are written.
