@@ -255,12 +255,20 @@ Public Class KodiInterface
             Dim iPending As Integer
             SyncLock TaskList
                 iPending = TaskList.Count
-                If iPending = 0 Then
+                If iPending > 0 Then
+                    kTask = TaskList.Dequeue()
+                ElseIf Not Kodi.APIKodi.HasChangedHosts Then
                     TasksDone = True
                     Exit While
+                Else
+                    kTask = Nothing
                 End If
-                kTask = TaskList.Dequeue()
             End SyncLock
+            If iPending = 0 Then
+                'once after all saves, not after each one
+                Await Task.Run(Function() Kodi.APIKodi.ReloadHomeScreens)
+                Continue While
+            End If
             Try
                 ChangeTaskManagerStatus(lblTaskManagerStatus, String.Concat("Pending Tasks: ", iPending.ToString))
                 ChangeTaskManagerProgressBar(tspTaskManager, ProgressBarStyle.Marquee)

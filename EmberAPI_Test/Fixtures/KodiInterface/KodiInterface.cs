@@ -48,6 +48,7 @@ static class KodiInterface
         public readonly Dictionary<string, string[]> Folders = new Dictionary<string, string[]>();
         public JObject MovieArt = new JObject();
         public JObject ShowArt = new JObject();
+        public bool Scanning;
 
         public FakeKodi()
         {
@@ -95,6 +96,7 @@ static class KodiInterface
                 case "VideoLibrary.GetEpisodeDetails": return new JObject { ["episodedetails"] = episode };
                 case "VideoLibrary.GetMovieSets": return new JObject { ["sets"] = new JArray(set) };
                 case "VideoLibrary.GetMovieSetDetails": return new JObject { ["setdetails"] = set };
+                case "XBMC.GetInfoBooleans": return new JObject { ["Library.IsScanningVideo"] = Scanning };
                 case "Textures.GetTextures": return new JObject { ["textures"] = new JArray() };
                 case "Settings.GetSettingValue": return new JObject { ["value"] = "/storage/Movies/MovieSets/" };
                 case "Files.GetSources": return new JObject { ["sources"] = new JArray(Folders.Keys.Where(k => k.Split('/').Length == 4).Select(k => new JObject { ["file"] = k, ["label"] = k })) };
@@ -234,6 +236,17 @@ static class KodiInterface
         Parallel.For(0, 20, i => send(Enums.ModuleEventType.Sync_Movie));
         wait();
         Check(first.Count("SetMovieDetails") == 20 && second.Count("SetMovieDetails") == 20, "saves from several threads reach both Kodis: " + first.Count("SetMovieDetails") + " and " + second.Count("SetMovieDetails"));
+        foreach (var kodi in new[] { first, second })
+        {
+            int scans = kodi.Count("VideoLibrary.Scan"); var scan = kodi.Last("VideoLibrary.Scan");
+            Check(scans >= 1 && scans <= 3, "the home screen is reloaded after the saves, not after each one: " + scans);
+            Check((string)scan["directory"] == "special://temp/ember-reload-home-screen/" && (bool?)scan["showdialogs"] == false, "only an empty folder is scanned: " + scan);
+            lock (kodi.Requests) Check((string)kodi.Requests.Last()["method"] == "VideoLibrary.Scan", "the reload comes last");
+        }
+        first.Clear(); first.Scanning = true;
+        send(Enums.ModuleEventType.Sync_Movie); wait();
+        Check(first.Count("SetMovieDetails") == 1 && first.Count("VideoLibrary.Scan") == 0, "a running scan of Kodi is not stopped");
+        first.Scanning = false;
         Check((string)second.Last("VideoLibrary.SetMovieDetails")["art"]["poster"] == @"\\nas\Movies\Action\Film\Film-poster.jpg", "each Kodi gets its own paths");
         send(Enums.ModuleEventType.Remove_Movie); wait();
         Check(first.Count("RemoveMovie") + second.Count("RemoveMovie") == 0, "nothing is removed from Kodi unless it is wanted");
@@ -335,6 +348,10 @@ static class KodiInterface
         tModule = module.GetTypes().Single(t => t.Name == "KodiInterface"); tHost = tModule.GetNestedType("Host", Any); tSource = tModule.GetNestedType("Source", Any); tApi = module.GetTypes().Single(t => t.Name == "APIKodi");
         FakeKodi first = new FakeKodi(), second = new FakeKodi();
         object firstHost = NewHost(first, "One", "/storage/Movies/Action/", "/storage/TV/"), secondHost = NewHost(second, "Two", @"\\nas\Movies\Action", @"\\nas\TV");
+        Step("Version");
+        Func<string, string> latest = json => HTTP.FindLatestVersion(json)?.ToString();
+        Check(latest("[{\"tag_name\":\"v1.9.12-sirredwind.1\"},{\"tag_name\": \"v1.13.6-sirredwind.1\"},{\"tag_name\":\"v1.12.1\"}]") == "1.13.6", "the highest published version is found");
+        Check(latest(null) == null && latest("[]") == null && latest("<html>1.99.0</html>") == null && latest("[{\"tag_name\":\"nightly\"}]") == null, "no version is guessed");
         Step("Paths"); Paths();
         Step("Artwork"); Artwork();
         Step("Updates"); Updates(first, firstHost);

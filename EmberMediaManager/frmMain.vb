@@ -19867,36 +19867,17 @@ Public Class frmMain
 
     Private Sub bwCheckVersion_DoWork(ByVal sender As Object, ByVal e As System.ComponentModel.DoWorkEventArgs) Handles bwCheckVersion.DoWork
         Try
-            'Pull Assembly version info from current Ember repo on github
-            Dim HTML As String = HTTP.GetLatestVersionInfo
-
-            If Not String.IsNullOrEmpty(HTML) Then
-                'Example: AssemblyFileVersion("1.3.0.18")>
-                Dim regVersion = Regex.Match(HTML, "AssemblyFileVersion\(""(\d*)\.(\d*)\.(\d*)(?>\.(\d*))?""\)>", RegexOptions.Singleline)
-                'check to see if at least one entry was found
-                If regVersion.Success Then
-                    'just use the first match if more are found and compare with running Ember Version
-                    Dim iMajor As Integer
-                    Dim iMinor As Integer
-                    Dim iBuild As Integer
-                    Dim iRevision As Integer
-
-                    Integer.TryParse(regVersion.Groups(1).Value, iMajor)
-                    Integer.TryParse(regVersion.Groups(2).Value, iMinor)
-                    Integer.TryParse(regVersion.Groups(3).Value, iBuild)
-                    Integer.TryParse(regVersion.Groups(4).Value, iRevision)
-
-                    If iMajor > My.Application.Info.Version.Major OrElse
-                        iMajor = My.Application.Info.Version.Major AndAlso iMinor > My.Application.Info.Version.Minor OrElse
-                        iMajor = My.Application.Info.Version.Major AndAlso iMinor = My.Application.Info.Version.Minor AndAlso iBuild > My.Application.Info.Version.Build Then
-                        'means that running Ember version is outdated!
-                        Invoke(New UpdatemnuVersionDel(AddressOf UpdatemnuVersion), String.Format("{0} - {1}", Master.Version, Master.eLang.GetString(1009, "New version available")), Color.DarkRed)
-                    Else
-                        'Ember already up to date!
-                        Invoke(New UpdatemnuVersionDel(AddressOf UpdatemnuVersion), Master.Version, Color.DarkGreen)
-                    End If
+            Dim latest = HTTP.GetLatestReleaseVersion
+            If latest IsNot Nothing Then
+                Dim running = My.Application.Info.Version
+                If latest > New Version(running.Major, running.Minor, running.Build) Then
+                    'means that running Ember version is outdated!
+                    Invoke(New UpdatemnuVersionDel(AddressOf UpdatemnuVersion), String.Format("{0} - {1}", Master.Version, Master.eLang.GetString(1009, "New version available")), Color.DarkRed)
+                Else
+                    'Ember already up to date!
+                    Invoke(New UpdatemnuVersionDel(AddressOf UpdatemnuVersion), Master.Version, Color.DarkGreen)
                 End If
-                'if no github query possible, than simply display Ember version on form
+            'if no github query possible, than simply display Ember version on form
             Else
                 Invoke(New UpdatemnuVersionDel(AddressOf UpdatemnuVersion), Master.Version, Color.DarkBlue)
             End If

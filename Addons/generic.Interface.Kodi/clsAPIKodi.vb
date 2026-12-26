@@ -44,6 +44,8 @@ Namespace Kodi
         Private ReadOnly _automatic As Boolean
         'hosts that did not answer, an automatic update does not wait for them again and again
         Private Shared ReadOnly _unreachable As New Dictionary(Of String, Date)
+        'hosts whose home screen still shows the old details
+        Private Shared ReadOnly _changedHosts As New Dictionary(Of String, Host)
         Private Const PingTimeout As Integer = 6000
         Private Const RetryAfterSeconds As Integer = 60
         'Private NotificationsEnabled As Boolean
@@ -1235,6 +1237,41 @@ Namespace Kodi
             End If
         End Function
 
+        Private Sub RememberChange()
+            SyncLock _changedHosts
+                _changedHosts(String.Concat(_currenthost.Address, ":", _currenthost.Port)) = _currenthost
+            End SyncLock
+        End Sub
+
+        Friend Shared Function HasChangedHosts() As Boolean
+            SyncLock _changedHosts
+                Return _changedHosts.Count > 0
+            End SyncLock
+        End Function
+        ''' <summary>
+        ''' Kodi shows changed details in its lists at once, but the rows on the home screen are only read again after a library scan.
+        ''' The scan of a folder that does not exist ends immediately, Kodi neither scans nor cleans anything.
+        ''' </summary>
+        Friend Shared Async Function ReloadHomeScreens() As Task
+            Dim hosts As List(Of Host)
+            SyncLock _changedHosts
+                hosts = _changedHosts.Values.ToList
+                _changedHosts.Clear()
+            End SyncLock
+            For Each tHost In hosts
+                Try
+                    Dim api As New APIKodi(tHost, True)
+                    If Not Await api.GetConnectionToHost.ConfigureAwait(False) Then Continue For
+                    'a second scan request would stop a running scan, which reloads the home screen at its end anyway
+                    If Await api.IsScanningVideo.ConfigureAwait(False) Then Continue For
+                    Await api._kodi.VideoLibrary.Scan("special://temp/ember-reload-home-screen/", False).ConfigureAwait(False)
+                    logger.Trace(String.Format("[APIKodi] [{0}] ReloadHomeScreens", tHost.Label))
+                Catch ex As Exception
+                    logger.Error(ex, New StackFrame().GetMethod().Name)
+                End Try
+            Next
+        End Function
+
         Public Async Function GetConnectionToHost() As Task(Of Boolean)
             Dim address = String.Concat(_currenthost.Address, ":", _currenthost.Port)
             If _automatic Then
@@ -1498,6 +1535,7 @@ Namespace Kodi
                         End If
 
                         logger.Trace(String.Format("[APIKodi] [{0}] UpdateInfo_Movie: ""{1}"" | {2} on host", _currenthost.Label, mDBElement.Movie.Title, If(bIsNew, "Added", "Updated")))
+                        RememberChange()
                         Return True
                     End If
                 Else
@@ -1600,6 +1638,7 @@ Namespace Kodi
                             Await SendMessage("Ember Media Manager", If(bIsNew, Master.eLang.GetString(881, "Added"), Master.eLang.GetString(1408, "Updated")) & ": " & mDBElement.MovieSet.Title).ConfigureAwait(False)
                         End If
                         logger.Trace(String.Format("[APIKodi] [{0}] UpdateInfo_MovieSet: ""{1}"" | {2} on host", _currenthost.Label, mDBElement.MovieSet.Title, If(bIsNew, "Added", "Updated")))
+                        RememberChange()
                         Return True
                     End If
                 Else
@@ -1759,6 +1798,7 @@ Namespace Kodi
                         End If
 
                         logger.Trace(String.Format("[APIKodi] [{0}] UpdateInfo_TVEpisode: ""{1}"" | {2} on host", _currenthost.Label, mDBElement.TVEpisode.Title, If(bIsNew, "Added", "Updated")))
+                        RememberChange()
                         Return True
                     End If
                 Else
@@ -1864,6 +1904,7 @@ Namespace Kodi
                         End If
 
                         logger.Trace(String.Format("[APIKodi] [{0}] UpdateInfo_TVSeason: ""{1}: Season {2}"" | {3} on host", _currenthost.Label, mDBElement.ShowPath, mDBElement.TVSeason.Season, If(bIsNew, "Added", "Updated")))
+                        RememberChange()
                         Return True
                     End If
                 Else
@@ -2069,6 +2110,7 @@ Namespace Kodi
                         End If
 
                         logger.Trace(String.Format("[APIKodi] [{0}] UpdateInfo_TVShow: ""{1}"" | {2} on host", _currenthost.Label, mDBElement.TVShow.Title, If(bIsNew, "Added", "Updated")))
+                        RememberChange()
                         Return True
                     End If
                 Else

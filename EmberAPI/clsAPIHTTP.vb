@@ -22,6 +22,7 @@ Imports System.IO
 Imports System.IO.Compression
 Imports System.Net
 Imports System.Drawing
+Imports System.Text.RegularExpressions
 Imports NLog
 
 ''' <summary>
@@ -498,16 +499,32 @@ Public Class HTTP
         Return Nothing
     End Function
 
-    Public Shared Function GetLatestVersionInfo() As String
+    ''' <summary>
+    ''' The newest version that can be downloaded. The source code on GitHub is often newer than the published releases.
+    ''' </summary>
+    ''' <returns>Nothing if it is not known</returns>
+    Public Shared Function GetLatestReleaseVersion() As Version
         Try
-            Dim address As String = "https://raw.githubusercontent.com/SirRedwind/Ember-MM-Newscraper/fernando-development/EmberMediaManager/My%20Project/AssemblyInfo.vb"
-            Using client As New WebClient(), reader As New StreamReader(client.OpenRead(address))
-                Return reader.ReadToEnd()
+            Using client As New WebClient()
+                client.Headers.Add(HttpRequestHeader.UserAgent, "Ember-Media-Manager")
+                client.Headers.Add(HttpRequestHeader.Accept, "application/vnd.github+json")
+                Return FindLatestVersion(client.DownloadString("https://api.github.com/repos/SirRedwind/Ember-MM-Newscraper/releases?per_page=30"))
             End Using
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name)
-            Return String.Empty
+            Return Nothing
         End Try
+    End Function
+    ''' <summary>
+    ''' Finds the highest version in the tags of a release list, like "v1.13.6-sirredwind.1"
+    ''' </summary>
+    Public Shared Function FindLatestVersion(ByVal releases As String) As Version
+        Dim latest As Version = Nothing
+        For Each tag As Match In Regex.Matches(If(releases, String.Empty), """tag_name""\s*:\s*""v?(\d{1,6}\.\d{1,6}\.\d{1,6})(?=[-""])")
+            Dim found = Version.Parse(tag.Groups(1).Value)
+            If latest Is Nothing OrElse found > latest Then latest = found
+        Next
+        Return latest
     End Function
     ''' <summary>
     ''' Convenience flag to indicate whether the thread is in fact still doing something

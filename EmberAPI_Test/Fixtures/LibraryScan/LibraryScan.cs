@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Windows.Forms;
 using EmberAPI;
+using EmberAPI.MediaContainers;
 
 static class LibraryScan
 {
@@ -90,6 +91,28 @@ static class LibraryScan
             Console.WriteLine("Passed {0} scan assertions.", checks);
         }
         finally { Master.DB.Close_MyVideos(); }
+    }
+
+    // The date added and the watched state belong to the file, a corrected match must not lose them.
+    static void VerifyRematch()
+    {
+        var fields = new Structures.ScrapeOptions { bMainTitle = true };
+        string file = System.IO.Path.GetFullPath("Right Film (2022).mkv");
+        System.IO.File.WriteAllText(file, "x");
+        var source = new Database.DBSource { Path = System.IO.Path.GetDirectoryName(file) };
+        var element = new Database.DBElement(Enums.ContentType.Movie) { IsOnline = true, Filename = file, Source = source, Movie = new Movie { Title = "Wrong Film", Plot = "Wrong", DateAdded = "2018-10-06 15:55:54", PlayCount = 2, LastPlayed = "2020-01-02 03:04:05" } };
+        element.Movie.UniqueIDs.IMDbId = "tt0000001";
+        var modifiers = new Structures.ScrapeModifiers { MainNFO = true, DoSearch = true };
+        new ModulesManager().ScrapeData_MovieWithOutcome(ref element, ref modifiers, Enums.ScrapeType.SingleAuto, fields, false, true, null);
+        Expect(((element.Movie.Title + element.Movie.Plot + element.Movie.UniqueIDs.IMDbId).Contains("Wrong") || element.Movie.UniqueIDs.IMDbIdSpecified) == false, "a new match drops the wrong details");
+        Expect((element.Movie.DateAdded + "|" + element.Movie.PlayCount + "|" + element.Movie.LastPlayed) == "2018-10-06 15:55:54|2|2020-01-02 03:04:05", "a new match keeps the date added and the watched state");
+
+        var show = new Database.DBElement(Enums.ContentType.TVShow) { IsOnline = true, ShowPath = System.IO.Path.GetDirectoryName(file), Source = source, TVShow = new TVShow { Title = "Wrong Show" } };
+        show.Episodes.Add(new Database.DBElement(Enums.ContentType.TVEpisode) { Filename = file, TVEpisode = new EpisodeDetails { Title = "Wrong", Season = 1, Episode = 3, DateAdded = "2018-10-06 15:55:54", Playcount = 1, LastPlayed = "2020-01-02 03:04:05" } });
+        modifiers = new Structures.ScrapeModifiers { MainNFO = true, withEpisodes = true, DoSearch = true };
+        new ModulesManager().ScrapeData_TVShowWithOutcome(ref show, ref modifiers, Enums.ScrapeType.SingleAuto, fields, false, null);
+        var episode = show.Episodes.Single().TVEpisode;
+        Expect((episode.Title + "|" + episode.Season + "|" + episode.Episode + "|" + episode.DateAdded + "|" + episode.Playcount + "|" + episode.LastPlayed) == "|1|3|2018-10-06 15:55:54|1|2020-01-02 03:04:05", "a new show match keeps the date added and the watched state");
     }
 
     static void VerifyPersistence(string root)
@@ -310,6 +333,7 @@ static class LibraryScan
         Expect(Query("SELECT idFile FROM episode WHERE idEpisode IN(" + string.Join(",", shared) + ")").SequenceEqual(new[] { "-1", "-1" }), "a removed video marks all its episodes as missing");
         Expect(Query("SELECT 1 FROM files WHERE strFilename='" + path.Replace("'", "''") + "'").Length == 0, "and has no entry left");
         Expect(Query("SELECT 1 FROM episode WHERE idFile<>-1 AND idFile NOT IN(SELECT idFile FROM files)").Length == 0, "no episode without its video");
+        VerifyRematch();
         if (failures > 0) throw new Exception(failures + " failed");
         Check(Query("PRAGMA integrity_check").SequenceEqual(new[] { "ok" }), "isolated database integrity");
         Console.WriteLine("Offline and unreadable folders verified; integrity ok.");

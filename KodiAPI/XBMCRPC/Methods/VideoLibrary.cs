@@ -545,7 +545,7 @@ namespace XBMCRPC.Methods
         /// <summary>
         /// Scans the video sources for new library items
         /// </summary>
-        public async Task<string> Scan(string directory = null)
+        public async Task<string> Scan(string directory = null, bool? showdialogs = null)
         {
             var jArgs = new JObject();
             if (directory != null)
@@ -553,6 +553,7 @@ namespace XBMCRPC.Methods
                 var jpropdirectory = JToken.FromObject(directory, _client.Serializer);
                 jArgs.Add(new JProperty("directory", jpropdirectory));
             }
+            if (showdialogs != null) jArgs.Add(new JProperty("showdialogs", showdialogs.Value));
             return await _client.GetData<string>("VideoLibrary.Scan", jArgs);
         }
 

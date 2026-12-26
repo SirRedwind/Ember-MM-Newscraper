@@ -1034,8 +1034,12 @@ Public Class ModulesManager
             'clean DBMovie if the movie is to be changed. For this, all existing (incorrect) information must be deleted and the images triggers set to remove.
             If (ScrapeType = Enums.ScrapeType.SingleScrape OrElse ScrapeType = Enums.ScrapeType.SingleAuto) AndAlso ScrapeModifiers.DoSearch Then
                 DBElement.ImagesContainer = New MediaContainers.ImagesContainer
+                'the date added and the watched state belong to the file, not to the wrong movie
                 DBElement.Movie = New MediaContainers.Movie With {
+                    .DateAdded = DBElement.Movie.DateAdded,
                     .Edition = DBElement.Edition,
+                    .LastPlayed = DBElement.Movie.LastPlayed,
+                    .PlayCount = DBElement.Movie.PlayCount,
                     .Title = StringUtils.FilterTitleFromPath_Movie(DBElement.Filename, DBElement.IsSingle, DBElement.Source.UseFolderName),
                     .VideoSource = DBElement.VideoSource,
                     .Year = StringUtils.FilterYearFromPath_Movie(DBElement.Filename, DBElement.IsSingle, DBElement.Source.UseFolderName)
@@ -1704,7 +1708,9 @@ Public Class ModulesManager
                     Dim strAired As String = sEpisode.TVEpisode.Aired
                     sEpisode.ImagesContainer = New MediaContainers.ImagesContainer
                     sEpisode.NfoPath = String.Empty
-                    sEpisode.TVEpisode = New MediaContainers.EpisodeDetails With {.Aired = strAired, .Episode = iEpisode, .Season = iSeason}
+                    sEpisode.TVEpisode = New MediaContainers.EpisodeDetails With {
+                        .Aired = strAired, .DateAdded = sEpisode.TVEpisode.DateAdded, .Episode = iEpisode, .LastPlayed = sEpisode.TVEpisode.LastPlayed,
+                        .Playcount = sEpisode.TVEpisode.Playcount, .Season = iSeason}
                     sEpisode.TVEpisode.VideoSource = sEpisode.VideoSource
                 Next
             End If

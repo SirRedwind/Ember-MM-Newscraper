@@ -4,6 +4,13 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Kodi home screen, version notice and corrected matches (1.14.2, 2026-12-25, awaiting acceptance)
+
+- **Kodi home screen:** Kodi showed a saved title in its lists at once, but the rows on its home screen (*In progress*, *Recently added* and so on) kept the old one. After the last save Ember now asks Kodi to reload them, with the scan of a folder that does not exist. Kodi 22 skips the scan and the cleaning, also with `cleanonupdate`. A scan that is already running is left alone.
+- **New version available:** the notice compared Ember with the source code on GitHub, so it appeared without a newer download. It now looks for the highest published release. Version 1.14.1 and older read the first version in `EmberMediaManager/My Project/AssemblyInfo.vb`; a comment there names the published release for them and **has to be updated with each public release**.
+- **Correcting a wrong match** no longer loses the date added, the watched count and the last played date of a movie or episode. They belong to the file.
+- New assertions: 10 in the Kodi fixture and 3 in the library scan fixture (two fail with 1.14.1). Home screen reload checked with a private Kodi 22.
+
 ## Shared episode videos and folder scans (1.14.1, 2026-12-25, awaiting acceptance)
 
 These three faults were found by comparing notes with **Viper_1st**, who fixed them in the source of *Ember 2027* (also based on DanCooper's 1.11.1). Thank you! The changes here are written for this branch.
