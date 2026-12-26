@@ -223,7 +223,7 @@ Public Class frmSettingsHolder_Movie
         gbScraperFieldsOpts.Text = Master.eLang.GetString(791, "Scraper Fields - Scraper specific")
         gbScraperOpts.Text = Master.eLang.GetString(1186, "Scraper Options")
         lblForceTitleLanguage.Text = Master.eLang.GetString(710, "Force Title Language:")
-        lblInfoBottom.Text = String.Format(Master.eLang.GetString(790, "These settings are specific to this module.{0}Please refer to the global settings for more options."), Environment.NewLine)
+        lblInfoBottom.Text = String.Format(Master.eLang.GetString(99999, "IMDb blocks programs from reading its website, so this scraper often gets no answer.{0}To get IMDb ratings, use Tools > Update IMDb Ratings instead."), Environment.NewLine)
         lblInfoParsing.Text = String.Format("* {0}", Master.eLang.GetString(1380, "additional page(s) to parse, needs longer to scrape"))
         lblScraperOrder.Text = Master.eLang.GetString(168, "Scrape Order")
         chkStudiowithDistributors.Text = Master.eLang.GetString(1456, "Include Distributors")

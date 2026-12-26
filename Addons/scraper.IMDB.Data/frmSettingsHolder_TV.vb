@@ -231,7 +231,7 @@ Public Class frmSettingsHolder_TV
         gbScraperFieldsOpts.Text = Master.eLang.GetString(791, "Scraper Fields - Scraper specific")
         gbScraperOpts.Text = Master.eLang.GetString(1186, "Scraper Options")
         lblForceTitleLanguage.Text = Master.eLang.GetString(710, "Force Title Language:")
-        lblInfoBottom.Text = String.Format(Master.eLang.GetString(790, "These settings are specific to this module.{0}Please refer to the global settings for more options."), Environment.NewLine)
+        lblInfoBottom.Text = String.Format(Master.eLang.GetString(99999, "IMDb blocks programs from reading its website, so this scraper often gets no answer.{0}To get IMDb ratings, use Tools > Update IMDb Ratings instead."), Environment.NewLine)
         lblScraperOrder.Text = Master.eLang.GetString(168, "Scrape Order")
     End Sub
 

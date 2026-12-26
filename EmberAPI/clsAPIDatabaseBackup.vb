@@ -40,6 +40,7 @@ Public NotInheritable Class DatabaseBackup
         Daily
         BeforeClean
         BeforeRestore
+        BeforeRatings
     End Enum
 
     Public Class Entry

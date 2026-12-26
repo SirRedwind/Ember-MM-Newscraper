@@ -257,6 +257,9 @@
     <Compile Include="ErrorCollector.vb" />
     <Compile Include="ScrapeReport.vb" />
     <Compile Include="TVShowSaveOperation.vb" />
+    <Compile Include="dlgIMDbRatings.vb">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="dlgErrorViewer.vb">
       <SubType>Form</SubType>
     </Compile>

@@ -35,6 +35,7 @@ Public Class frmMain
     Friend WithEvents bwCheckVersion As New ComponentModel.BackgroundWorker
     Friend WithEvents bwCleanDB As New ComponentModel.BackgroundWorker
     Private mnuMainToolsRestoreDB As ToolStripMenuItem
+    Private mnuMainToolsIMDbRatings As ToolStripMenuItem
     Private _changeEpisodeIsRunning As Boolean
     Private WithEvents tmrArtworkProblems As New Timer With {.Interval = 2000}
     Friend WithEvents bwDownloadPic As New ComponentModel.BackgroundWorker
@@ -407,6 +408,12 @@ Public Class frmMain
         }
         AddHandler mnuMainToolsRestoreDB.Click, AddressOf Database_Restore
         mnuMainTools.DropDownItems.Insert(mnuMainTools.DropDownItems.IndexOf(mnuMainToolsCleanDB) + 1, mnuMainToolsRestoreDB)
+        mnuMainToolsIMDbRatings = New ToolStripMenuItem(String.Concat(Master.eLang.GetString(99999, "Update IMDb Ratings"), "...")) With {
+            .Name = "mnuMainToolsIMDbRatings",
+            .Tag = New Structures.ModulesMenus With {.ForMovies = True, .IfNoMovies = True, .IfTabMovies = True, .IfTabMovieSets = True, .IfNoMovieSets = True, .IfNoTVShows = True, .IfTabTVShows = True}
+        }
+        AddHandler mnuMainToolsIMDbRatings.Click, AddressOf IMDbRatings_Update
+        mnuMainTools.DropDownItems.Insert(mnuMainTools.DropDownItems.IndexOf(mnuMainToolsRestoreDB) + 1, mnuMainToolsIMDbRatings)
         UpdatemnuVersion(Master.Version, Color.DarkBlue)
         bwCheckVersion.RunWorkerAsync()
 
@@ -4329,6 +4336,18 @@ Public Class frmMain
     ''' <summary>
     ''' The restored database is loaded with the restart, so no open list or window can write to it before
     ''' </summary>
+    Private Sub IMDbRatings_Update(ByVal sender As Object, ByVal e As EventArgs)
+        If OtherMainProgressActive() OrElse bwMovieScraper.IsBusy OrElse bwMovieSetScraper.IsBusy OrElse bwTVScraper.IsBusy OrElse _tvShowSaveOperation IsNot Nothing Then
+            MessageBox.Show(Master.eLang.GetString(99999, "Ember is still busy. Wait until it has finished, then try again."),
+                            Master.eLang.GetString(99999, "Update IMDb Ratings"), MessageBoxButtons.OK, MessageBoxIcon.Information)
+            Return
+        End If
+        Using dlg As New dlgIMDbRatings
+            dlg.ShowDialog(Me)
+            If dlg.HasChanged Then DataGridView_FillList_Main(True, False, True)
+        End Using
+    End Sub
+
     Private Sub Database_Restore(ByVal sender As Object, ByVal e As EventArgs)
         Dim backups = DatabaseBackup.List(Master.DB.MyVideosDBFile)
         If backups.Count = 0 Then
