@@ -49,6 +49,7 @@ static class KodiInterface
         public JObject MovieArt = new JObject();
         public JObject ShowArt = new JObject();
         public bool Scanning;
+        public int FailingEpisode, Delay;
 
         public FakeKodi()
         {
@@ -68,6 +69,7 @@ static class KodiInterface
                     JObject request;
                     using (var reader = new StreamReader(context.Request.InputStream, Encoding.UTF8)) request = JObject.Parse(reader.ReadToEnd());
                     lock (Requests) Requests.Add(request);
+                    if (Delay > 0) Thread.Sleep(Delay);
                     var result = Answer((string)request["method"], request["params"] as JObject ?? new JObject());
                     var answer = new JObject { ["jsonrpc"] = "2.0", ["id"] = request["id"] };
                     if (result == null) answer["error"] = new JObject { ["code"] = -32602, ["message"] = "Invalid params." }; else answer["result"] = result;
@@ -92,6 +94,9 @@ static class KodiInterface
                 case "VideoLibrary.GetMovieDetails": return new JObject { ["moviedetails"] = movie };
                 case "VideoLibrary.GetTVShows": return new JObject { ["tvshows"] = new JArray(show) };
                 case "VideoLibrary.GetTVShowDetails": return new JObject { ["tvshowdetails"] = show };
+                case "VideoLibrary.GetSeasons": return new JObject { ["seasons"] = new JArray(new JObject { ["seasonid"] = 5, ["season"] = 1, ["label"] = "Season 1" }) };
+                case "VideoLibrary.GetSeasonDetails": return new JObject { ["seasondetails"] = new JObject { ["seasonid"] = 5, ["season"] = 1, ["label"] = "Season 1", ["art"] = new JObject() } };
+                case "VideoLibrary.SetEpisodeDetails": return FailingEpisode > 0 && ((string)p["title"]).EndsWith(" " + FailingEpisode) ? null : (JToken)"OK";
                 case "VideoLibrary.GetEpisodes": return new JObject { ["episodes"] = new JArray(episode) };
                 case "VideoLibrary.GetEpisodeDetails": return new JObject { ["episodedetails"] = episode };
                 case "VideoLibrary.GetMovieSets": return new JObject { ["sets"] = new JArray(set) };
@@ -273,6 +278,88 @@ static class KodiInterface
         Set(firstHost, "Port", first.Port);
     }
 
+    // One save of a show: every part is sent once, the user gets one message, and only real failures open a window.
+    static void Messages(FakeKodi kodi, object host, bool shot)
+    {
+        kodi.Clear();
+        var instance = Activator.CreateInstance(tModule);
+        var settings = tModule.GetField("_SpecialSettings", Any).GetValue(instance);
+        ((IList)settings.GetType().GetProperty("Hosts").GetValue(settings)).Add(host);
+        tModule.GetField("_Enabled", Any).SetValue(instance, true);
+        ModulesManager.Instance.externalGenericModules.Add(new ModulesManager._externalGenericModuleClass { ProcessorModule = (Interfaces.GenericModule)instance });
+        Master.eSettings.GeneralNotificationInformation = Master.eSettings.GeneralNotificationError = true;
+        var messages = new List<string>();
+        Notifications.ShowNotification += (timeout, title, message, icon) => { lock (messages) messages.Add(message); };
+        Func<bool> busy = () => (bool)tModule.GetProperty("IsBusy").GetValue(instance);
+        bool seen = false;
+        using (var main = new Form { Text = "Main", ClientSize = new Size(800, 400), StartPosition = FormStartPosition.Manual })
+        {
+            var strip = new ToolStrip(); main.Controls.Add(strip);
+            foreach (var field in tModule.GetFields(Any).Where(f => f.Name.Contains("TaskManager"))) strip.Items.Add((ToolStripItem)field.GetValue(instance));
+            main.Show();
+            tModule.GetMethod("RefreshTaskManager", Any).Invoke(instance, null);
+            Func<int> visible = () => strip.Items.Cast<ToolStripItem>().Count(i => i.Available);
+            Action<int> pump = ms => { var clock = Stopwatch.StartNew(); while (clock.ElapsedMilliseconds < ms || busy()) { Application.DoEvents(); if (visible() > 0) seen = true; Thread.Sleep(5); if (clock.ElapsedMilliseconds > 20000) break; } };
+            Func<Form> window = () => Application.OpenForms.Cast<Form>().SingleOrDefault(f => f.GetType().Name == "dlgFailures");
+            Check(strip.Items.Count == 11 && visible() == 0, "the task manager is hidden without tasks: " + visible());
+
+            var show = Show();
+            foreach (int season in new[] { 0, 1 }) show.Seasons.Add(new Database.DBElement(Enums.ContentType.TVSeason) { ShowPath = show.ShowPath, Source = show.Source, IsOnline = true, ImagesContainer = new ImagesContainer(), TVSeason = new SeasonDetails { Season = season } });
+            show.Seasons[1].ImagesContainer.Poster.LocalFilePath = Touch(root + @"\TV\Show\season01-poster.jpg");
+            Action<int, int, bool> add = (season, number, file) =>
+            {
+                var episode = new Database.DBElement(Enums.ContentType.TVEpisode) { ShowPath = show.ShowPath, Source = show.Source, IsOnline = true, ImagesContainer = new ImagesContainer(), TVEpisode = new EpisodeDetails { Title = "Episode " + number, Season = season, Episode = number } };
+                if (file) episode.Filename = Touch(root + @"\TV\Show\S0" + season + "E0" + number + ".mkv");
+                show.Episodes.Add(episode);
+            };
+            // a new show: its episodes are not in the database yet
+            Master.DB.Save_TVShow(ref show, false, true, true, false); pump(100);
+            Check(kodi.Count("SetSeasonDetails") >= 1, "the season of a new show is sent");
+            // the season 0 of this Kodi is unknown, and Ember does not list its episodes as missing yet
+            window()?.Close(); messages.Clear(); kodi.Clear();
+            for (int i = 1; i <= 4; i++) add(1, i, true);
+            add(0, 1, false); add(0, 2, false);
+            foreach (var episode in show.Episodes) episode.ShowID = show.ID;
+            Master.DB.Save_TVShow(ref show, false, true, true, true);
+            pump(100);
+            Check(kodi.Count("SetTVShowDetails") == 1 && kodi.Count("SetEpisodeDetails") == 4 && kodi.Count("SetSeasonDetails") == 1, "everything is sent once: " + kodi.Count("SetTVShowDetails") + " show, " + kodi.Count("SetSeasonDetails") + " season, " + kodi.Count("SetEpisodeDetails") + " episodes");
+            Check(messages.Count == 1 && messages[0] == "One | Show: Sync OK", "one message for the show: " + string.Join("; ", messages));
+            Check(window() == null, "specials without videos are no failure");
+            Check(kodi.Count("VideoLibrary.Scan") == 1, "Kodi does not search for specials without videos: " + kodi.Count("VideoLibrary.Scan"));
+
+            messages.Clear(); kodi.FailingEpisode = 3; kodi.Clear();
+            Master.DB.Save_TVShow(ref show, false, true, true, true);
+            pump(100);
+            var failures = window();
+            Check(failures != null && failures.Visible, "a failure opens a window");
+            var list = failures.Controls.OfType<ListView>().Single();
+            Check(list.Items.Count == 1 && list.Items[0].SubItems[1].Text == "Show S01E03 Episode 3" && list.Items[0].Text == "One", "it names the episode: " + string.Join("; ", list.Items.Cast<ListViewItem>().Select(i => i.Text + " " + i.SubItems[1].Text)));
+            Check(!messages.Any(m => m.Contains("failed")), "no second message about the failure: " + string.Join("; ", messages));
+            if (shot) using (var picture = new Bitmap(failures.Width, failures.Height)) { failures.DrawToBitmap(picture, new Rectangle(Point.Empty, picture.Size)); picture.Save("dlgFailures.png"); }
+            Master.DB.Save_TVShow(ref show, false, true, true, true);
+            pump(100);
+            Check(window() == failures && list.Items.Count == 1, "the same failure is listed once: " + list.Items.Count);
+
+            kodi.FailingEpisode = 0; kodi.Clear(); messages.Clear();
+            var again = failures.Controls.OfType<FlowLayoutPanel>().Single().Controls.OfType<Button>().Single(b => b.Text == "Try Again");
+            again.PerformClick(); pump(100);
+            Check(window() == null && kodi.Count("SetTVShowDetails") == 1 && messages.SequenceEqual(new[] { "One | Show: Sync OK" }), "Try Again sends the show again and closes the window: " + kodi.Count("SetTVShowDetails"));
+
+            messages.Clear(); seen = false;
+            var run = tModule.GetMethod("RunGeneric");
+            for (int i = 0; i < 40; i++) { var movie = Movie(); movie.Movie.Title = "Film " + i; run.Invoke(instance, new object[] { Enums.ModuleEventType.Sync_Movie, null, null, movie }); }
+            pump(900);
+            Check(messages.Count >= 1 && messages.Count <= 2 && messages.Last().EndsWith(" items: Sync OK"), "one message for many movies: " + string.Join("; ", messages));
+            kodi.Delay = 250;
+            for (int i = 0; i < 3; i++) run.Invoke(instance, new object[] { Enums.ModuleEventType.Sync_Movie, null, null, Movie() });
+            pump(100); kodi.Delay = 0;
+            Check(seen, "the task manager is shown while a longer update runs");
+            pump(100);
+            Check(visible() == 0, "and hidden afterwards");
+        }
+        ModulesManager.Instance.externalGenericModules.Clear();
+    }
+
     static void Settings(FakeKodi kodi, bool shot)
     {
         foreach (string name in new[] { "Alpha", "Beta", "Gamma" }) { Directory.CreateDirectory(root + @"\A\Movies\Classics\" + name); Directory.CreateDirectory(root + @"\B\Movies\Kids TV\" + name + " Kids"); }
@@ -356,6 +443,7 @@ static class KodiInterface
         Step("Artwork"); Artwork();
         Step("Updates"); Updates(first, firstHost);
         Step("TwoKodis"); TwoKodis(first, second, firstHost, secondHost);
+        Step("Messages"); Messages(first, firstHost, args.Contains("--shot"));
         Step("Settings"); Settings(first, args.Contains("--shot"));
         Master.DB.Close_MyVideos();
     }

@@ -5135,9 +5135,11 @@ Public Class Database
                 progress?.Invoke(completed, total)
 
                 'save season informations
+                'the sync of the show at the end contains its seasons and episodes
+                Dim syncParts = Not dbElement.NfoPathSpecified
                 If dbElement.SeasonsSpecified Then
                     For Each nSeason As DBElement In dbElement.Seasons
-                        Save_TVSeason(nSeason, True, True, True)
+                        Save_TVSeason(nSeason, True, True, syncParts)
                         completed += 1
                         progress?.Invoke(completed, total)
                     Next
@@ -5156,7 +5158,7 @@ Public Class Database
                         If nEpisode.TVEpisode Is Nothing Then Continue For
                         Dim episodeStart = Stopwatch.GetTimestamp()
                         If nEpisode.FilenameSpecified OrElse nEpisode.FilenameIDSpecified Then
-                            Save_TVEpisode(nEpisode, True, True, True, False, True, False, timings)
+                            Save_TVEpisode(nEpisode, True, True, True, False, syncParts, False, timings)
                             fileCount += 1
                             fileTicks += Stopwatch.GetTimestamp() - episodeStart
                         Else
@@ -5167,7 +5169,7 @@ Public Class Database
                             If unchanged Then
                                 missingSkipped += 1
                             Else
-                                Save_TVEpisode(nEpisode, True, True, True, False, True)
+                                Save_TVEpisode(nEpisode, True, True, True, False, syncParts)
                                 missingCount += 1
                                 missingTicks += Stopwatch.GetTimestamp() - writeStart
                             End If

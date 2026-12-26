@@ -4,6 +4,15 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Fewer Kodi messages (1.14.3, 2026-12-25, awaiting acceptance)
+
+- **One message after a save**, not one for each season and episode. Several saves in a row are combined, for example "25 items: Sync OK".
+- **Failures** are listed in a window that stays open, with *Try Again* and *Close*. It names the movie, season or episode; failed episodes inside a show used to be only in the log. A Kodi that is switched off still gets just its short message.
+- **Seasons without videos**, mostly the specials, are no longer reported as failed, and Kodi no longer scans the show for them.
+- **Saving a show** sent each season and episode twice, once alone and once with the show. Now everything is sent once.
+- The task manager in the toolbar is only visible while an update takes longer than a moment.
+- 14 new assertions in the Kodi fixture.
+
 ## Kodi home screen, version notice and corrected matches (1.14.2, 2026-12-25, awaiting acceptance)
 
 - **Kodi home screen:** Kodi showed a saved title in its lists at once, but the rows on its home screen (*In progress*, *Recently added* and so on) kept the old one. After the last save Ember now asks Kodi to reload them, with the scan of a folder that does not exist. Kodi 22 skips the scan and the cleaning, also with `cleanonupdate`. A scan that is already running is left alone.

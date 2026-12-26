@@ -120,6 +120,9 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="clsAPIKodi.vb" />
+    <Compile Include="dlgFailures.vb">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="dlgHost.Designer.vb">
       <DependentUpon>dlgHost.vb</DependentUpon>
     </Compile>

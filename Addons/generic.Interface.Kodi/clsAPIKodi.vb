@@ -1237,6 +1237,46 @@ Namespace Kodi
             End If
         End Function
 
+        ''' <summary>
+        ''' Seasons and episodes of a show that could not be updated
+        ''' </summary>
+        Friend ReadOnly Property Problems As New List(Of String)
+
+        Friend Shared Function HasUnreachableHosts() As Boolean
+            SyncLock _unreachable
+                Return _unreachable.Count > 0
+            End SyncLock
+        End Function
+
+        Friend Shared Function Describe(ByVal tDBElement As Database.DBElement) As String
+            If tDBElement Is Nothing Then Return String.Empty
+            Dim show = If(tDBElement.TVShow Is Nothing OrElse String.IsNullOrEmpty(tDBElement.TVShow.Title), Path.GetFileName(If(tDBElement.ShowPath, String.Empty)), tDBElement.TVShow.Title)
+            Select Case tDBElement.ContentType
+                Case Enums.ContentType.Movie
+                    Return tDBElement.Movie.Title
+                Case Enums.ContentType.MovieSet
+                    Return tDBElement.MovieSet.Title
+                Case Enums.ContentType.TVEpisode
+                    Return String.Format("{0} S{1:00}E{2:00} {3}", show, tDBElement.TVEpisode.Season, tDBElement.TVEpisode.Episode, tDBElement.TVEpisode.Title).Trim
+                Case Enums.ContentType.TVSeason
+                    Return String.Format("{0}: {1} {2}", show, Master.eLang.GetString(650, "Season"), tDBElement.TVSeason.Season)
+                Case Else
+                    Return show
+            End Select
+        End Function
+        ''' <summary>
+        ''' Kodi only knows seasons with episodes. Ember also lists seasons, mostly the specials, without any video.
+        ''' </summary>
+        Private Shared Function HasOnlyMissingEpisodes(ByVal tSeason As Database.DBElement) As Boolean
+            If Not tSeason.ShowIDSpecified Then Return False
+            Using sqlCommand = Master.DB.MyVideosDBConn.CreateCommand
+                sqlCommand.CommandText = String.Format("SELECT COUNT(*) > 0 AND MAX(idFile) = -1 FROM episode WHERE idShow={0} AND Season={1};", tSeason.ShowID, tSeason.TVSeason.Season)
+                Dim result = sqlCommand.ExecuteScalar
+                'a new show may not have its episodes in the database yet
+                Return result IsNot Nothing AndAlso Not DBNull.Value.Equals(result) AndAlso Convert.ToInt32(result) = 1
+            End Using
+        End Function
+
         Private Sub RememberChange()
             SyncLock _changedHosts
                 _changedHosts(String.Concat(_currenthost.Address, ":", _currenthost.Port)) = _currenthost
@@ -1834,6 +1874,10 @@ Namespace Kodi
             End If
 
             Try
+                If HasOnlyMissingEpisodes(mDBElement) Then
+                    logger.Trace(String.Format("[APIKodi] [{0}] UpdateInfo_TVSeason: ""{1}: Season {2}"" | Skipped, there are no videos", _currenthost.Label, mDBElement.ShowPath, mDBElement.TVSeason.Season))
+                    Return True
+                End If
                 logger.Trace(String.Format("[APIKodi] [{0}] UpdateInfo_TVSeason: ""{1}: Season {2}"" | Start syncing process...", _currenthost.Label, mDBElement.ShowPath, mDBElement.TVSeason.Season))
 
                 'search TVSeason ID in Kodi DB
@@ -1897,9 +1941,9 @@ Namespace Kodi
 
                         'Sync Episodes
                         If mDBElement.EpisodesSpecified Then
-                            For Each tEpisode As Database.DBElement In mDBElement.Episodes
+                            For Each tEpisode As Database.DBElement In mDBElement.Episodes.Where(Function(f) f.FilenameSpecified)
                                 If tEpisode.TVShow Is Nothing Then Master.DB.Load_TVShowInfoIntoDBElement(tEpisode, mDBElement)
-                                Await Task.Run(Function() UpdateInfo_TVEpisode(tEpisode, blnSendHostNotification, GenericSubEvent, GenericMainEvent))
+                                If Not Await Task.Run(Function() UpdateInfo_TVEpisode(tEpisode, blnSendHostNotification, GenericSubEvent, GenericMainEvent)) Then Problems.Add(Describe(tEpisode))
                             Next
                         End If
 
@@ -2097,7 +2141,7 @@ Namespace Kodi
                         If mDBElement.EpisodesSpecified Then
                             For Each tEpisode As Database.DBElement In mDBElement.Episodes.Where(Function(f) f.FilenameSpecified)
                                 If tEpisode.TVShow Is Nothing Then Master.DB.Load_TVShowInfoIntoDBElement(tEpisode, mDBElement)
-                                Await Task.Run(Function() UpdateInfo_TVEpisode(tEpisode, blnSendHostNotification, GenericSubEvent, GenericMainEvent))
+                                If Not Await Task.Run(Function() UpdateInfo_TVEpisode(tEpisode, blnSendHostNotification, GenericSubEvent, GenericMainEvent)) Then Problems.Add(Describe(tEpisode))
                             Next
                         End If
 
@@ -2105,7 +2149,7 @@ Namespace Kodi
                         If mDBElement.SeasonsSpecified Then
                             For Each tSeason As Database.DBElement In mDBElement.Seasons
                                 If tSeason.TVShow Is Nothing Then Master.DB.Load_TVShowInfoIntoDBElement(tSeason, mDBElement)
-                                Await Task.Run(Function() UpdateInfo_TVSeason(tSeason, blnSendHostNotification, GenericSubEvent, GenericMainEvent))
+                                If Not Await Task.Run(Function() UpdateInfo_TVSeason(tSeason, blnSendHostNotification, GenericSubEvent, GenericMainEvent)) Then Problems.Add(Describe(tSeason))
                             Next
                         End If
 
