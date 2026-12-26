@@ -4,6 +4,13 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Progress box and clearer messages (1.14.9, 2026-12-26, awaiting acceptance)
+
+- The progress box of a scrape is built like the image boxes beside it (title bar, content, line at the bottom) and uses the colors of the selected theme. It was a plain blue block. The title of the movie is always shown; *Change Movie Artwork* left it empty.
+- *Change Movie Artwork* with a movie that has no IMDb or TMDb ID only said to run another command first. It now asks whether to scrape the movie, and does it. 256 of 4,133 movies of the production library have no ID.
+- A Kodi that is switched off during an automatic update is a short notice, no longer a red error with technical details. Commands started by hand still report an error.
+- The log no longer says "0 of 1 movie scraped" after a successful single scrape.
+
 ## Modules of a downloaded copy (1.14.8, 2026-12-26, awaiting acceptance)
 
 - Reported by movieview on the Kodi forum for 1.14.5: "An attempt was made to load an assembly from a network location", and nearly all modules missing. Windows marks a downloaded ZIP and the files extracted from it, and .NET refuses to load marked modules. `loadFromRemoteSources` in the program's configuration file allows it. Builds copied from the build folder have no mark, so the fault did not show in earlier tests.

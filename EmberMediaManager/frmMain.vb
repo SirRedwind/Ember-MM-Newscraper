@@ -312,6 +312,10 @@ Public Class frmMain
             If bwMovieScraper.IsBusy Then bwMovieScraper.CancelAsync()
 
             lblCanceling.Text = Master.eLang.GetString(99, "Canceling All Processes...")
+            If Not pnlCancel.Visible Then
+                lblProgressTitle.Text = "Ember Media Manager"
+                CancelPanel_SetProgress(0, 0, String.Empty)
+            End If
             _isClosing = True
             btnCancel.Visible = False
             lblCanceling.Visible = True
@@ -1487,34 +1491,65 @@ Public Class frmMain
 
     Private _scrapeReport As ScrapeReport
     Private _isClosing As Boolean
-    Private ReadOnly lblProgressCount As New Label With {.Font = New Font("Segoe UI", 9.75!, FontStyle.Bold), .ForeColor = Color.White, .Location = New Point(8, 8), .Size = New Size(342, 20), .TextAlign = ContentAlignment.MiddleCenter}
-    Private ReadOnly lblProgressName As New Label With {.AutoEllipsis = True, .Font = New Font("Segoe UI", 9.75!), .ForeColor = Color.White, .Location = New Point(8, 28), .Size = New Size(342, 20), .TextAlign = ContentAlignment.MiddleCenter, .UseMnemonic = False}
-    Private ReadOnly prbProgress As New ProgressBar With {.Location = New Point(8, 52), .Size = New Size(342, 10), .Style = ProgressBarStyle.Continuous}
+    Private ReadOnly lblProgressTitle As New Label With {.Dock = DockStyle.Top, .Height = 17, .TextAlign = ContentAlignment.MiddleLeft, .UseMnemonic = False}
+    Private ReadOnly lblProgressCount As New Label With {.Dock = DockStyle.Bottom, .Height = 17, .TextAlign = ContentAlignment.MiddleCenter}
+    Private ReadOnly lblProgressName As New Label With {.AutoEllipsis = True, .Font = New Font("Segoe UI", 9.0!, FontStyle.Bold), .Location = New Point(10, 25), .Size = New Size(298, 18), .TextAlign = ContentAlignment.MiddleCenter, .UseMnemonic = False}
+    Private ReadOnly prbProgress As New ProgressBar With {.Location = New Point(10, 48), .Size = New Size(298, 12), .Style = ProgressBarStyle.Continuous}
 
     ''' <summary>
-    ''' The panel over the details shows what is running, how far it is and the button to stop it
+    ''' The box shows what is running, how far it is and the button to stop it. It is built like the image boxes beside it and uses their colors.
     ''' </summary>
     Private Sub CancelPanel_Setup()
         pnlCancel.SuspendLayout()
-        pnlCancel.Controls.Add(lblProgressCount)
+        pnlCancel.Padding = New Padding(2)
         pnlCancel.Controls.Add(lblProgressName)
         pnlCancel.Controls.Add(prbProgress)
-        'it has to be noticed on a large screen too
-        pnlCancel.BackColor = Color.FromArgb(31, 78, 121)
-        pnlCancel.Size = New Size(360, 134)
-        btnCancel.Location = New Point(76, 70)
-        lblCanceling.ForeColor = Color.White
-        lblCanceling.Location = New Point(8, 74)
-        prbCanceling.Location = New Point(8, 98)
-        prbCanceling.Width = 342
-        pnlCancel.Location = New Point(Convert.ToInt32((scMain.Panel2.Width - pnlCancel.Width) / 2), 124)
+        pnlCancel.Controls.Add(lblProgressTitle)
+        pnlCancel.Controls.Add(lblProgressCount)
+        btnCancel.Font = New Font("Segoe UI", 8.25!)
+        btnCancel.Image = New Bitmap(btnCancel.Image, New Size(16, 16))
+        btnCancel.ImageAlign = ContentAlignment.MiddleRight
+        btnCancel.TextAlign = ContentAlignment.MiddleLeft
+        btnCancel.TextImageRelation = TextImageRelation.ImageBeforeText
+        btnCancel.Size = New Size(150, 26)
+        btnCancel.Location = New Point(84, 67)
+        lblCanceling.AutoSize = False
+        lblCanceling.Font = New Font("Segoe UI", 8.25!)
+        lblCanceling.TextAlign = ContentAlignment.MiddleCenter
+        lblCanceling.Bounds = New Rectangle(10, 67, 298, 26)
+        prbCanceling.Bounds = prbProgress.Bounds
+        prbCanceling.BringToFront()
+        CancelPanel_SetCount(String.Empty)
         pnlCancel.ResumeLayout()
     End Sub
 
-    Private Sub CancelPanel_Show(ByVal cancelText As String, ByVal cancelingText As String)
-        lblProgressCount.Text = String.Empty
-        lblProgressName.Text = String.Empty
+    Public Sub CancelPanel_ApplyTheme(ByVal colors As XMLTheme.ImagePanelSettings)
+        pnlCancel.BackColor = colors.BackColor
+        Dim textColor = If(colors.BackColor.GetBrightness < 0.5, Color.White, Color.Black)
+        lblProgressName.ForeColor = textColor
+        lblCanceling.ForeColor = textColor
+        lblProgressTitle.BackColor = colors.ImageName.BackColor
+        lblProgressTitle.ForeColor = colors.ImageName.ForeColor
+        lblProgressTitle.Font = colors.ImageName.Font
+        lblProgressCount.BackColor = colors.ImageSize.BackColor
+        lblProgressCount.ForeColor = colors.ImageSize.ForeColor
+        lblProgressCount.Font = colors.ImageSize.Font
+    End Sub
+
+    ''' <summary>
+    ''' The line at the bottom is only there if there is something to count
+    ''' </summary>
+    Private Sub CancelPanel_SetCount(ByVal text As String)
+        lblProgressCount.Text = text
+        lblProgressCount.Visible = text.Length > 0
+        pnlCancel.Size = New Size(320, If(text.Length > 0, 121, 104))
+        pnlCancel.Location = New Point(Convert.ToInt32((scMain.Panel2.Width - pnlCancel.Width) / 2), 124)
+    End Sub
+
+    Private Sub CancelPanel_Show(ByVal title As String, ByVal cancelText As String, ByVal cancelingText As String, Optional ByVal total As Integer = 0, Optional ByVal firstName As String = "")
+        lblProgressTitle.Text = title
         prbProgress.Style = ProgressBarStyle.Marquee
+        CancelPanel_SetProgress(1, total, firstName)
         btnCancel.Text = cancelText
         lblCanceling.Text = cancelingText
         btnCancel.Visible = True
@@ -1525,7 +1560,7 @@ Public Class frmMain
     End Sub
 
     Private Sub CancelPanel_SetProgress(ByVal current As Integer, ByVal total As Integer, ByVal name As String)
-        lblProgressCount.Text = If(total > 1, String.Format(Master.eLang.GetString(99999, "{0} of {1}"), current.ToString("N0"), total.ToString("N0")), Master.eLang.GetString(99999, "Working on"))
+        CancelPanel_SetCount(If(total > 1, String.Format(Master.eLang.GetString(99999, "{0} of {1}"), current.ToString("N0"), total.ToString("N0")), String.Empty))
         lblProgressName.Text = name
         If total > 1 Then
             prbProgress.Style = ProgressBarStyle.Continuous
@@ -1597,7 +1632,8 @@ Public Class frmMain
             problems = report.GetProblemText
         End If
         Dim status = report.GetStatusText
-        logger.Info(String.Concat(status, If(problems.Length > 0, String.Concat(Environment.NewLine, problems), String.Empty)))
+        'a single item is saved after this, or in the edit window
+        If Not report.IsSingle OrElse problems.Length > 0 Then logger.Info(String.Concat(status, If(problems.Length > 0, String.Concat(Environment.NewLine, problems), String.Empty)))
         If Master.isCL OrElse _isClosing OrElse _tvShowExitRequested OrElse Not IsHandleCreated Then Return
 
         BeginInvoke(Sub()
@@ -14851,7 +14887,7 @@ Public Class frmMain
             Filter_Enable_Movieset(False)
             Filter_Enable_TVShow(False)
 
-            CancelPanel_Show(Master.eLang.GetString(1299, "Cancel Rewriting"), Master.eLang.GetString(1300, "Canceling Rewriting..."))
+            CancelPanel_Show(Master.eLang.GetString(99999, "Rewriting"), Master.eLang.GetString(1299, "Cancel Rewriting"), Master.eLang.GetString(1300, "Canceling Rewriting..."))
 
             tspbLoading.Maximum = dtMovies.Rows.Count + 1
             tspbLoading.Value = 0
@@ -14875,7 +14911,7 @@ Public Class frmMain
             Filter_Enable_Movieset(False)
             Filter_Enable_TVShow(False)
 
-            CancelPanel_Show(Master.eLang.GetString(1299, "Cancel Rewriting"), Master.eLang.GetString(1300, "Canceling Rewriting..."))
+            CancelPanel_Show(Master.eLang.GetString(99999, "Rewriting"), Master.eLang.GetString(1299, "Cancel Rewriting"), Master.eLang.GetString(1300, "Canceling Rewriting..."))
 
             tspbLoading.Maximum = dtMovieSets.Rows.Count + 1
             tspbLoading.Value = 0
@@ -14920,7 +14956,7 @@ Public Class frmMain
         Filter_Enable_Movieset(False)
         Filter_Enable_TVShow(False)
 
-        CancelPanel_Show(Master.eLang.GetString(1299, "Cancel Rewriting"), Master.eLang.GetString(1300, "Canceling Rewriting..."))
+        CancelPanel_Show(Master.eLang.GetString(99999, "Rewriting"), Master.eLang.GetString(1299, "Cancel Rewriting"), Master.eLang.GetString(1300, "Canceling Rewriting..."))
 
         tspbLoading.Maximum = itemCount + 1
         tspbLoading.Value = 0
@@ -15338,7 +15374,8 @@ Public Class frmMain
                     tslLoading.Text = Master.eLang.GetString(139, "Scraping:")
             End Select
 
-            CancelPanel_Show(Master.eLang.GetString(54, "Cancel Scraper"), Master.eLang.GetString(53, "Canceling Scraper..."))
+            CancelPanel_Show(Master.eLang.GetString(99999, "Scraping"), Master.eLang.GetString(54, "Cancel Scraper"), Master.eLang.GetString(53, "Canceling Scraper..."),
+                             ScrapeList.Count, Scraper_GetName(ScrapeList(0).DataRow, Enums.ContentType.Movie))
 
             tslLoading.Visible = True
             tspbLoading.Visible = True
@@ -15518,7 +15555,8 @@ Public Class frmMain
             End Select
 
 
-            CancelPanel_Show(Master.eLang.GetString(54, "Cancel Scraper"), Master.eLang.GetString(53, "Canceling Scraper..."))
+            CancelPanel_Show(Master.eLang.GetString(99999, "Scraping"), Master.eLang.GetString(54, "Cancel Scraper"), Master.eLang.GetString(53, "Canceling Scraper..."),
+                             ScrapeList.Count, Scraper_GetName(ScrapeList(0).DataRow, Enums.ContentType.MovieSet))
 
             tslLoading.Visible = True
             tspbLoading.Visible = True
@@ -15657,7 +15695,8 @@ Public Class frmMain
                     tslLoading.Text = Master.eLang.GetString(139, "Scraping:")
             End Select
 
-            CancelPanel_Show(Master.eLang.GetString(54, "Cancel Scraper"), Master.eLang.GetString(53, "Canceling Scraper..."))
+            CancelPanel_Show(Master.eLang.GetString(99999, "Scraping"), Master.eLang.GetString(54, "Cancel Scraper"), Master.eLang.GetString(53, "Canceling Scraper..."),
+                             ScrapeList.Count, Scraper_GetName(ScrapeList(0).DataRow, Enums.ContentType.TVEpisode))
 
             tslLoading.Visible = True
             tspbLoading.Visible = True
@@ -15804,7 +15843,8 @@ Public Class frmMain
                     tslLoading.Text = Master.eLang.GetString(139, "Scraping:")
             End Select
 
-            CancelPanel_Show(Master.eLang.GetString(54, "Cancel Scraper"), Master.eLang.GetString(53, "Canceling Scraper..."))
+            CancelPanel_Show(Master.eLang.GetString(99999, "Scraping"), Master.eLang.GetString(54, "Cancel Scraper"), Master.eLang.GetString(53, "Canceling Scraper..."),
+                             ScrapeList.Count, Scraper_GetName(ScrapeList(0).DataRow, Enums.ContentType.TVSeason))
 
             tslLoading.Visible = True
             tspbLoading.Visible = True
@@ -15992,7 +16032,8 @@ Public Class frmMain
                     tslLoading.Text = Master.eLang.GetString(139, "Scraping:")
             End Select
 
-            CancelPanel_Show(Master.eLang.GetString(54, "Cancel Scraper"), Master.eLang.GetString(53, "Canceling Scraper..."))
+            CancelPanel_Show(Master.eLang.GetString(99999, "Scraping"), Master.eLang.GetString(54, "Cancel Scraper"), Master.eLang.GetString(53, "Canceling Scraper..."),
+                             ScrapeList.Count, Scraper_GetName(ScrapeList(0).DataRow, Enums.ContentType.TVShow))
 
             tslLoading.Visible = True
             tspbLoading.Visible = True
@@ -16232,11 +16273,26 @@ Public Class frmMain
         logger.Trace(String.Format("[Movie Scraper] [Done] Scraping"))
     End Sub
 
+    Private _artworkWithoutID As ScrapeItem
+
+    ''' <summary>
+    ''' Images can only be found for a movie that is already identified, so offer to do that first
+    ''' </summary>
+    Private Sub AskToIdentifyMovie(ByVal item As ScrapeItem)
+        If _isClosing OrElse Not dgvMovies.SelectedRows.Count = 1 Then Return
+        If Not Convert.ToInt64(dgvMovies.SelectedRows(0).Cells("idMovie").Value) = Convert.ToInt64(item.DataRow.Item("idMovie")) Then Return
+        If MessageBox.Show(String.Format(Master.eLang.GetString(99999, "Ember does not know yet which movie ""{0}"" is, so it cannot look for images.{1}{1}Do you want to scrape the movie now? You can choose the title, and the images come with it."),
+                                         Scraper_GetName(item.DataRow, Enums.ContentType.Movie), Environment.NewLine),
+                           Master.eLang.GetString(99999, "Movie Not Identified Yet"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) = DialogResult.Yes Then
+            cmnuMovieScrape.PerformClick()
+        End If
+    End Sub
+
     Private Sub ScrapeMovieArtwork(ByVal item As ScrapeItem, ByVal e As System.ComponentModel.DoWorkEventArgs)
         Dim movie = Master.DB.Load_Movie(Convert.ToInt64(item.DataRow.Item("idMovie")))
         If movie Is Nothing OrElse movie.Movie Is Nothing Then Return
         If Not movie.Movie.UniqueIDs.IMDbIdSpecified AndAlso Not movie.Movie.UniqueIDs.TMDbIdSpecified Then
-            MessageBox.Show("This movie has no IMDb or TMDb ID. Run (Re)Scrape Movie to identify it first.", "Movie artwork", MessageBoxButtons.OK, MessageBoxIcon.Information)
+            _artworkWithoutID = item
             Return
         End If
 
@@ -16942,6 +16998,9 @@ Public Class frmMain
             pnlCancel.Visible = False
             SetControlsEnabled(True)
             Scraper_ShowReport(e, False)
+            Dim withoutID = _artworkWithoutID
+            _artworkWithoutID = Nothing
+            If withoutID.DataRow IsNot Nothing Then BeginInvoke(Sub() AskToIdentifyMovie(withoutID))
         End Try
     End Sub
 

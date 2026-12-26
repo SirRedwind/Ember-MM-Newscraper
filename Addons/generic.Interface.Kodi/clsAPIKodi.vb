@@ -1340,6 +1340,13 @@ Namespace Kodi
                 SyncLock _unreachable
                     _unreachable(address) = Date.UtcNow
                 End SyncLock
+                If _automatic Then
+                    'a Kodi that is switched off is normal, not an error
+                    Dim notice = String.Format(Master.eLang.GetString(99999, "The Kodi ""{0}"" did not answer, so it was not updated. It is probably switched off. Your changes are saved in Ember."), _currenthost.Label)
+                    logger.Warn(ex, notice)
+                    Notifications.NewNotification(Notifications.Type.Warning, Master.eLang.GetString(1422, "Kodi Interface"), notice)
+                    Return False
+                End If
                 Dim text = String.Format(Master.eLang.GetString(99999, "The Kodi ""{0}"" did not answer. It may be switched off. Your changes are saved in Ember."), _currenthost.Label)
                 logger.Error(ex, text)
                 Notifications.NewNotification(Notifications.Type.Error, Master.eLang.GetString(1422, "Kodi Interface"), text)

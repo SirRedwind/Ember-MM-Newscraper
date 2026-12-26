@@ -567,6 +567,8 @@ Public Class Theming
             frmMain.pnlPosterTop.BackColor = .ImageName.BackColor
             SetControlSettings_ImagePanel(frmMain.lblPosterTitle, .ImageName)
             SetControlSettings_ImagePanel(frmMain.lblPosterSize, .ImageSize)
+            'Progress of a scrape
+            frmMain.CancelPanel_ApplyTheme(_theme.ImagePanel)
             'ContentType specific settings
             SetImagePanelSettings(contentType)
         End With
