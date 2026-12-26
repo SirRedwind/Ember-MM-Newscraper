@@ -4,7 +4,7 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
-## Missed changes of a Kodi that was switched off (1.15.0, 2026-12-26, awaiting acceptance)
+## Missed changes of a Kodi that was switched off (1.15.0, 2026-12-26, accepted 2026-12-26)
 
 - A change that a Kodi with automatic updates cannot get is noted in the profile (`Interface.Kodi.Missed.xml`, one entry for each Kodi and item). While the list is not empty, Ember looks once a minute, and shortly after its start, whether that Kodi answers again and is not scanning. The list survives a restart of Ember.
 - The current details are loaded from the database when they are sent, not those of the moment of the change. Several changes of an item are sent once. An item that is no longer in Ember is skipped.
