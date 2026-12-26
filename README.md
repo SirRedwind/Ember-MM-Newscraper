@@ -4,7 +4,7 @@
 
 ## Download Ember Media Manager
 
-**[Download the Windows x64 or x86 portable pre-release](https://github.com/SirRedwind/Ember-MM-Newscraper/releases/tag/v1.14.5-sirredwind.1)** — version 1.14.5, requiring .NET Framework 4.8. The release page includes a separate application ZIP and SHA-256 checksum for each architecture, release notes and corresponding source information. See [all releases](https://github.com/SirRedwind/Ember-MM-Newscraper/releases) for the release history and [GitHub Discussions](https://github.com/SirRedwind/Ember-MM-Newscraper/discussions) for development updates and user feedback.
+**[Download the Windows x64 or x86 portable pre-release](https://github.com/SirRedwind/Ember-MM-Newscraper/releases/tag/v1.14.9-sirredwind.1)** — version 1.14.9, requiring .NET Framework 4.8. The release page includes a separate application ZIP and SHA-256 checksum for each architecture, release notes and corresponding source information. See [all releases](https://github.com/SirRedwind/Ember-MM-Newscraper/releases) for the release history and [GitHub Discussions](https://github.com/SirRedwind/Ember-MM-Newscraper/discussions) for development updates and user feedback.
 
 ## About this project
 
@@ -28,7 +28,7 @@ This is an independent maintenance effort, not an official release from the orig
 
 ## Current development status
 
-The current development line is **1.14.5**, built for Windows x64 and x86 using .NET Framework 4.8. Work is maintained on the `fernando-development` branch of this fork. The new x64 build has been tested side by side with the earlier x86 installation, including real library use.
+The current development line is **1.14.9**, built for Windows x64 and x86 using .NET Framework 4.8. Work is maintained on the `fernando-development` branch of this fork. The new x64 build has been tested side by side with the earlier x86 installation, including real library use.
 
 Recent local improvements include:
 
@@ -43,7 +43,7 @@ Recent local improvements include:
 
 The development history includes recovery checkpoints for scraper reliability, automatic parallel metadata retrieval, intelligent text merging, artwork handling, library scanning and database cleanup. Checkpoint 56 (`fernando-1.11.2-x86-release-dependencies`) preserves the production-accepted public pre-release, with updated FFmpeg, retired obsolete dependencies and verified third-party notices.
 
-The latest development checkpoint, `fernando-1.14.5-x64-search-posters`, repairs the Kodi Interface for Kodi 22 and several Kodis, keeps episodes that share one video, scans disc and season folders completely, and finds TVDB shows that were left out of the search. It was accepted on x64 and fixture-tested on both architectures. The published 1.14.5 portable builds contain it.
+The latest development checkpoint, `fernando-1.14.9-x64-progress-box`, loads the modules of a downloaded copy, shows a message for everything that is skipped or fails, stops a scrape at once and starts and saves faster. It was accepted on x64 and fixture-tested on both architectures. The published 1.14.9 portable builds contain it.
 
 See the [development changelog](docs/FERNANDO-DEVELOPMENT-CHANGELOG.md) for changes and validation evidence, and the [development roadmap](docs/DEVELOPMENT-ROADMAP.md) for planned work and known limitations.
 
