@@ -4,6 +4,17 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Missed changes of a Kodi that was switched off (1.15.0, 2026-12-26, awaiting acceptance)
+
+- A change that a Kodi with automatic updates cannot get is noted in the profile (`Interface.Kodi.Missed.xml`, one entry for each Kodi and item). While the list is not empty, Ember looks once a minute, and shortly after its start, whether that Kodi answers again and is not scanning. The list survives a restart of Ember.
+- The current details are loaded from the database when they are sent, not those of the moment of the change. Several changes of an item are sent once. An item that is no longer in Ember is skipped.
+- Removals are noted only if *Also remove from Kodi* is enabled. An item that was added to Ember again in the meantime is not removed from Kodi.
+- If a Kodi is closed during an update, the item is noted too. It used to be listed as failed.
+- Changes of the user go first. Closing Ember and opening its settings do not wait for missed changes, the rest is sent later. An item on a drive that is not connected stays in the list.
+- The notice about a Kodi that does not answer appears once until it has been running again. Before, it could appear every minute while saving.
+- Deleting a Kodi from the settings, or switching off its automatic updates, clears its list.
+- KodiInterface covers this with a Kodi that closes after a given number of answers.
+
 ## Progress box and clearer messages (1.14.9, 2026-12-26, accepted 2026-12-26)
 
 - The progress box of a scrape is built like the image boxes beside it (title bar, content, line at the bottom) and uses the colors of the selected theme. It was a plain blue block. The title of the movie is always shown; *Change Movie Artwork* left it empty.

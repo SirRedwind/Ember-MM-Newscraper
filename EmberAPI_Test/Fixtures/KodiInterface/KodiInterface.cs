@@ -49,7 +49,7 @@ static class KodiInterface
         public JObject MovieArt = new JObject();
         public JObject ShowArt = new JObject();
         public bool Scanning;
-        public int FailingEpisode, Delay;
+        public int FailingEpisode, Delay, ClosesAfter = -1; // number of answers until this Kodi is closed
 
         public FakeKodi()
         {
@@ -68,6 +68,8 @@ static class KodiInterface
                     var context = server.GetContext();
                     JObject request;
                     using (var reader = new StreamReader(context.Request.InputStream, Encoding.UTF8)) request = JObject.Parse(reader.ReadToEnd());
+                    if (ClosesAfter == 0) { context.Response.Abort(); continue; }
+                    if (ClosesAfter > 0) ClosesAfter--;
                     lock (Requests) Requests.Add(request);
                     if (Delay > 0) Thread.Sleep(Delay);
                     var result = Answer((string)request["method"], request["params"] as JObject ?? new JObject());
@@ -360,6 +362,127 @@ static class KodiInterface
         ModulesManager.Instance.externalGenericModules.Clear();
     }
 
+    // A Kodi that was switched off gets the changes when it is running again, also after a restart of Ember.
+    static void CatchUp(FakeKodi first, FakeKodi second, object firstHost, object secondHost)
+    {
+        first.Clear(); second.Clear(); first.FailingEpisode = 0;
+        string file = Path.Combine(Master.SettingsPath, "Interface.Kodi.Missed.xml");
+        Check(!File.Exists(file), "nothing has been missed yet");
+        var messages = new List<string>();
+        Notifications.ShowNotification += (timeout, title, message, icon) => { lock (messages) messages.Add(message); };
+        Master.eSettings.GeneralNotificationWarning = true;
+        Func<string> all = () => { lock (messages) return string.Join("; ", messages); };
+        var info = tModule.GetMethod("RunGeneric");
+        object instance = null;
+        Action start = () =>
+        {
+            instance = Activator.CreateInstance(tModule);
+            var settings = tModule.GetField("_SpecialSettings", Any).GetValue(instance);
+            var hosts = (IList)settings.GetType().GetProperty("Hosts").GetValue(settings);
+            hosts.Add(firstHost); hosts.Add(secondHost);
+        };
+        Func<bool> done = () => (bool)tModule.GetField("TasksDone", Any).GetValue(instance);
+        Action wait = () => { var clock = Stopwatch.StartNew(); while (!done() && clock.ElapsedMilliseconds < 20000) { Application.DoEvents(); Thread.Sleep(5); } Check(done(), "tasks finished"); };
+        Action look = () => { Check(Task.Run(() => (Task)tModule.GetMethod("CatchUp", Any).Invoke(instance, null)).Wait(15000), "looked for the Kodi"); wait(); }; // like the timer, on a thread of its own
+        Func<int> missed = () => ((IList)tModule.GetField("_missed", Any).FieldType.GetMethod("ToList", Any).Invoke(tModule.GetField("_missed", Any).GetValue(instance), null)).Count;
+        Action<Enums.ModuleEventType, Database.DBElement> send = (type, element) => { info.Invoke(instance, new object[] { type, null, null, element }); };
+        Func<string, Database.DBElement> newMovie = name =>
+        {
+            var movie = Movie(); movie.Filename = Touch(root + @"\Movies\Action\" + name + "\\" + name + ".mkv"); movie.NfoPath = Touch(root + @"\Movies\Action\" + name + "\\" + name + ".nfo"); movie.Movie.Title = name;
+            return Master.DB.Save_Movie(movie, false, false, false, false, false);
+        };
+
+        start();
+        var a = newMovie("Alpha"); var b = newMovie("Beta");
+        Check(a.ID > 0 && b.ID > 0, "movies are in the database");
+        first.ClosesAfter = 0;
+        for (int i = 0; i < 3; i++) { send(Enums.ModuleEventType.Sync_Movie, a); send(Enums.ModuleEventType.Sync_Movie, b); wait(); }
+        Check(second.Count("SetMovieDetails") == 6, "the other Kodi gets everything at once: " + second.Count("SetMovieDetails"));
+        Check(missed() == 2 && File.Exists(file), "each movie is noted once: " + missed());
+        Check(messages.Count(m => m.Contains("did not answer")) == 1 && !all().Contains("failed"), "one notice, no error: " + all());
+        Check(!File.ReadAllText(file).ToLower().Contains("password"), "no password in the list");
+
+        lock (messages) messages.Clear(); second.Clear();
+        look();
+        Check(missed() == 2 && messages.Count == 0, "still switched off: waits quietly, " + missed() + " " + all());
+
+        // changed again without a Kodi, then Ember is started again
+        a.Movie.Title = "Alpha new"; Master.DB.Save_Movie(a, false, false, false, false, false);
+        start();
+        first.ClosesAfter = -1; first.Scanning = true;
+        look();
+        Check(first.Count("SetMovieDetails") == 0 && missed() == 2, "waits while Kodi scans its library");
+        first.Scanning = false; first.Clear();
+        look();
+        var titles = new List<string>(); lock (first.Requests) titles.AddRange(first.Requests.Where(q => (string)q["method"] == "VideoLibrary.SetMovieDetails").Select(q => (string)q["params"]["title"]));
+        Check(titles.OrderBy(t => t).SequenceEqual(new[] { "Alpha new", "Beta" }), "the current details are sent, each movie once: " + string.Join(",", titles));
+        Check(second.Count("") == 0, "the Kodi that missed nothing is left alone");
+        Check(first.Count("VideoLibrary.Scan") == 1, "the home screen is reloaded once: " + first.Count("VideoLibrary.Scan"));
+        Check(missed() == 0 && !File.Exists(file), "the list is empty and its file is gone");
+        Check(messages.Count == 1 && messages[0] == "The Kodi \"One\" is running again. The 2 changes it missed were sent.", "one message: " + all());
+
+        // a Kodi that is closed during an update
+        lock (messages) messages.Clear(); first.Clear();
+        first.ClosesAfter = 4;
+        send(Enums.ModuleEventType.Sync_Movie, a); wait();
+        Check(missed() == 1 && !all().Contains("Failed"), "closed halfway: sent later, no failure: " + missed() + " " + all());
+        first.ClosesAfter = -1; first.Clear(); look();
+        Check(missed() == 0 && first.Count("SetMovieDetails") == 1 && all().Contains("The change it missed was sent: Alpha new"), "sent after that: " + all());
+
+        // closed again while the missed changes are being sent
+        first.ClosesAfter = 0;
+        foreach (string name in new[] { "C1", "C2", "C3", "C4" }) send(Enums.ModuleEventType.Sync_Movie, newMovie(name));
+        wait(); Check(missed() == 4, "four missed: " + missed());
+        first.Clear(); first.ClosesAfter = 14; look();
+        int sent = first.Count("SetMovieDetails");
+        Check(sent > 0 && sent < 4 && missed() >= 4 - sent && missed() < 4, "the rest stays in the list: " + sent + " sent, " + missed() + " left");
+        int left = missed();
+        first.ClosesAfter = -1; first.Clear(); look();
+        Check(missed() == 0 && first.Count("SetMovieDetails") == left, "and is sent the next time: " + first.Count("SetMovieDetails"));
+
+        // removed items
+        var removedEverywhere = newMovie("Gone"); var addedAgain = newMovie("Again"); var untouched = newMovie("Unwanted");
+        first.ClosesAfter = 0; first.Clear();
+        send(Enums.ModuleEventType.Remove_Movie, untouched); wait();
+        Check(missed() == 0, "a removal that Kodi would not get is not noted");
+        Set(firstHost, "RemoveItems", true);
+        send(Enums.ModuleEventType.Sync_Movie, removedEverywhere); send(Enums.ModuleEventType.Remove_Movie, removedEverywhere); send(Enums.ModuleEventType.Remove_Movie, addedAgain); send(Enums.ModuleEventType.Sync_Movie, b); wait();
+        Check(missed() == 3, "the removal replaces the change of the same movie: " + missed());
+        foreach (long id in new[] { removedEverywhere.ID, addedAgain.ID, b.ID }) using (var command = Master.DB.MyVideosDBConn.CreateCommand()) { command.CommandText = "DELETE FROM movie WHERE idMovie=" + id; command.ExecuteNonQuery(); }
+        newMovie("Again");
+        start(); first.ClosesAfter = -1; look();
+        Check(first.Count("RemoveMovie") == 1 && first.Count("SetMovieDetails") == 0 && missed() == 0, "only what is really gone is removed: " + first.Count("RemoveMovie") + ", " + first.Count("SetMovieDetails") + ", " + missed());
+        Set(firstHost, "RemoveItems", false);
+
+        // a show with its episodes, followed by a change of the show alone; the Kodi has another name now
+        var show = Show(); show.NfoPath = Touch(show.NfoPath);
+        for (int i = 5; i <= 6; i++) show.Episodes.Add(new Database.DBElement(Enums.ContentType.TVEpisode) { ShowPath = show.ShowPath, Source = show.Source, IsOnline = true, ImagesContainer = new ImagesContainer(), Filename = Touch(root + @"\TV\Show\S01E0" + i + ".mkv"), NfoPath = Touch(root + @"\TV\Show\S01E0" + i + ".nfo"), TVEpisode = new EpisodeDetails { Title = "Episode " + i, Season = 1, Episode = i } });
+        using (var command = Master.DB.MyVideosDBConn.CreateCommand()) { command.CommandText = "DELETE FROM episode; DELETE FROM seasons; DELETE FROM tvshow;"; command.ExecuteNonQuery(); }
+        Master.DB.Save_TVShow(ref show, false, false, false, false);
+        foreach (var episode in show.Episodes) episode.ShowID = show.ID;
+        Master.DB.Save_TVShow(ref show, false, false, false, true);
+        Check(Master.DB.Load_TVShow(show.ID, true, true).Episodes.Count == 2, "the episodes are in the database");
+        first.ClosesAfter = 0; send(Enums.ModuleEventType.Sync_TVShow, show); send(Enums.ModuleEventType.Sync_TVShow, Master.DB.Load_TVShow(show.ID, false, false)); wait();
+        Check(missed() == 1, "one entry for the show: " + missed());
+        Set(firstHost, "Label", "Living room"); first.ClosesAfter = -1; first.Clear(); lock (messages) messages.Clear(); look();
+        Check(first.Count("SetTVShowDetails") == 1 && first.Count("SetEpisodeDetails") == 2 && missed() == 0, "the show is sent with its episodes: " + first.Count("SetTVShowDetails") + ", " + first.Count("SetEpisodeDetails") + ", " + missed());
+        Check(all().Contains("\"Living room\" is running again"), "its new name is used: " + all());
+
+        // closing Ember or opening its settings does not wait for missed changes
+        first.ClosesAfter = 0; send(Enums.ModuleEventType.Sync_Movie, a); wait();
+        first.ClosesAfter = -1; first.Delay = 100; first.Clear();
+        var running = Task.Run(() => (Task)tModule.GetMethod("CatchUp", Any).Invoke(instance, null));
+        bool wasRunning = false, busy = false;
+        for (var clock = Stopwatch.StartNew(); clock.ElapsedMilliseconds < 20000 && !(running.IsCompleted && done()); Thread.Sleep(5)) { Application.DoEvents(); if (!done()) { wasRunning = true; busy |= (bool)tModule.GetProperty("IsBusy").GetValue(instance); } }
+        first.Delay = 0;
+        Check(wasRunning && !busy && first.Count("SetMovieDetails") == 1, "sending missed changes does not make Ember wait: " + wasRunning + " " + busy);
+
+        // a damaged list
+        File.WriteAllText(file, "<broken"); start();
+        Check(missed() == 0 && File.Exists(file + ".bad"), "a damaged list does no harm");
+        File.Delete(file); Set(firstHost, "Label", "One");
+    }
+
     static void Settings(FakeKodi kodi, bool shot)
     {
         foreach (string name in new[] { "Alpha", "Beta", "Gamma" }) { Directory.CreateDirectory(root + @"\A\Movies\Classics\" + name); Directory.CreateDirectory(root + @"\B\Movies\Kids TV\" + name + " Kids"); }
@@ -445,6 +568,7 @@ static class KodiInterface
         Step("Updates"); Updates(first, firstHost);
         Step("TwoKodis"); TwoKodis(first, second, firstHost, secondHost);
         Step("Messages"); Messages(first, firstHost, args.Contains("--shot"));
+        Step("CatchUp"); CatchUp(first, second, firstHost, secondHost);
         Step("Settings"); Settings(first, args.Contains("--shot"));
         Master.DB.Close_MyVideos();
     }

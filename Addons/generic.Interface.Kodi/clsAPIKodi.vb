@@ -46,6 +46,8 @@ Namespace Kodi
         Private Shared ReadOnly _unreachable As New Dictionary(Of String, Date)
         'hosts whose home screen still shows the old details
         Private Shared ReadOnly _changedHosts As New Dictionary(Of String, Host)
+        'hosts the user has already been told about
+        Private Shared ReadOnly _announced As New HashSet(Of String)
         Private Const PingTimeout As Integer = 6000
         Private Const RetryAfterSeconds As Integer = 60
         'Private NotificationsEnabled As Boolean
@@ -1312,6 +1314,42 @@ Namespace Kodi
             Next
         End Function
 
+        Private Async Function Ping() As Task
+            Dim answer = _kodi.JSONRPC.Ping
+            If Await Task.WhenAny(answer, Task.Delay(PingTimeout)).ConfigureAwait(False) IsNot answer Then
+                'the late answer is not needed, but its error has to be observed
+                Dim ignored = answer.ContinueWith(Sub(f) logger.Trace(f.Exception, "Late answer"), TaskContinuationOptions.OnlyOnFaulted)
+                Throw New TimeoutException(String.Format("No answer within {0} ms", PingTimeout))
+            End If
+            Await answer.ConfigureAwait(False)
+        End Function
+        ''' <summary>
+        ''' Looks quietly if a Kodi is running again. A Kodi that is scanning its library is busy enough.
+        ''' </summary>
+        Friend Shared Async Function IsBack(ByVal host As KodiInterface.Host) As Task(Of Boolean)
+            Dim api As New APIKodi(host, True)
+            Try
+                Await api.Ping().ConfigureAwait(False)
+                If Await api.IsScanningVideo.ConfigureAwait(False) Then Return False
+            Catch ex As Exception
+                logger.Trace(String.Format("[APIKodi] [{0}] IsBack | Not yet: {1}", host.Label, ex.Message))
+                Return False
+            End Try
+            Dim address = String.Concat(host.Address, ":", host.Port)
+            SyncLock _unreachable
+                _unreachable.Remove(address)
+                _announced.Remove(address)
+            End SyncLock
+            Return True
+        End Function
+        ''' <summary>
+        ''' True if the Kodi answers and does not have this item
+        ''' </summary>
+        Friend Shared Async Function IsMissing(ByVal host As KodiInterface.Host, ByVal tDBElement As Database.DBElement) As Task(Of Boolean)
+            Dim api As New APIKodi(host, True)
+            Return Await api.GetMediaID(tDBElement).ConfigureAwait(False) = -1 AndAlso Await api.GetConnectionToHost.ConfigureAwait(False)
+        End Function
+
         Public Async Function GetConnectionToHost() As Task(Of Boolean)
             Dim address = String.Concat(_currenthost.Address, ":", _currenthost.Port)
             If _automatic Then
@@ -1324,27 +1362,25 @@ Namespace Kodi
                 End SyncLock
             End If
             Try
-                Dim ping = _kodi.JSONRPC.Ping
-                If Await Task.WhenAny(ping, Task.Delay(PingTimeout)).ConfigureAwait(False) IsNot ping Then
-                    'the late answer is not needed, but its error has to be observed
-                    Dim ignored = ping.ContinueWith(Sub(f) logger.Trace(f.Exception, "Late answer"), TaskContinuationOptions.OnlyOnFaulted)
-                    Throw New TimeoutException(String.Format("No answer within {0} ms", PingTimeout))
-                End If
-                Await ping.ConfigureAwait(False)
+                Await Ping().ConfigureAwait(False)
                 _currenthost.APIVersionInfo = Await GetHostJSONVersion().ConfigureAwait(False)
                 SyncLock _unreachable
                     _unreachable.Remove(address)
+                    _announced.Remove(address)
                 End SyncLock
                 Return True
             Catch ex As Exception
+                Dim isNew As Boolean
                 SyncLock _unreachable
                     _unreachable(address) = Date.UtcNow
+                    isNew = _announced.Add(address)
                 End SyncLock
                 If _automatic Then
                     'a Kodi that is switched off is normal, not an error
-                    Dim notice = String.Format(Master.eLang.GetString(99999, "The Kodi ""{0}"" did not answer, so it was not updated. It is probably switched off. Your changes are saved in Ember."), _currenthost.Label)
+                    Dim notice = String.Format(Master.eLang.GetString(99999, "The Kodi ""{0}"" did not answer. It is probably switched off. Ember sends the changes when it is running again."), _currenthost.Label)
                     logger.Warn(ex, notice)
-                    Notifications.NewNotification(Notifications.Type.Warning, Master.eLang.GetString(1422, "Kodi Interface"), notice)
+                    'once is enough, until it has been running again
+                    If isNew Then Notifications.NewNotification(Notifications.Type.Warning, Master.eLang.GetString(1422, "Kodi Interface"), notice)
                     Return False
                 End If
                 Dim text = String.Format(Master.eLang.GetString(99999, "The Kodi ""{0}"" did not answer. It may be switched off. Your changes are saved in Ember."), _currenthost.Label)
