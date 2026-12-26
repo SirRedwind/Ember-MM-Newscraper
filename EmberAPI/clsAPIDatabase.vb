@@ -171,7 +171,7 @@ Public Class Database
     Private Function Add_Country(ByVal strCountry As String) As Long
         If String.IsNullOrEmpty(strCountry) Then Return -1
         Dim ID As Long = Add_ToTable("country", "idCountry", "strCountry", strCountry)
-        LoadAll_Countries()
+        If Not APIXML.CountryMapping.Mappings.Any(Function(f) f.Input = strCountry) Then LoadAll_Countries()
         Return ID
     End Function
 
@@ -202,7 +202,7 @@ Public Class Database
     Private Function Add_Genre(ByVal genre As String) As Long
         If String.IsNullOrEmpty(genre) Then Return -1
         Dim ID As Long = Add_ToTable("genre", "idGenre", "strGenre", genre)
-        LoadAll_Genres()
+        If Not APIXML.GenreMapping.Mappings.Any(Function(f) f.SearchString = genre) Then LoadAll_Genres()
         Return ID
     End Function
 
@@ -336,7 +336,7 @@ Public Class Database
     Private Function Add_Studio(ByVal strStudio As String) As Long
         If String.IsNullOrEmpty(strStudio) Then Return -1
         Dim ID As Long = Add_ToTable("studio", "idStudio", "strStudio", strStudio)
-        LoadAll_Studios()
+        If Not APIXML.StudioMapping.Mappings.Any(Function(f) f.Input = strStudio) Then LoadAll_Studios()
         Return ID
     End Function
 
@@ -3521,6 +3521,7 @@ Public Class Database
 
     Public Function Save_Movie(ByVal dbElement As DBElement, ByVal batchMode As Boolean, ByVal toNfo As Boolean, ByVal toDisk As Boolean, ByVal doSync As Boolean, ByVal forceFileCleanup As Boolean) As DBElement
         If dbElement.Movie Is Nothing Then Return dbElement
+        If toDisk Then ArtworkDownloads.Prepare(dbElement, False, Nothing)
 
         Dim sqlTransaction As SQLiteTransaction = Nothing
         If Not batchMode Then sqlTransaction = _myvideosDBConn.BeginTransaction()
@@ -4080,6 +4081,7 @@ Public Class Database
     Public Function Save_MovieSet(ByVal dbElement As DBElement, ByVal batchMode As Boolean, ByVal toNfo As Boolean, ByVal toDisk As Boolean, ByVal doSync As Boolean, ByVal updateMovies As Boolean,
                                   Optional ByVal progress As Action(Of Integer, Integer) = Nothing) As DBElement
         If dbElement.MovieSet Is Nothing Then Return dbElement
+        If toDisk Then ArtworkDownloads.Prepare(dbElement, False, Nothing)
 
         'a failed save is rolled back, otherwise everything saved later would be lost with it
         Using sqlTransaction As SQLiteTransaction = If(batchMode, Nothing, _myvideosDBConn.BeginTransaction())
@@ -4257,6 +4259,7 @@ Public Class Database
     Private Function Save_TVEpisode(dbElement As DBElement, batchMode As Boolean, toNfo As Boolean, toDisk As Boolean,
                                     doSeasonCheck As Boolean, doSync As Boolean, forceIsNewFlag As Boolean, timings As EpisodeSaveTimings) As DBElement
         If dbElement.TVEpisode Is Nothing Then Return dbElement
+        If toDisk Then ArtworkDownloads.Prepare(dbElement, False, Nothing)
 
         Dim sqlTransaction As SQLiteTransaction = Nothing
         If Not batchMode Then sqlTransaction = _myvideosDBConn.BeginTransaction()
@@ -4726,6 +4729,7 @@ Public Class Database
     ''' <remarks>Note that this stores the season information, not the individual episodes within that season</remarks>
     Public Function Save_TVSeason(ByRef dbElement As DBElement, ByVal batchMode As Boolean, ByVal toDisk As Boolean, ByVal doSync As Boolean) As DBElement
         If dbElement.TVSeason Is Nothing Then Return dbElement
+        If toDisk Then ArtworkDownloads.Prepare(dbElement, False, Nothing)
 
         SyncLock TVSaveLock
             Using sqlTransaction As SQLiteTransaction = If(batchMode, Nothing, _myvideosDBConn.BeginTransaction())
@@ -4900,6 +4904,7 @@ Public Class Database
 
     Public Function Save_TVShow(ByRef dbElement As DBElement, ByVal batchMode As Boolean, ByVal toNfo As Boolean, ByVal toDisk As Boolean, ByVal withEpisodes As Boolean, progress As Action(Of Integer, Integer)) As DBElement
         If dbElement.TVShow Is Nothing Then Return dbElement
+        If toDisk Then ArtworkDownloads.Prepare(dbElement, withEpisodes, Nothing)
 
         Dim completed As Integer = 0
         Dim total As Integer = 2

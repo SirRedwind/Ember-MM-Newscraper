@@ -143,8 +143,11 @@ Namespace TVDBs
             Return Nothing
         End Function
 
+        ''' <summary>The search and the requests stop waiting when it returns True</summary>
+        Friend Property CancellationPending As Func(Of Boolean)
+
         Private Function SearchTVShowByName(ByVal sShow As String) As SearchResults
-            Return TvShowSearch.Find(sShow, _SpecialSettings.Language, AddressOf GetTVDBbyIMDB)
+            Return CancellableWait.Run(Function() TvShowSearch.Find(sShow, _SpecialSettings.Language, AddressOf GetTVDBbyIMDB), CancellationPending)
         End Function
         Private Function GetFullSeriesById(ByVal tvdbID As Integer, Optional overwriteLanguage As String = "", Optional token As CancellationToken = Nothing) As Task(Of TVDBSeriesArchive)
             Dim language = If(String.IsNullOrEmpty(overwriteLanguage), _SpecialSettings.Language, overwriteLanguage)
@@ -173,7 +176,8 @@ Namespace TVDBs
             End If
 
             If intTvdbId = -1 Then Return Nothing
-            Return GetTVShowInfoById(intTvdbId, ScrapeModifiers, FilteredOptions, GetPoster, CancellationToken.None, verifyId:=False).GetAwaiter().GetResult()
+            Dim showId = intTvdbId
+            Return CancellableWait.Run(Function() GetTVShowInfoById(showId, ScrapeModifiers, FilteredOptions, GetPoster, CancellationToken.None, verifyId:=False).GetAwaiter().GetResult(), CancellationPending)
         End Function
 
         Friend Function GetConfirmedShowInfo(tvdbId As Integer, modifiers As Structures.ScrapeModifiers,
@@ -357,7 +361,8 @@ Namespace TVDBs
         End Function
 
         Public Function GetTVEpisodeInfo(ByVal tvdbID As Integer, ByVal SeasonNumber As Integer, ByVal EpisodeNumber As Integer, ByVal tEpisodeOrdering As Enums.EpisodeOrdering, ByRef FilteredOptions As Structures.ScrapeOptions) As MediaContainers.EpisodeDetails
-            Return GetTVEpisodeInfo(tvdbID, SeasonNumber, EpisodeNumber, tEpisodeOrdering, FilteredOptions, CancellationToken.None)
+            Dim options = FilteredOptions
+            Return CancellableWait.Run(Function() GetTVEpisodeInfo(tvdbID, SeasonNumber, EpisodeNumber, tEpisodeOrdering, options, CancellationToken.None), CancellationPending)
         End Function
 
         Friend Function GetTVEpisodeInfo(tvdbID As Integer, SeasonNumber As Integer, EpisodeNumber As Integer,
@@ -402,11 +407,8 @@ Namespace TVDBs
             Dim dAired As New Date
             If Not Date.TryParse(aired, dAired) Then Return Nothing
 
-            Dim APIResult = Task.Run(Function() GetFullSeriesById(tvdbId))
-            If APIResult Is Nothing OrElse APIResult.Result Is Nothing Then
-                Return Nothing
-            End If
-            Dim TVShowInfo = APIResult.Result
+            Dim TVShowInfo = CancellableWait.Run(Function() GetFullSeriesById(tvdbId).Result, CancellationPending)
+            If TVShowInfo Is Nothing Then Return Nothing
 
             Dim episodes = TVShowInfo.Episodes.Where(Function(episode) episode.FirstAired.Date = dAired.Date).Take(2).ToList()
             If episodes.Count <> 1 Then
@@ -594,7 +596,7 @@ Namespace TVDBs
         Public Function GetTVDBbyIMDB(ByVal imdbId As String) As Integer
             Dim Shows As List(Of TVDB.Model.Series)
 
-            Shows = _TVDBApi.GetSeriesByRemoteId(imdbId, String.Empty, _TVDBMirror).Result
+            Shows = CancellableWait.Run(Function() _TVDBApi.GetSeriesByRemoteId(imdbId, String.Empty, _TVDBMirror).Result, CancellationPending)
             If Shows Is Nothing Then
                 Return -1
             End If

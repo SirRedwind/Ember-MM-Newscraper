@@ -176,7 +176,7 @@ Public Class ModulesManager
         BuildVersionList()
     End Sub
 
-    Public Function GetMovieCollectionID(ByVal imdbIdOrTmdbId As String) As Integer
+    Public Function GetMovieCollectionID(ByVal imdbIdOrTmdbId As String, Optional cancellationPending As Func(Of Boolean) = Nothing) As Integer
         Dim TMDbCollectionId As Integer = -1
 
         While Not ModulesLoaded
@@ -186,7 +186,14 @@ Public Class ModulesManager
         If Not String.IsNullOrEmpty(imdbIdOrTmdbId) Then
             Dim ret As Interfaces.ModuleResult
             For Each _externalScraperModuleClass_Data As _externalScraperModuleClass_Data_MovieSet In externalScrapersModules_Data_MovieSet.Where(Function(e) e.ProcessorModule.ModuleName = "TMDB_Data")
-                ret = _externalScraperModuleClass_Data.ProcessorModule.GetTMDbCollectionId(imdbIdOrTmdbId, TMDbCollectionId)
+                Dim provider = _externalScraperModuleClass_Data.ProcessorModule
+                Dim found = CancellableWait.Run(
+                    Function()
+                        Dim collectionId As Integer = -1
+                        Return (Result:=provider.GetTMDbCollectionId(imdbIdOrTmdbId, collectionId), Id:=collectionId)
+                    End Function, cancellationPending)
+                ret = found.Result
+                TMDbCollectionId = found.Id
                 If ret.breakChain Then Exit For
             Next
         End If
@@ -337,6 +344,8 @@ Public Class ModulesManager
             Next
 
             For Each tAssemblyItem As AssemblyListItem In AssemblyList
+                'every module uses the interfaces of EmberAPI, the other files are libraries
+                If Not tAssemblyItem.Assembly.GetReferencedAssemblies().Any(Function(f) f.Name = "EmberAPI") Then Continue For
                 'Loop through each of the assemeblies type
                 For Each fileType As Type In GetLoadableTypes(tAssemblyItem)
                     Try
@@ -1082,7 +1091,7 @@ Public Class ModulesManager
                         End Try
                     End If
 
-                    If ret.Cancelled Then
+                    If ret.Cancelled OrElse If(cancellationPending?.Invoke(), False) Then
                         logger.Trace("[ModulesManager] [ScrapeData_Movie] Cancelled by provider")
                         Return MetadataScrapeOutcome.Cancelled
                     End If
@@ -1229,7 +1238,7 @@ Public Class ModulesManager
     ''' <param name="ScrapeOptions">What kind of data is being requested from the scrape</param>
     ''' <returns><c>True</c> if one of the scrapers was cancelled</returns>
     ''' <remarks>Note that if no movie set scrapers are enabled, a silent warning is generated.</remarks>
-    Public Function ScrapeData_MovieSet(ByRef DBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByVal ScrapeType As Enums.ScrapeType, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal showMessage As Boolean) As Boolean
+    Public Function ScrapeData_MovieSet(ByRef DBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByVal ScrapeType As Enums.ScrapeType, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal showMessage As Boolean, Optional cancellationPending As Func(Of Boolean) = Nothing) As Boolean
         logger.Trace(String.Format("[ModulesManager] [ScrapeData_MovieSet] [Start] {0}", DBElement.MovieSet.Title))
         'If DBMovieSet.IsOnline OrElse FileUtils.Common.CheckOnlineStatus_MovieSet(DBMovieSet, showMessage) Then
         Dim modules As IEnumerable(Of _externalScraperModuleClass_Data_MovieSet) = externalScrapersModules_Data_MovieSet.Where(Function(e) e.ProcessorModule.ScraperEnabled).OrderBy(Function(e) e.ModuleOrder)
@@ -1257,11 +1266,20 @@ Public Class ModulesManager
             logger.Warn("[ModulesManager] [ScrapeData_MovieSet] [Abort] No scrapers enabled")
         Else
             For Each _externalScraperModule As _externalScraperModuleClass_Data_MovieSet In modules
+                If If(cancellationPending?.Invoke(), False) Then Return True
                 logger.Trace(String.Format("[ModulesManager] [ScrapeData_MovieSet] [Using] {0}", _externalScraperModule.ProcessorModule.ModuleName))
                 AddHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_MovieSet
 
-                ret = _externalScraperModule.ProcessorModule.Scraper(oDBMovieSet, ScrapeModifiers, ScrapeType, ScrapeOptions)
+                Dim cancellable = TryCast(_externalScraperModule.ProcessorModule, Interfaces.CancellableMovieSetMetadataProvider)
+                Try
+                    ret = If(cancellable IsNot Nothing AndAlso cancellationPending IsNot Nothing,
+                             cancellable.ScrapeMovieSet(oDBMovieSet, ScrapeModifiers, ScrapeType, ScrapeOptions, cancellationPending),
+                             _externalScraperModule.ProcessorModule.Scraper(oDBMovieSet, ScrapeModifiers, ScrapeType, ScrapeOptions))
+                Finally
+                    RemoveHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_MovieSet
+                End Try
 
+                If If(cancellationPending?.Invoke(), False) Then Return True
                 If ret.Cancelled Then
                     logger.Trace(String.Format("[ModulesManager] [ScrapeData_MovieSet] [Cancelled] [No Scraper Results] {0}", DBElement.MovieSet.Title))
                     Return ret.Cancelled
@@ -1278,7 +1296,6 @@ Public Class ModulesManager
                         oDBMovieSet.MovieSet.Title = ret.Result.Title
                     End If
                 End If
-                RemoveHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_MovieSet
                 If ret.breakChain Then Exit For
             Next
 
@@ -2061,7 +2078,7 @@ Public Class ModulesManager
     ''' <param name="ImagesContainer">Container of images that the scraper should add to</param>
     ''' <returns><c>True</c> if one of the scrapers was cancelled</returns>
     ''' <remarks>Note that if no movie scrapers are enabled, a silent warning is generated.</remarks>
-    Public Function ScrapeImage_MovieSet(ByRef DBElement As Database.DBElement, ByRef ImagesContainer As MediaContainers.SearchResultsContainer, ByVal ScrapeModifiers As Structures.ScrapeModifiers) As Boolean
+    Public Function ScrapeImage_MovieSet(ByRef DBElement As Database.DBElement, ByRef ImagesContainer As MediaContainers.SearchResultsContainer, ByVal ScrapeModifiers As Structures.ScrapeModifiers, Optional cancellationPending As Func(Of Boolean) = Nothing) As Boolean
         logger.Trace(String.Format("[ModulesManager] [ScrapeImage_MovieSet] [Start] {0}", DBElement.MovieSet.Title))
         Dim modules As IEnumerable(Of _externalScraperModuleClass_Image_MovieSet) = externalScrapersModules_Image_MovieSet.Where(Function(e) e.ProcessorModule.ScraperEnabled).OrderBy(Function(e) e.ModuleOrder)
         Dim ret As Interfaces.ModuleResult
@@ -2074,11 +2091,20 @@ Public Class ModulesManager
             logger.Warn("[ModulesManager] [ScrapeImage_MovieSet] [Abort] No scrapers enabled")
         Else
             For Each _externalScraperModule As _externalScraperModuleClass_Image_MovieSet In modules
+                If If(cancellationPending?.Invoke(), False) Then Return True
                 logger.Trace(String.Format("[ModulesManager] [ScrapeImage_MovieSet] [Using] {0}", _externalScraperModule.ProcessorModule.ModuleName))
                 If QueryScraperCapabilities_Image_MovieSet(_externalScraperModule, ScrapeModifiers) Then
                     AddHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_MovieSet
                     Dim aContainer As New MediaContainers.SearchResultsContainer
-                    ret = _externalScraperModule.ProcessorModule.Scraper(DBElement, aContainer, ScrapeModifiers)
+                    Dim cancellable = TryCast(_externalScraperModule.ProcessorModule, Interfaces.CancellableArtworkProvider)
+                    Try
+                        ret = If(cancellable IsNot Nothing AndAlso cancellationPending IsNot Nothing,
+                                 cancellable.ScrapeArtwork(DBElement, aContainer, ScrapeModifiers, cancellationPending),
+                                 _externalScraperModule.ProcessorModule.Scraper(DBElement, aContainer, ScrapeModifiers))
+                    Finally
+                        RemoveHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_MovieSet
+                    End Try
+                    If If(cancellationPending?.Invoke(), False) Then Return True
                     If aContainer IsNot Nothing Then
                         ImagesContainer.MainBanners.AddRange(aContainer.MainBanners)
                         ImagesContainer.MainCharacterArts.AddRange(aContainer.MainCharacterArts)
@@ -2090,7 +2116,6 @@ Public Class ModulesManager
                         ImagesContainer.MainLandscapes.AddRange(aContainer.MainLandscapes)
                         ImagesContainer.MainPosters.AddRange(aContainer.MainPosters)
                     End If
-                    RemoveHandler _externalScraperModule.ProcessorModule.ScraperEvent, AddressOf Handler_ScraperEvent_MovieSet
                     If ret.breakChain Then Exit For
                 End If
             Next
@@ -2357,9 +2382,19 @@ Public Class ModulesManager
                 Dim aList As New List(Of MediaContainers.MediaFile)
                 AddHandler provider.ScraperEvent, AddressOf Handler_ScraperEvent_Movie
                 Try
-                    ret = If(cancellable IsNot Nothing AndAlso cancellationPending IsNot Nothing,
-                             cancellable.ScrapeMovieTrailers(DBElement, Type, aList, cancellationPending),
-                             provider.Scraper(DBElement, Type, aList))
+                    If cancellable IsNot Nothing AndAlso cancellationPending IsNot Nothing Then
+                        ret = cancellable.ScrapeMovieTrailers(DBElement, Type, aList, cancellationPending)
+                    Else
+                        'these providers fill their own list and only read the movie
+                        Dim movie = DBElement
+                        Dim found = CancellableWait.Run(
+                            Function()
+                                Dim list As New List(Of MediaContainers.MediaFile)
+                                Return (Result:=provider.Scraper(movie, Type, list), List:=list)
+                            End Function, cancellationPending)
+                        ret = found.Result
+                        aList = found.List
+                    End If
                 Catch ex As OperationCanceledException When If(cancellationPending?.Invoke(), False)
                     Return True
                 Finally

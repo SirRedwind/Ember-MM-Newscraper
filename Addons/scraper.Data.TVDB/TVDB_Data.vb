@@ -25,6 +25,7 @@ Imports System.Threading.Tasks
 
 Public Class TVDB_Data
     Implements Interfaces.ScraperModule_Data_TV
+    Implements Interfaces.CancellableTVMetadataProvider
     Implements Interfaces.TVShowMetadataByConfirmedId
     Implements Interfaces.TVShowEpisodeCatalogByConfirmedId
     Implements Interfaces.TVEpisodeMetadataByConfirmedId
@@ -307,6 +308,20 @@ Public Class TVDB_Data
     End Function
 
     Function Scraper_TV(ByRef oDBTV As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByRef ScrapeType As Enums.ScrapeType, ByRef ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_TVShow Implements Interfaces.ScraperModule_Data_TV.Scraper_TVShow
+        Return ScrapeTVShow(oDBTV, ScrapeModifiers, ScrapeType, ScrapeOptions, Nothing)
+    End Function
+
+    Private Function ScrapeTVShow(ByRef oDBTV As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByRef ScrapeType As Enums.ScrapeType, ByRef ScrapeOptions As Structures.ScrapeOptions,
+                                  cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_TVShow Implements Interfaces.CancellableTVMetadataProvider.ScrapeTVShow
+        Try
+            Return GetTVShow(oDBTV, ScrapeModifiers, ScrapeType, ScrapeOptions, cancellationPending)
+        Catch ex As OperationCanceledException When If(cancellationPending?.Invoke(), False)
+            Return New Interfaces.ModuleResult_Data_TVShow With {.Cancelled = True}
+        End Try
+    End Function
+
+    Private Function GetTVShow(ByRef oDBTV As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByRef ScrapeType As Enums.ScrapeType, ByRef ScrapeOptions As Structures.ScrapeOptions,
+                               cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_TVShow
         logger.Trace("[TVDB_Data] [Scraper_TV] [Start]")
 
         LoadSettings()
@@ -317,7 +332,7 @@ Public Class TVDB_Data
         Settings.Language = oDBTV.Language_Main
 
         Dim nTVShow As MediaContainers.TVShow = Nothing
-        Dim _scraper As New TVDBs.Scraper(Settings)
+        Dim _scraper As New TVDBs.Scraper(Settings) With {.CancellationPending = cancellationPending}
         Dim FilteredOptions As Structures.ScrapeOptions = Functions.ScrapeOptionsAndAlso(ScrapeOptions, ConfigScrapeOptions)
 
         If Not ScrapeModifiers.DoSearch AndAlso
@@ -419,6 +434,20 @@ Public Class TVDB_Data
     End Function
 
     Public Function Scraper_TVEpisode(ByRef oDBTVEpisode As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_TVEpisode Implements Interfaces.ScraperModule_Data_TV.Scraper_TVEpisode
+        Return ScrapeTVEpisode(oDBTVEpisode, ScrapeOptions, Nothing)
+    End Function
+
+    Private Function ScrapeTVEpisode(ByRef oDBTVEpisode As Database.DBElement, ScrapeOptions As Structures.ScrapeOptions,
+                                     cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_TVEpisode Implements Interfaces.CancellableTVMetadataProvider.ScrapeTVEpisode
+        Try
+            Return GetTVEpisode(oDBTVEpisode, ScrapeOptions, cancellationPending)
+        Catch ex As OperationCanceledException When If(cancellationPending?.Invoke(), False)
+            Return New Interfaces.ModuleResult_Data_TVEpisode With {.Cancelled = True}
+        End Try
+    End Function
+
+    Private Function GetTVEpisode(oDBTVEpisode As Database.DBElement, ScrapeOptions As Structures.ScrapeOptions,
+                                  cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_TVEpisode
         logger.Trace("[TVDB_Data] [Scraper_TVEpisode] [Start]")
 
         LoadSettings()
@@ -429,7 +458,7 @@ Public Class TVDB_Data
         Settings.Language = oDBTVEpisode.Language_Main
 
         Dim nTVEpisode As New MediaContainers.EpisodeDetails
-        Dim _scraper As New TVDBs.Scraper(Settings)
+        Dim _scraper As New TVDBs.Scraper(Settings) With {.CancellationPending = cancellationPending}
         Dim FilteredOptions As Structures.ScrapeOptions = Functions.ScrapeOptionsAndAlso(ScrapeOptions, ConfigScrapeOptions)
 
         If oDBTVEpisode.TVShow.UniqueIDs.TVDbIdSpecified Then
@@ -448,6 +477,11 @@ Public Class TVDB_Data
     End Function
 
     Public Function Scraper_TVSeason(ByRef oDBTVSeason As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_TVSeason Implements Interfaces.ScraperModule_Data_TV.Scraper_TVSeason
+        Return New Interfaces.ModuleResult_Data_TVSeason With {.Result = Nothing}
+    End Function
+
+    Private Function ScrapeTVSeason(ByRef season As Database.DBElement, options As Structures.ScrapeOptions,
+                                    cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_TVSeason Implements Interfaces.CancellableTVMetadataProvider.ScrapeTVSeason
         Return New Interfaces.ModuleResult_Data_TVSeason With {.Result = Nothing}
     End Function
 

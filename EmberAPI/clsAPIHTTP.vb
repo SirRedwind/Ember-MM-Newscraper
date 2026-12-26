@@ -409,6 +409,8 @@ Public Class HTTP
         request.Timeout = _defaultRequestTimeout
         request.ReadWriteTimeout = _defaultRequestTimeout
         PrepareProxy()
+        'Windows allows only two connections per site otherwise
+        If request.ServicePoint.ConnectionLimit < ArtworkDownloads.ParallelDownloads Then request.ServicePoint.ConnectionLimit = ArtworkDownloads.ParallelDownloads
         Try
             Using registration = cancellationToken.Register(Sub() request.Abort())
                 Using response = request.GetResponse()

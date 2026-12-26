@@ -3580,6 +3580,33 @@ Namespace MediaContainers
             Return LoadArtwork(tContentType, needFullsize, LoadBitmap, Threading.CancellationToken.None, Nothing)
         End Function
 
+        Private _downloadFailed As Boolean
+
+        Friend ReadOnly Property NeedsDownload As Boolean
+            Get
+                Return Not String.IsNullOrEmpty(URLOriginal) AndAlso Not ImageOriginal.HasMemoryStream AndAlso ImageOriginal.Image Is Nothing AndAlso
+                    Not File.Exists(LocalFilePath) AndAlso Not File.Exists(CacheOriginalPath)
+            End Get
+        End Property
+
+        ''' <summary>
+        ''' Loads the image for all items that use the same address. A failed download is not repeated by the following save.
+        ''' </summary>
+        ''' <returns>Size of the loaded data</returns>
+        Friend Shared Function DownloadForSaving(sameUrl As Image(), contentType As Enums.ContentType, token As Threading.CancellationToken) As Long
+            Dim source = sameUrl(0)
+            Dim loaded = source.LoadArtwork(contentType, True, False, token, New PickerLoadTiming)
+            token.ThrowIfCancellationRequested()
+            For Each other In sameUrl
+                If Not loaded Then
+                    other._downloadFailed = True
+                ElseIf other IsNot source Then
+                    source.ImageOriginal.CopyEncodedArtworkTo(other.ImageOriginal)
+                End If
+            Next
+            Return If(loaded, source.ImageOriginal.EncodedLength * sameUrl.Length, 0L)
+        End Function
+
         Public Class PickerLoadTiming
             Public NetworkTicks As Long
             Public ReadTicks As Long
@@ -3657,6 +3684,9 @@ Namespace MediaContainers
                             If doCache AndAlso Not String.IsNullOrEmpty(CacheThumbPath) AndAlso ImageThumb.HasMemoryStream Then
                                 WriteArtworkCache(ImageThumb, CacheThumbPath, cancellationToken, pickerTiming)
                             End If
+                        ElseIf _downloadFailed Then
+                            source = "failed download"
+                            _downloadFailed = False
                         ElseIf Not String.IsNullOrEmpty(URLOriginal) Then
                             source = "network original"
                             ReadArtworkWeb(ImageOriginal, URLOriginal, LoadBitmap, cancellationToken, pickerTiming)
@@ -3772,6 +3802,10 @@ Namespace MediaContainers
 #End Region 'Properties
 
 #Region "Methods"
+
+        Friend Function SelectedImages() As IEnumerable(Of Image)
+            Return New Image() {Banner, CharacterArt, ClearArt, ClearLogo, DiscArt, Fanart, Keyart, Landscape, Poster}.Concat(Extrafanarts).Concat(Extrathumbs)
+        End Function
 
         Public Function GetImageByType(ByVal ImageType As Enums.ModifierType) As Image
             Select Case ImageType

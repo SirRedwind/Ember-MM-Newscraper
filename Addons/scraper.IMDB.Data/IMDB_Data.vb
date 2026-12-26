@@ -25,6 +25,8 @@ Imports NLog
 Public Class IMDB_Data
     Implements Interfaces.ScraperModule_Data_Movie
     Implements Interfaces.ScraperModule_Data_TV
+    Implements Interfaces.CancellableMovieMetadataProvider
+    Implements Interfaces.CancellableTVMetadataProvider
 
 
 #Region "Fields"
@@ -435,13 +437,18 @@ Public Class IMDB_Data
     ''' <returns>Database.DBElement Object (nMovie) which contains the scraped data</returns>
     ''' <remarks></remarks>
     Function Scraper_Movie(ByRef oDBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByRef ScrapeType As Enums.ScrapeType, ByRef ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_Movie Implements Interfaces.ScraperModule_Data_Movie.Scraper_Movie
+        Return ScrapeMovie(oDBElement, ScrapeModifiers, ScrapeType, ScrapeOptions, Nothing)
+    End Function
+
+    Private Function ScrapeMovie(ByRef oDBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByRef ScrapeType As Enums.ScrapeType, ByRef ScrapeOptions As Structures.ScrapeOptions,
+                                 cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_Movie Implements Interfaces.CancellableMovieMetadataProvider.ScrapeMovie
         logger.Trace("[IMDB_Data] [Scraper_Movie] [Start]")
 
         LoadSettings_Movie()
 
         Dim nMovie As MediaContainers.Movie = Nothing
         _SpecialSettings_Movie.PrefLanguage = oDBElement.Language
-        Dim _scraper As New Scraper(_SpecialSettings_Movie)
+        Dim _scraper As New Scraper(_SpecialSettings_Movie, cancellationPending)
         Dim FilteredOptions As Structures.ScrapeOptions = Functions.ScrapeOptionsAndAlso(ScrapeOptions, ConfigScrapeOptions_Movie)
 
         If ScrapeModifiers.MainNFO AndAlso Not ScrapeModifiers.DoSearch Then
@@ -497,13 +504,18 @@ Public Class IMDB_Data
     ''' <returns>Database.DBElement Object (nMovie) which contains the scraped data</returns>
     ''' <remarks></remarks>
     Function Scraper_TV(ByRef oDBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByRef ScrapeType As Enums.ScrapeType, ByRef ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_TVShow Implements Interfaces.ScraperModule_Data_TV.Scraper_TVShow
+        Return ScrapeTVShow(oDBElement, ScrapeModifiers, ScrapeType, ScrapeOptions, Nothing)
+    End Function
+
+    Private Function ScrapeTVShow(ByRef oDBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByRef ScrapeType As Enums.ScrapeType, ByRef ScrapeOptions As Structures.ScrapeOptions,
+                                  cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_TVShow Implements Interfaces.CancellableTVMetadataProvider.ScrapeTVShow
         logger.Trace("[IMDB_Data] [Scraper_TV] [Start]")
 
         LoadSettings_TV()
 
         Dim nTVShow As MediaContainers.TVShow = Nothing
         _SpecialSettings_TV.PrefLanguage = oDBElement.Language
-        Dim _scraper As New Scraper(_SpecialSettings_TV)
+        Dim _scraper As New Scraper(_SpecialSettings_TV, cancellationPending)
         Dim FilteredOptions As Structures.ScrapeOptions = Functions.ScrapeOptionsAndAlso(ScrapeOptions, ConfigScrapeOptions_TV)
 
         If Not ScrapeModifiers.DoSearch AndAlso
@@ -565,13 +577,18 @@ Public Class IMDB_Data
     End Function
 
     Public Function Scraper_TVEpisode(ByRef oDBTVEpisode As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_TVEpisode Implements Interfaces.ScraperModule_Data_TV.Scraper_TVEpisode
+        Return ScrapeTVEpisode(oDBTVEpisode, ScrapeOptions, Nothing)
+    End Function
+
+    Private Function ScrapeTVEpisode(ByRef oDBTVEpisode As Database.DBElement, ScrapeOptions As Structures.ScrapeOptions,
+                                     cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_TVEpisode Implements Interfaces.CancellableTVMetadataProvider.ScrapeTVEpisode
         logger.Trace("[IMDB_Data] [Scraper_TVEpisode] [Start]")
 
         LoadSettings_TV()
 
         Dim nTVEpisode As New MediaContainers.EpisodeDetails
         _SpecialSettings_TV.PrefLanguage = oDBTVEpisode.Language
-        Dim _scraper As New Scraper(_SpecialSettings_TV)
+        Dim _scraper As New Scraper(_SpecialSettings_TV, cancellationPending)
         Dim FilteredOptions As Structures.ScrapeOptions = Functions.ScrapeOptionsAndAlso(ScrapeOptions, ConfigScrapeOptions_TV)
 
         If oDBTVEpisode.TVEpisode.UniqueIDs.IMDbIdSpecified Then
@@ -588,6 +605,11 @@ Public Class IMDB_Data
     End Function
 
     Public Function Scraper_TVSeason(ByRef oDBTVSeason As Database.DBElement, ByVal ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_TVSeason Implements Interfaces.ScraperModule_Data_TV.Scraper_TVSeason
+        Return New Interfaces.ModuleResult_Data_TVSeason With {.Result = Nothing}
+    End Function
+
+    Private Function ScrapeTVSeason(ByRef season As Database.DBElement, options As Structures.ScrapeOptions,
+                                    cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_TVSeason Implements Interfaces.CancellableTVMetadataProvider.ScrapeTVSeason
         Return New Interfaces.ModuleResult_Data_TVSeason With {.Result = Nothing}
     End Function
 

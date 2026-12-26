@@ -100,6 +100,12 @@ Public Class Images
         _ms = New MemoryStream()
     End Sub
 
+    Friend ReadOnly Property EncodedLength As Long
+        Get
+            Return _ms.Length
+        End Get
+    End Property
+
     Friend Sub CopyEncodedArtworkTo(target As Images)
         If HasMemoryStream Then
             _ms.WriteTo(target._ms)
@@ -1127,7 +1133,7 @@ Public Class Images
     Public Shared Function GetPreferredImagesContainer(ByVal DBElement As Database.DBElement,
                                             ByVal SearchResultsContainer As MediaContainers.SearchResultsContainer,
                                             ByVal ScrapeModifiers As Structures.ScrapeModifiers,
-                                            Optional ByVal IsAutoScraper As Boolean = False) As MediaContainers.PreferredImagesContainer
+                                            Optional ByVal IsAutoScraper As Boolean = False, Optional cancellationPending As Func(Of Boolean) = Nothing) As MediaContainers.PreferredImagesContainer
 
         Dim nPreferredImagesContainer As New MediaContainers.PreferredImagesContainer
 
@@ -1398,7 +1404,7 @@ Public Class Images
                 Dim defImgList As New List(Of MediaContainers.Image)
                 Select Case tContentType
                     Case Enums.ContentType.Movie
-                        GetPreferredMovieExtrafanarts(SearchResultsContainer.MainFanarts, defImgList, If(Not bKeepExisting, iLimit, iDifference), nPreferredImagesContainer.ImagesContainer.Fanart, IsAutoScraper:=IsAutoScraper)
+                        GetPreferredMovieExtrafanarts(SearchResultsContainer.MainFanarts, defImgList, If(Not bKeepExisting, iLimit, iDifference), nPreferredImagesContainer.ImagesContainer.Fanart, IsAutoScraper:=IsAutoScraper, cancellationPending:=cancellationPending)
                     Case Enums.ContentType.TVShow
                         ' If option RemoveDuplicateImages is activated, compare all scraped extrafanarts of the show against all current fanart (including season fanart)
                         ' for this put all fanart of a show in temporary container
@@ -1409,7 +1415,7 @@ Public Class Images
                         For Each season In DBElement.Seasons
                             tmpCurrentShowImagesContainer.ImagesContainer.Extrafanarts.Add(season.ImagesContainer.Fanart)
                         Next
-                        GetPreferredTVShowExtrafanarts(SearchResultsContainer.MainFanarts, defImgList, If(Not bKeepExisting, iLimit, iDifference), tmpCurrentShowImagesContainer.ImagesContainer.Extrafanarts, IsAutoScraper:=IsAutoScraper)
+                        GetPreferredTVShowExtrafanarts(SearchResultsContainer.MainFanarts, defImgList, If(Not bKeepExisting, iLimit, iDifference), tmpCurrentShowImagesContainer.ImagesContainer.Extrafanarts, IsAutoScraper:=IsAutoScraper, cancellationPending:=cancellationPending)
                 End Select
 
                 If Not bKeepExisting Then
@@ -1443,7 +1449,7 @@ Public Class Images
 
                 Select Case tContentType
                     Case Enums.ContentType.Movie
-                        GetPreferredMovieExtrathumbs(SearchResultsContainer.MainFanarts, defImgList, If(Not bKeepExisting, iLimit, iDifference), nPreferredImagesContainer.ImagesContainer.Fanart, DBElement, IsAutoScraper:=IsAutoScraper)
+                        GetPreferredMovieExtrathumbs(SearchResultsContainer.MainFanarts, defImgList, If(Not bKeepExisting, iLimit, iDifference), nPreferredImagesContainer.ImagesContainer.Fanart, DBElement, IsAutoScraper:=IsAutoScraper, cancellationPending:=cancellationPending)
                 End Select
 
                 If Not bKeepExisting Then
@@ -1731,9 +1737,9 @@ Public Class Images
     Public Shared Sub SetPreferredImages(ByRef DBElement As Database.DBElement,
                                          ByVal SearchResultsContainer As MediaContainers.SearchResultsContainer,
                                          ByVal ScrapeModifiers As Structures.ScrapeModifiers,
-                                         Optional ByVal IsAutoScraper As Boolean = False)
+                                         Optional ByVal IsAutoScraper As Boolean = False, Optional cancellationPending As Func(Of Boolean) = Nothing)
 
-        Dim PreferredImagesContainer As MediaContainers.PreferredImagesContainer = GetPreferredImagesContainer(DBElement, SearchResultsContainer, ScrapeModifiers, IsAutoScraper)
+        Dim PreferredImagesContainer As MediaContainers.PreferredImagesContainer = GetPreferredImagesContainer(DBElement, SearchResultsContainer, ScrapeModifiers, IsAutoScraper, cancellationPending)
 
         If PreferredImagesContainer IsNot Nothing Then
 
@@ -1960,7 +1966,7 @@ Public Class Images
     ''' <param name="ImageList">Source <c>List</c> of <c>MediaContainers.Image</c> holding available extraFanart</param>
     ''' <returns><c>List</c> of image URLs that fit the preferred thumb size</returns>
     ''' <remarks></remarks>
-    Public Shared Function GetPreferredMovieExtrafanarts(ByRef ImageList As List(Of MediaContainers.Image), ByRef imgResultList As List(Of MediaContainers.Image), ByVal iLimit As Integer, ByVal CurrentMovieFanart As MediaContainers.Image, Optional ByVal IsAutoScraper As Boolean = False) As Boolean
+    Public Shared Function GetPreferredMovieExtrafanarts(ByRef ImageList As List(Of MediaContainers.Image), ByRef imgResultList As List(Of MediaContainers.Image), ByVal iLimit As Integer, ByVal CurrentMovieFanart As MediaContainers.Image, Optional ByVal IsAutoScraper As Boolean = False, Optional cancellationPending As Func(Of Boolean) = Nothing) As Boolean
         If ImageList.Count = 0 Then Return False
 
         Dim DoCalculateDuplicaImages As Boolean = False
@@ -2006,7 +2012,7 @@ Public Class Images
             'make sure that extraimages is not the same as main image of movie (i.e. fanart.jpg of movie should not be part of extrafanart)
             Dim lsttmpCurrentMovieFanarts As New List(Of MediaContainers.Image)
             lsttmpCurrentMovieFanarts.Add(CurrentMovieFanart)
-            FindDuplicateImages(imgResultList, Enums.ContentType.Movie, CurrentImageList:=lsttmpCurrentMovieFanarts, MatchTolerance:=Master.eSettings.GeneralImageFilterFanartMatchTolerance, Limit:=iLimit)
+            FindDuplicateImages(imgResultList, Enums.ContentType.Movie, CurrentImageList:=lsttmpCurrentMovieFanarts, MatchTolerance:=Master.eSettings.GeneralImageFilterFanartMatchTolerance, Limit:=iLimit, cancellationPending:=cancellationPending)
         End If
 
         'If Master.eSettings.MovieFanartPrefSize = Enums.MovieFanartSize.Any Then
@@ -2033,7 +2039,7 @@ Public Class Images
     ''' <param name="ImageList">Source <c>List</c> of <c>MediaContainers.Image</c> holding available extrathumbs</param>
     ''' <returns><c>List</c> of image URLs that fit the preferred thumb size</returns>
     ''' <remarks></remarks>
-    Public Shared Function GetPreferredMovieExtrathumbs(ByRef ImageList As List(Of MediaContainers.Image), ByRef imgResultList As List(Of MediaContainers.Image), ByVal iLimit As Integer, ByVal CurrentMovieFanart As MediaContainers.Image, ByVal DBElement As Database.DBElement, Optional ByVal IsAutoScraper As Boolean = False) As Boolean
+    Public Shared Function GetPreferredMovieExtrathumbs(ByRef ImageList As List(Of MediaContainers.Image), ByRef imgResultList As List(Of MediaContainers.Image), ByVal iLimit As Integer, ByVal CurrentMovieFanart As MediaContainers.Image, ByVal DBElement As Database.DBElement, Optional ByVal IsAutoScraper As Boolean = False, Optional cancellationPending As Func(Of Boolean) = Nothing) As Boolean
 
         'Generate thumbnails?
         If (Master.eSettings.MovieExtrathumbsCreatorAutoThumbs OrElse (Master.eSettings.MovieExtrathumbsCreatorUseETasFA AndAlso imgResultList.Count = 0)) AndAlso iLimit > 0 Then
@@ -2090,7 +2096,7 @@ Public Class Images
             'make sure that extraimages is not the same as main image of movie (i.e. fanart.jpg of movie should not be part of extrafanart)
             Dim lsttmpCurrentMovieFanarts As New List(Of MediaContainers.Image)
             lsttmpCurrentMovieFanarts.Add(CurrentMovieFanart)
-            FindDuplicateImages(imgResultList, Enums.ContentType.Movie, CurrentImageList:=lsttmpCurrentMovieFanarts, MatchTolerance:=Master.eSettings.GeneralImageFilterFanartMatchTolerance, Limit:=iLimit)
+            FindDuplicateImages(imgResultList, Enums.ContentType.Movie, CurrentImageList:=lsttmpCurrentMovieFanarts, MatchTolerance:=Master.eSettings.GeneralImageFilterFanartMatchTolerance, Limit:=iLimit, cancellationPending:=cancellationPending)
         End If
 
         If imgResultList IsNot Nothing AndAlso imgResultList.Count > 0 Then
@@ -2609,7 +2615,7 @@ Public Class Images
         End If
     End Function
 
-    Public Shared Function GetPreferredTVShowExtrafanarts(ByRef ImageList As List(Of MediaContainers.Image), ByRef imgResultList As List(Of MediaContainers.Image), ByVal iLimit As Integer, ByVal lsttmpCurrentTVSowFanarts As List(Of MediaContainers.Image), Optional ByVal IsAutoScraper As Boolean = False) As Boolean
+    Public Shared Function GetPreferredTVShowExtrafanarts(ByRef ImageList As List(Of MediaContainers.Image), ByRef imgResultList As List(Of MediaContainers.Image), ByVal iLimit As Integer, ByVal lsttmpCurrentTVSowFanarts As List(Of MediaContainers.Image), Optional ByVal IsAutoScraper As Boolean = False, Optional cancellationPending As Func(Of Boolean) = Nothing) As Boolean
 
         If ImageList.Count = 0 Then Return False
 
@@ -2654,7 +2660,7 @@ Public Class Images
 
         If DoCalculateDuplicaImages = True Then
             'make sure that extraimages is not the same as main image of movie (i.e. fanart.jpg of movie should not be part of extrafanart)
-            FindDuplicateImages(imgResultList, Enums.ContentType.Movie, CurrentImageList:=lsttmpCurrentTVSowFanarts, MatchTolerance:=Master.eSettings.GeneralImageFilterFanartMatchTolerance, Limit:=iLimit)
+            FindDuplicateImages(imgResultList, Enums.ContentType.Movie, CurrentImageList:=lsttmpCurrentTVSowFanarts, MatchTolerance:=Master.eSettings.GeneralImageFilterFanartMatchTolerance, Limit:=iLimit, cancellationPending:=cancellationPending)
         End If
 
         If imgResultList IsNot Nothing AndAlso imgResultList.Count > 0 Then
@@ -2779,7 +2785,7 @@ Public Class Images
     ''' 2015/09/23 Cocotus - First implementation
     ''' Used to avoid duplicate images
     ''' </remarks>
-    Public Shared Function FindDuplicateImages(ByRef ImageList As List(Of MediaContainers.Image), ByVal ContentType As Enums.ContentType, Optional ByVal CurrentImageList As List(Of MediaContainers.Image) = Nothing, Optional ByVal MatchTolerance As Integer = 5, Optional ByVal Limit As Integer = 0, Optional ByVal RemoveDuplicatesFromList As Boolean = True) As Boolean
+    Public Shared Function FindDuplicateImages(ByRef ImageList As List(Of MediaContainers.Image), ByVal ContentType As Enums.ContentType, Optional ByVal CurrentImageList As List(Of MediaContainers.Image) = Nothing, Optional ByVal MatchTolerance As Integer = 5, Optional ByVal Limit As Integer = 0, Optional ByVal RemoveDuplicatesFromList As Boolean = True, Optional cancellationPending As Func(Of Boolean) = Nothing) As Boolean
         'if there are no images to compare, then leave immediately
         If ImageList.Count = 0 Then Return False
 
@@ -2811,6 +2817,7 @@ Public Class Images
 
         'loop through every image scrapedlist
         For i = 0 To ImageList.Count - 1
+            If If(cancellationPending?.Invoke(), False) Then Exit For
             'only repeat until Limit-images are found
             If lstLimitImages.Count < Limit Then
                 'To compare images for similarity we need to load them

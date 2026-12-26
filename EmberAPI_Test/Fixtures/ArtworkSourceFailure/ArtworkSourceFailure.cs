@@ -419,7 +419,7 @@ static class ArtworkSourceFailure
                 try { group(); }
                 catch (Exception ex) when (report) { failures++; Console.WriteLine("ERROR " + ex.GetType().Name + ": " + ex.Message); }
             }
-            Check(requests > 50, "failed downloads really reached the local server");
+            Check(requests > 15, "failed downloads really reached the local server: " + requests);
             using (var command = new SQLiteCommand("PRAGMA integrity_check", Master.DB.MyVideosDBConn))
                 Check(Convert.ToString(command.ExecuteScalar()) == "ok", "SQLite integrity preserved");
             Console.WriteLine("{0} artwork source failure assertions, {1} failed", checks, failures);

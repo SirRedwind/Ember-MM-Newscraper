@@ -178,6 +178,7 @@
     <Compile Include="clsAPIDVD.vb" />
     <Compile Include="clsAPIFileUtils.vb" />
     <Compile Include="clsAPIHTTP.vb" />
+    <Compile Include="clsAPIArtworkDownloads.vb" />
     <Compile Include="clsAPIConfirmedFiles.vb" />
     <Compile Include="clsAPIExtrafanartFiles.vb" />
     <Compile Include="clsAPIImages.vb" />

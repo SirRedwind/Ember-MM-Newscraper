@@ -553,6 +553,8 @@ Public Class FanartTV_Image
             FanartCatalogClient.ThrowIfCancelled(cancellationPending)
             If item.ContentType = Enums.ContentType.Movie Then
                 ScrapeMovie(item, images, modifiers, cancellationPending)
+            ElseIf item.ContentType = Enums.ContentType.MovieSet Then
+                ScrapeMovieSet(item, images, modifiers, cancellationPending)
             Else
                 ScrapeTV(item, images, modifiers, cancellationPending)
             End If
@@ -590,15 +592,21 @@ Public Class FanartTV_Image
     End Sub
 
     Function Scraper_MovieSet(ByRef DBMovieset As Database.DBElement, ByRef ImagesContainer As MediaContainers.SearchResultsContainer, ByVal ScrapeModifiers As Structures.ScrapeModifiers) As Interfaces.ModuleResult Implements Interfaces.ScraperModule_Image_MovieSet.Scraper
+        ScrapeMovieSet(DBMovieset, ImagesContainer, ScrapeModifiers, Nothing)
+        Return New Interfaces.ModuleResult With {.breakChain = False}
+    End Function
+
+    Private Sub ScrapeMovieSet(ByRef DBMovieset As Database.DBElement, ByRef ImagesContainer As MediaContainers.SearchResultsContainer,
+                               ScrapeModifiers As Structures.ScrapeModifiers, cancellationPending As Func(Of Boolean))
         logger.Trace("[FanartTV_Image] [Scraper_MovieSet] [Start]")
 
         If Not DBMovieset.MovieSet.UniqueIDs.TMDbIdSpecified AndAlso DBMovieset.MoviesInSetSpecified Then
-            DBMovieset.MovieSet.UniqueIDs.TMDbId = ModulesManager.Instance.GetMovieCollectionID(DBMovieset.MoviesInSet.Item(0).DBMovie.Movie.UniqueIDs.IMDbId)
+            DBMovieset.MovieSet.UniqueIDs.TMDbId = ModulesManager.Instance.GetMovieCollectionID(DBMovieset.MoviesInSet.Item(0).DBMovie.Movie.UniqueIDs.IMDbId, cancellationPending)
         End If
 
         If DBMovieset.MovieSet.UniqueIDs.TMDbIdSpecified Then
             LoadSettings_MovieSet()
-            Dim _scraper As New Scraper(_SpecialSettings_MovieSet, _catalogs, Nothing)
+            Dim _scraper As New Scraper(_SpecialSettings_MovieSet, _catalogs, cancellationPending)
 
             Dim FilteredModifiers As Structures.ScrapeModifiers = Functions.ScrapeModifiersAndAlso(ScrapeModifiers, ConfigModifier_MovieSet)
 
@@ -606,8 +614,7 @@ Public Class FanartTV_Image
         End If
 
         logger.Trace("[FanartTV_Image] [Scraper_MovieSet] [Done]")
-        Return New Interfaces.ModuleResult With {.breakChain = False}
-    End Function
+    End Sub
 
     Function Scraper_TV(ByRef DBTV As Database.DBElement, ByRef ImagesContainer As MediaContainers.SearchResultsContainer, ByVal ScrapeModifiers As Structures.ScrapeModifiers) As Interfaces.ModuleResult Implements Interfaces.ScraperModule_Image_TV.Scraper
         ScrapeTV(DBTV, ImagesContainer, ScrapeModifiers, Nothing)

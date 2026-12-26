@@ -73,6 +73,7 @@ Public Class Scraper
     Private Shared ReadOnly RequestPauses As New Dictionary(Of String, (ResumeAt As DateTimeOffset, Reason As String))(StringComparer.OrdinalIgnoreCase)
     Private ReadOnly _baseUrl As String
     Private ReadOnly _utcNow As Func(Of DateTimeOffset)
+    Private ReadOnly _cancellationPending As Func(Of Boolean)
     Private _retrievalFailed As Boolean
 
     Private htmldPlotSummary As HtmlDocument = Nothing
@@ -113,11 +114,20 @@ Public Class Scraper
         Me.New(SpecialSettings, "https://www.imdb.com")
     End Sub
 
+    Friend Sub New(settings As IMDB_Data.SpecialSettings, cancellationPending As Func(Of Boolean))
+        Me.New(settings, "https://www.imdb.com", Function() DateTimeOffset.UtcNow, cancellationPending)
+    End Sub
+
     Private Sub New(ByVal SpecialSettings As IMDB_Data.SpecialSettings, ByVal baseUrl As String)
         Me.New(SpecialSettings, baseUrl, Function() DateTimeOffset.UtcNow)
     End Sub
 
     Private Sub New(ByVal SpecialSettings As IMDB_Data.SpecialSettings, ByVal baseUrl As String, utcNow As Func(Of DateTimeOffset))
+        Me.New(SpecialSettings, baseUrl, utcNow, Nothing)
+    End Sub
+
+    Private Sub New(SpecialSettings As IMDB_Data.SpecialSettings, baseUrl As String, utcNow As Func(Of DateTimeOffset), cancellationPending As Func(Of Boolean))
+        _cancellationPending = cancellationPending
         _SpecialSettings = SpecialSettings
         _baseUrl = baseUrl
         _utcNow = utcNow
@@ -129,8 +139,12 @@ Public Class Scraper
         End Get
     End Property
 
+    Private Function IsCancelled() As Boolean
+        Return bwIMDB.CancellationPending OrElse If(_cancellationPending?.Invoke(), False)
+    End Function
+
     Private Function LoadPage(path As String, Optional web As HtmlWeb = Nothing) As HtmlDocument
-        If bwIMDB.CancellationPending Then Return Nothing
+        If IsCancelled() Then Return Nothing
         If IsRequestPaused() Then
             _retrievalFailed = True
             Return Nothing
@@ -143,11 +157,19 @@ Public Class Scraper
                                wafAction = response?.Headers("x-amzn-waf-action")
                                retryAfter = response?.Headers("Retry-After")
                            End Sub
+        Dim activeRequest As HttpWebRequest = Nothing
+        web.PreRequest = Function(request)
+                             Threading.Volatile.Write(activeRequest, request)
+                             Return True
+                         End Function
         Dim failure As String
         Dim status As Integer = 0
         Try
-            Dim document = web.Load(_baseUrl & path)
-            If bwIMDB.CancellationPending Then Return Nothing
+            Dim document As HtmlDocument
+            Using watch As New Threading.Timer(Sub(state) If IsCancelled() Then Threading.Volatile.Read(activeRequest)?.Abort(), Nothing, 50, 50)
+                document = web.Load(_baseUrl & path)
+            End Using
+            If IsCancelled() Then Return Nothing
             status = CInt(web.StatusCode)
             If status <> 200 Then
                 failure = DescribeHttpFailure(status, wafAction)
@@ -156,6 +178,8 @@ Public Class Scraper
             Else
                 Return document
             End If
+        Catch ex As Exception When IsCancelled()
+            Return Nothing
         Catch ex As WebException
             Dim response = TryCast(ex.Response, HttpWebResponse)
             If response Is Nothing Then
@@ -172,9 +196,10 @@ Public Class Scraper
             failure = ex.GetType().Name
         Finally
             web.PostResponse = Nothing
+            web.PreRequest = Nothing
         End Try
 
-        If bwIMDB.CancellationPending Then Return Nothing
+        If IsCancelled() Then Return Nothing
         _retrievalFailed = True
         If IsWafChallenge(status, wafAction) Then
             PauseRequests(failure, ChallengePause, retryAfter)

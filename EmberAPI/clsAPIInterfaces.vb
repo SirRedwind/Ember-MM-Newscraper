@@ -119,6 +119,12 @@ Public Class Interfaces
                              cancellationPending As Func(Of Boolean)) As ModuleResult_Data_Movie
     End Interface
 
+    Public Interface CancellableMovieSetMetadataProvider
+        Function ScrapeMovieSet(ByRef movieSet As Database.DBElement, ByRef modifiers As Structures.ScrapeModifiers,
+                                ByRef scrapeType As Enums.ScrapeType, ByRef options As Structures.ScrapeOptions,
+                                cancellationPending As Func(Of Boolean)) As ModuleResult_Data_MovieSet
+    End Interface
+
     Public Interface ScraperModule_Data_MovieSet
 
 #Region "Events"

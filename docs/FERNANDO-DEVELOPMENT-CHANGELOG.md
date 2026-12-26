@@ -4,6 +4,16 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Cancel, startup and saving (1.14.6, 2026-12-26, awaiting acceptance)
+
+- **Cancel** during a scrape now stops within a moment. It used to wait for the running request, and for all images of the item. IMDb, TVDB, movie sets, collection IDs, trailers and image downloads now react to it.
+- An item is saved completely or not at all: its images are loaded first, and only then the renamer runs and the files and the database are written.
+- **Images** of an item are loaded four at a time (before: one after another), and an address used several times only once. A failed download is not repeated by the same save.
+- **Startup** with 4,133 movies: 8.0 s before, 4.1 s now (three starts each on a copy of a real profile). The lists measured the text of all hidden columns, and the first list was built twice. Refreshing a list and changing its tab gain too.
+- **Saving movies** to the database: 200 real movies in one batch 1.6 s before, 0.6 s now. Each studio, country and genre of each saved item reloaded the complete list of names, now only a new name does.
+- **Scanning**: the preparation of each scan went from 1.0 s to 0.04 s. A slow search pattern for part numbers (CD1, Part 2) ran on every known movie, also on names without one.
+- New fixture ScrapeCancel: 393 assertions on x64 and x86. The provider fixtures (x86) give the same results as with 1.14.5. RetiredTrailerProviders fails in its first module check, with 1.14.5 as well.
+
 ## Posters in the search windows (1.14.5, 2026-12-26, accepted 2026-12-26)
 
 - Selecting the next search result before the poster of the previous one had arrived could end in "Parameter is not valid" (TVDB and IMDb windows). The previous poster was still shown and was released by the next download. An older fault, not caused by 1.14.4.

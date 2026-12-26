@@ -33,6 +33,7 @@ Public Class TMDB_Data
     Implements Interfaces.CancellableTVMetadataProvider
     Implements Interfaces.InteractiveTVSeasonMetadataProvider
     Implements Interfaces.ScraperModule_Data_MovieSet
+    Implements Interfaces.CancellableMovieSetMetadataProvider
     Implements Interfaces.ScraperModule_Data_TV
 
 
@@ -748,6 +749,21 @@ Public Class TMDB_Data
     End Function
 
     Function Scraper_MovieSet(ByRef oDBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByRef ScrapeType As Enums.ScrapeType, ByRef ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_MovieSet Implements Interfaces.ScraperModule_Data_MovieSet.Scraper
+        Return ScrapeMovieSet(oDBElement, ScrapeModifiers, ScrapeType, ScrapeOptions, Nothing)
+    End Function
+
+    Private Function ScrapeMovieSet(ByRef oDBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByRef ScrapeType As Enums.ScrapeType, ByRef ScrapeOptions As Structures.ScrapeOptions,
+                                    cancellationPending As Func(Of Boolean)) As Interfaces.ModuleResult_Data_MovieSet Implements Interfaces.CancellableMovieSetMetadataProvider.ScrapeMovieSet
+        Using _TMDBAPI_MovieSet.BeginRequests(cancellationPending)
+            Try
+                Return GetMovieSet(oDBElement, ScrapeModifiers, ScrapeType, ScrapeOptions)
+            Catch ex As OperationCanceledException When If(cancellationPending?.Invoke(), False)
+                Return New Interfaces.ModuleResult_Data_MovieSet With {.Cancelled = True}
+            End Try
+        End Using
+    End Function
+
+    Private Function GetMovieSet(ByRef oDBElement As Database.DBElement, ByRef ScrapeModifiers As Structures.ScrapeModifiers, ByRef ScrapeType As Enums.ScrapeType, ByRef ScrapeOptions As Structures.ScrapeOptions) As Interfaces.ModuleResult_Data_MovieSet
         logger.Trace("[TMDB_Data] [Scraper_MovieSet] [Start]")
         If Not _TMDBAPI_MovieSet.EnsureAPI(_SpecialSettings_MovieSet) Then Return New Interfaces.ModuleResult_Data_MovieSet()
         Dim nMovieSet As MediaContainers.Movieset = Nothing

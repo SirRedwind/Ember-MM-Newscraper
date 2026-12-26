@@ -370,6 +370,8 @@ Public Class TMDB_Image
             clsAPITMDB.ThrowIfCancelled(cancellationPending)
             If item.ContentType = Enums.ContentType.Movie Then
                 ScrapeMovie(item, images, modifiers, cancellationPending)
+            ElseIf item.ContentType = Enums.ContentType.MovieSet Then
+                ScrapeMovieSet(item, images, modifiers, cancellationPending)
             Else
                 ScrapeTV(item, images, modifiers, cancellationPending)
             End If
@@ -399,20 +401,25 @@ Public Class TMDB_Image
     End Sub
 
     Function Scraper_MovieSet(ByRef DBMovieSet As Database.DBElement, ByRef ImagesContainer As MediaContainers.SearchResultsContainer, ByVal ScrapeModifiers As Structures.ScrapeModifiers) As Interfaces.ModuleResult Implements Interfaces.ScraperModule_Image_MovieSet.Scraper
+        ScrapeMovieSet(DBMovieSet, ImagesContainer, ScrapeModifiers, Nothing)
+        Return New Interfaces.ModuleResult With {.breakChain = False}
+    End Function
+
+    Private Sub ScrapeMovieSet(ByRef DBMovieSet As Database.DBElement, ByRef ImagesContainer As MediaContainers.SearchResultsContainer,
+                               ScrapeModifiers As Structures.ScrapeModifiers, cancellationPending As Func(Of Boolean))
         logger.Trace("[TMDB_Image] [Scraper_MovieSet] [Start]")
-        If Not _TMDBAPI_MovieSet.EnsureAPI(_SpecialSettings_MovieSet, Nothing) Then Return New Interfaces.ModuleResult()
+        If Not _TMDBAPI_MovieSet.EnsureAPI(_SpecialSettings_MovieSet, cancellationPending) Then Return
         If Not DBMovieSet.MovieSet.UniqueIDs.TMDbIdSpecified AndAlso DBMovieSet.MoviesInSetSpecified Then
-            DBMovieSet.MovieSet.UniqueIDs.TMDbId = ModulesManager.Instance.GetMovieCollectionID(DBMovieSet.MoviesInSet.Item(0).DBMovie.Movie.UniqueIDs.IMDbId)
+            DBMovieSet.MovieSet.UniqueIDs.TMDbId = ModulesManager.Instance.GetMovieCollectionID(DBMovieSet.MoviesInSet.Item(0).DBMovie.Movie.UniqueIDs.IMDbId, cancellationPending)
         End If
 
         If DBMovieSet.MovieSet.UniqueIDs.TMDbIdSpecified Then
             Dim FilteredModifiers As Structures.ScrapeModifiers = Functions.ScrapeModifiersAndAlso(ScrapeModifiers, ConfigModifier_MovieSet)
-            ImagesContainer = _TMDBAPI_MovieSet.GetImages_Movie_MovieSet(DBMovieSet.MovieSet.UniqueIDs.TMDbId, FilteredModifiers, Enums.ContentType.MovieSet)
+            ImagesContainer = _TMDBAPI_MovieSet.GetImages_Movie_MovieSet(DBMovieSet.MovieSet.UniqueIDs.TMDbId, FilteredModifiers, Enums.ContentType.MovieSet, cancellationPending)
         End If
 
         logger.Trace("[TMDB_Image] [Scraper_MovieSet] [Done]")
-        Return New Interfaces.ModuleResult With {.breakChain = False}
-    End Function
+    End Sub
 
     Function Scraper_TV(ByRef DBTV As Database.DBElement, ByRef ImagesContainer As MediaContainers.SearchResultsContainer, ByVal ScrapeModifiers As Structures.ScrapeModifiers) As Interfaces.ModuleResult Implements Interfaces.ScraperModule_Image_TV.Scraper
         ScrapeTV(DBTV, ImagesContainer, ScrapeModifiers, Nothing)

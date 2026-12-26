@@ -489,6 +489,7 @@ Public Class frmMain
         RemoveHandler dgvMovieSets.RowsAdded, AddressOf dgvMovieSets_RowsAdded
         RemoveHandler dgvTVShows.RowsAdded, AddressOf dgvTVShows_RowsAdded
         DataGridView_FillList_Main(True, True, True)
+        _startupListsAreLoaded = True
         AddHandler dgvMovies.CellEnter, AddressOf dgvMovies_CellEnter
         AddHandler dgvMovies.RowsAdded, AddressOf dgvMovies_RowsAdded
         AddHandler dgvMovieSets.RowsAdded, AddressOf dgvMovieSets_RowsAdded
@@ -4261,6 +4262,20 @@ Public Class frmMain
     ''' <param name="doMovieSets">reload moviesets</param>
     ''' <param name="doTVShows">reload tv shows</param>
     ''' <remarks></remarks>
+    ''' <summary>
+    ''' Measures the text of every row, so hidden columns are left out. They are measured when they become visible.
+    ''' </summary>
+    Private Shared Sub DataGridView_AutoSizeColumn(column As DataGridViewColumn, mode As DataGridViewAutoSizeColumnMode)
+        column.Tag = mode
+        If column.Visible Then column.AutoSizeMode = mode
+    End Sub
+
+    Private Shared Sub DataGridView_AutoSizeShownColumns(grid As DataGridView)
+        For Each column As DataGridViewColumn In grid.Columns
+            If column.Visible AndAlso TypeOf column.Tag Is DataGridViewAutoSizeColumnMode Then column.AutoSizeMode = DirectCast(column.Tag, DataGridViewAutoSizeColumnMode)
+        Next
+    End Sub
+
     Private Sub DataGridView_FillList_Main(ByVal doMovies As Boolean, ByVal doMovieSets As Boolean, ByVal doTVShows As Boolean)
         If doMovies Then
             bsMovies.DataSource = Nothing
@@ -4351,7 +4366,6 @@ Public Class frmMain
                 dgvMovies.Columns("ClearLogoPath").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvMovies.Columns("ClearLogoPath").Visible = Not DataGridView_CheckColumnHide_Movie("ClearLogoPath")
                 dgvMovies.Columns("ClearLogoPath").ToolTipText = Master.eLang.GetString(1097, "ClearLogo")
-                dgvMovies.Columns("Certification").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
                 dgvMovies.Columns("Certification").MinimumWidth = 45
                 dgvMovies.Columns("Certification").Resizable = DataGridViewTriState.False
                 dgvMovies.Columns("Certification").ReadOnly = True
@@ -4359,14 +4373,14 @@ Public Class frmMain
                 dgvMovies.Columns("Certification").Visible = Not DataGridView_CheckColumnHide_Movie("Certification")
                 dgvMovies.Columns("Certification").ToolTipText = Master.eLang.GetString(722, "Certification")
                 dgvMovies.Columns("Certification").HeaderText = Master.eLang.GetString(722, "Certification")
-                dgvMovies.Columns("Credits").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
+                DataGridView_AutoSizeColumn(dgvMovies.Columns("Certification"), DataGridViewAutoSizeColumnMode.AllCells)
                 dgvMovies.Columns("Credits").MinimumWidth = 30
                 dgvMovies.Columns("Credits").Resizable = DataGridViewTriState.False
                 dgvMovies.Columns("Credits").ReadOnly = True
                 dgvMovies.Columns("Credits").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvMovies.Columns("Credits").Visible = Not DataGridView_CheckColumnHide_Movie("Credits")
                 dgvMovies.Columns("Credits").ToolTipText = Master.eLang.GetString(729, "Credits")
-                dgvMovies.Columns("Country").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
+                DataGridView_AutoSizeColumn(dgvMovies.Columns("Credits"), DataGridViewAutoSizeColumnMode.AllCells)
                 dgvMovies.Columns("Country").MinimumWidth = 45
                 dgvMovies.Columns("Country").Resizable = DataGridViewTriState.False
                 dgvMovies.Columns("Country").ReadOnly = True
@@ -4374,7 +4388,7 @@ Public Class frmMain
                 dgvMovies.Columns("Country").Visible = Not DataGridView_CheckColumnHide_Movie("Country")
                 dgvMovies.Columns("Country").ToolTipText = Master.eLang.GetString(301, "Country")
                 dgvMovies.Columns("Country").HeaderText = Master.eLang.GetString(301, "Country")
-                dgvMovies.Columns("Director").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
+                DataGridView_AutoSizeColumn(dgvMovies.Columns("Country"), DataGridViewAutoSizeColumnMode.AllCells)
                 dgvMovies.Columns("Director").MinimumWidth = 45
                 dgvMovies.Columns("Director").Resizable = DataGridViewTriState.False
                 dgvMovies.Columns("Director").ReadOnly = True
@@ -4382,19 +4396,20 @@ Public Class frmMain
                 dgvMovies.Columns("Director").Visible = Not DataGridView_CheckColumnHide_Movie("Director")
                 dgvMovies.Columns("Director").ToolTipText = Master.eLang.GetString(62, "Director")
                 dgvMovies.Columns("Director").HeaderText = Master.eLang.GetString(62, "Director")
+                DataGridView_AutoSizeColumn(dgvMovies.Columns("Director"), DataGridViewAutoSizeColumnMode.AllCells)
                 dgvMovies.Columns("DiscArtPath").Width = 20
                 dgvMovies.Columns("DiscArtPath").Resizable = DataGridViewTriState.False
                 dgvMovies.Columns("DiscArtPath").ReadOnly = True
                 dgvMovies.Columns("DiscArtPath").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvMovies.Columns("DiscArtPath").Visible = Not DataGridView_CheckColumnHide_Movie("DiscArtPath")
                 dgvMovies.Columns("DiscArtPath").ToolTipText = Master.eLang.GetString(1098, "DiscArt")
-                dgvMovies.Columns("edition").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
                 dgvMovies.Columns("edition").Resizable = DataGridViewTriState.False
                 dgvMovies.Columns("edition").ReadOnly = True
                 dgvMovies.Columns("edition").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvMovies.Columns("edition").Visible = Not DataGridView_CheckColumnHide_Movie("edition")
                 dgvMovies.Columns("edition").ToolTipText = Master.eLang.GetString(308, "Edition")
                 dgvMovies.Columns("edition").HeaderText = Master.eLang.GetString(308, "Edition")
+                DataGridView_AutoSizeColumn(dgvMovies.Columns("edition"), DataGridViewAutoSizeColumnMode.AllCells)
                 dgvMovies.Columns("EFanartsPath").Width = 20
                 dgvMovies.Columns("EFanartsPath").Resizable = DataGridViewTriState.False
                 dgvMovies.Columns("EFanartsPath").ReadOnly = True
@@ -4413,7 +4428,6 @@ Public Class frmMain
                 dgvMovies.Columns("FanartPath").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvMovies.Columns("FanartPath").Visible = Not DataGridView_CheckColumnHide_Movie("FanartPath")
                 dgvMovies.Columns("FanartPath").ToolTipText = Master.eLang.GetString(149, "Fanart")
-                dgvMovies.Columns("Genre").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
                 dgvMovies.Columns("Genre").MinimumWidth = 45
                 dgvMovies.Columns("Genre").Resizable = DataGridViewTriState.False
                 dgvMovies.Columns("Genre").ReadOnly = True
@@ -4421,6 +4435,7 @@ Public Class frmMain
                 dgvMovies.Columns("Genre").Visible = Not DataGridView_CheckColumnHide_Movie("Genre")
                 dgvMovies.Columns("Genre").ToolTipText = Master.eLang.GetString(20, "Genre")
                 dgvMovies.Columns("Genre").HeaderText = Master.eLang.GetString(20, "Genre")
+                DataGridView_AutoSizeColumn(dgvMovies.Columns("Genre"), DataGridViewAutoSizeColumnMode.AllCells)
                 dgvMovies.Columns("HasSet").Width = 20
                 dgvMovies.Columns("HasSet").Resizable = DataGridViewTriState.False
                 dgvMovies.Columns("HasSet").ReadOnly = True
@@ -4439,7 +4454,6 @@ Public Class frmMain
                 dgvMovies.Columns("iLastPlayed").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvMovies.Columns("iLastPlayed").Visible = Not DataGridView_CheckColumnHide_Movie("iLastPlayed")
                 dgvMovies.Columns("iLastPlayed").ToolTipText = Master.eLang.GetString(981, "Watched")
-                dgvMovies.Columns("Imdb").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
                 dgvMovies.Columns("Imdb").MinimumWidth = 45
                 dgvMovies.Columns("Imdb").Resizable = DataGridViewTriState.False
                 dgvMovies.Columns("Imdb").ReadOnly = True
@@ -4447,6 +4461,7 @@ Public Class frmMain
                 dgvMovies.Columns("Imdb").Visible = Not DataGridView_CheckColumnHide_Movie("Imdb")
                 dgvMovies.Columns("Imdb").ToolTipText = "IMDb ID"
                 dgvMovies.Columns("Imdb").HeaderText = "IMDb"
+                DataGridView_AutoSizeColumn(dgvMovies.Columns("Imdb"), DataGridViewAutoSizeColumnMode.AllCells)
                 dgvMovies.Columns("KeyartPath").Width = 20
                 dgvMovies.Columns("KeyartPath").Resizable = DataGridViewTriState.False
                 dgvMovies.Columns("KeyartPath").ReadOnly = True
@@ -4459,7 +4474,6 @@ Public Class frmMain
                 dgvMovies.Columns("LandscapePath").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvMovies.Columns("LandscapePath").Visible = Not DataGridView_CheckColumnHide_Movie("LandscapePath")
                 dgvMovies.Columns("LandscapePath").ToolTipText = Master.eLang.GetString(1035, "Landscape")
-                dgvMovies.Columns("Language").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
                 dgvMovies.Columns("Language").MinimumWidth = 45
                 dgvMovies.Columns("Language").Resizable = DataGridViewTriState.False
                 dgvMovies.Columns("Language").ReadOnly = True
@@ -4467,6 +4481,7 @@ Public Class frmMain
                 dgvMovies.Columns("Language").Visible = Not DataGridView_CheckColumnHide_Movie("Language")
                 dgvMovies.Columns("Language").ToolTipText = Master.eLang.GetString(610, "Language")
                 dgvMovies.Columns("Language").HeaderText = Master.eLang.GetString(610, "Language")
+                DataGridView_AutoSizeColumn(dgvMovies.Columns("Language"), DataGridViewAutoSizeColumnMode.AllCells)
                 dgvMovies.Columns("ListTitle").Resizable = DataGridViewTriState.False
                 dgvMovies.Columns("ListTitle").ReadOnly = True
                 dgvMovies.Columns("ListTitle").MinimumWidth = 83
@@ -4474,7 +4489,6 @@ Public Class frmMain
                 dgvMovies.Columns("ListTitle").Visible = True
                 dgvMovies.Columns("ListTitle").ToolTipText = Master.eLang.GetString(21, "Title")
                 dgvMovies.Columns("ListTitle").HeaderText = Master.eLang.GetString(21, "Title")
-                dgvMovies.Columns("MPAA").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
                 dgvMovies.Columns("MPAA").MinimumWidth = 45
                 dgvMovies.Columns("MPAA").Resizable = DataGridViewTriState.False
                 dgvMovies.Columns("MPAA").ReadOnly = True
@@ -4482,40 +4496,40 @@ Public Class frmMain
                 dgvMovies.Columns("MPAA").Visible = Not DataGridView_CheckColumnHide_Movie("MPAA")
                 dgvMovies.Columns("MPAA").ToolTipText = Master.eLang.GetString(401, "MPAA")
                 dgvMovies.Columns("MPAA").HeaderText = Master.eLang.GetString(401, "MPAA")
+                DataGridView_AutoSizeColumn(dgvMovies.Columns("MPAA"), DataGridViewAutoSizeColumnMode.AllCells)
                 dgvMovies.Columns("NfoPath").Width = 20
                 dgvMovies.Columns("NfoPath").Resizable = DataGridViewTriState.False
                 dgvMovies.Columns("NfoPath").ReadOnly = True
                 dgvMovies.Columns("NfoPath").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvMovies.Columns("NfoPath").Visible = Not DataGridView_CheckColumnHide_Movie("NfoPath")
                 dgvMovies.Columns("NfoPath").ToolTipText = Master.eLang.GetString(150, "Nfo")
-                dgvMovies.Columns("OriginalTitle").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
                 dgvMovies.Columns("OriginalTitle").Resizable = DataGridViewTriState.False
                 dgvMovies.Columns("OriginalTitle").ReadOnly = True
                 dgvMovies.Columns("OriginalTitle").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvMovies.Columns("OriginalTitle").Visible = Not DataGridView_CheckColumnHide_Movie("OriginalTitle")
                 dgvMovies.Columns("OriginalTitle").ToolTipText = Master.eLang.GetString(302, "Original Title")
                 dgvMovies.Columns("OriginalTitle").HeaderText = Master.eLang.GetString(302, "Original Title")
+                DataGridView_AutoSizeColumn(dgvMovies.Columns("OriginalTitle"), DataGridViewAutoSizeColumnMode.AllCells)
                 dgvMovies.Columns("PosterPath").Width = 20
                 dgvMovies.Columns("PosterPath").Resizable = DataGridViewTriState.False
                 dgvMovies.Columns("PosterPath").ReadOnly = True
                 dgvMovies.Columns("PosterPath").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvMovies.Columns("PosterPath").Visible = Not DataGridView_CheckColumnHide_Movie("PosterPath")
                 dgvMovies.Columns("PosterPath").ToolTipText = Master.eLang.GetString(148, "Poster")
-                dgvMovies.Columns("Rating").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCellsExceptHeader
                 dgvMovies.Columns("Rating").MinimumWidth = 30
                 dgvMovies.Columns("Rating").Resizable = DataGridViewTriState.False
                 dgvMovies.Columns("Rating").ReadOnly = True
                 dgvMovies.Columns("Rating").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvMovies.Columns("Rating").Visible = Not DataGridView_CheckColumnHide_Movie("Rating")
                 dgvMovies.Columns("Rating").ToolTipText = Master.eLang.GetString(400, "Rating")
-                dgvMovies.Columns("premiered").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
+                DataGridView_AutoSizeColumn(dgvMovies.Columns("Rating"), DataGridViewAutoSizeColumnMode.AllCellsExceptHeader)
                 dgvMovies.Columns("premiered").MinimumWidth = 30
                 dgvMovies.Columns("premiered").Resizable = DataGridViewTriState.False
                 dgvMovies.Columns("premiered").ReadOnly = True
                 dgvMovies.Columns("premiered").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvMovies.Columns("premiered").Visible = Not DataGridView_CheckColumnHide_Movie("premiered")
                 dgvMovies.Columns("premiered").ToolTipText = Master.eLang.GetString(724, "remiered")
-                dgvMovies.Columns("Runtime").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
+                DataGridView_AutoSizeColumn(dgvMovies.Columns("premiered"), DataGridViewAutoSizeColumnMode.AllCells)
                 dgvMovies.Columns("Runtime").MinimumWidth = 45
                 dgvMovies.Columns("Runtime").Resizable = DataGridViewTriState.False
                 dgvMovies.Columns("Runtime").ReadOnly = True
@@ -4523,7 +4537,7 @@ Public Class frmMain
                 dgvMovies.Columns("Runtime").Visible = Not DataGridView_CheckColumnHide_Movie("Runtime")
                 dgvMovies.Columns("Runtime").ToolTipText = Master.eLang.GetString(238, "Runtime")
                 dgvMovies.Columns("Runtime").HeaderText = Master.eLang.GetString(238, "Runtime")
-                dgvMovies.Columns("Studio").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
+                DataGridView_AutoSizeColumn(dgvMovies.Columns("Runtime"), DataGridViewAutoSizeColumnMode.AllCells)
                 dgvMovies.Columns("Studio").MinimumWidth = 45
                 dgvMovies.Columns("Studio").Resizable = DataGridViewTriState.False
                 dgvMovies.Columns("Studio").ReadOnly = True
@@ -4531,13 +4545,13 @@ Public Class frmMain
                 dgvMovies.Columns("Studio").Visible = Not DataGridView_CheckColumnHide_Movie("Studio")
                 dgvMovies.Columns("Studio").ToolTipText = Master.eLang.GetString(395, "Studio")
                 dgvMovies.Columns("Studio").HeaderText = Master.eLang.GetString(395, "Studio")
+                DataGridView_AutoSizeColumn(dgvMovies.Columns("Studio"), DataGridViewAutoSizeColumnMode.AllCells)
                 dgvMovies.Columns("ThemePath").Width = 20
                 dgvMovies.Columns("ThemePath").Resizable = DataGridViewTriState.False
                 dgvMovies.Columns("ThemePath").ReadOnly = True
                 dgvMovies.Columns("ThemePath").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvMovies.Columns("ThemePath").Visible = Not DataGridView_CheckColumnHide_Movie("ThemePath")
                 dgvMovies.Columns("ThemePath").ToolTipText = Master.eLang.GetString(1118, "Theme")
-                dgvMovies.Columns("TMDB").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
                 dgvMovies.Columns("TMDB").MinimumWidth = 45
                 dgvMovies.Columns("TMDB").Resizable = DataGridViewTriState.False
                 dgvMovies.Columns("TMDB").ReadOnly = True
@@ -4545,7 +4559,7 @@ Public Class frmMain
                 dgvMovies.Columns("TMDB").Visible = Not DataGridView_CheckColumnHide_Movie("TMDB")
                 dgvMovies.Columns("TMDB").ToolTipText = "TMDb ID"
                 dgvMovies.Columns("TMDB").HeaderText = "TMDb"
-                dgvMovies.Columns("Top250").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
+                DataGridView_AutoSizeColumn(dgvMovies.Columns("TMDB"), DataGridViewAutoSizeColumnMode.AllCells)
                 dgvMovies.Columns("Top250").MinimumWidth = 35
                 dgvMovies.Columns("Top250").Resizable = DataGridViewTriState.False
                 dgvMovies.Columns("Top250").ReadOnly = True
@@ -4553,33 +4567,34 @@ Public Class frmMain
                 dgvMovies.Columns("Top250").Visible = Not DataGridView_CheckColumnHide_Movie("Top250")
                 dgvMovies.Columns("Top250").ToolTipText = Master.eLang.GetString(591, "Top 250")
                 dgvMovies.Columns("Top250").HeaderText = "250"
+                DataGridView_AutoSizeColumn(dgvMovies.Columns("Top250"), DataGridViewAutoSizeColumnMode.AllCells)
                 dgvMovies.Columns("TrailerPath").Width = 20
                 dgvMovies.Columns("TrailerPath").Resizable = DataGridViewTriState.False
                 dgvMovies.Columns("TrailerPath").ReadOnly = True
                 dgvMovies.Columns("TrailerPath").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvMovies.Columns("TrailerPath").Visible = Not DataGridView_CheckColumnHide_Movie("TrailerPath")
                 dgvMovies.Columns("TrailerPath").ToolTipText = Master.eLang.GetString(151, "Trailer")
-                dgvMovies.Columns("iUserRating").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCellsExceptHeader
                 dgvMovies.Columns("iUserRating").MinimumWidth = 30
                 dgvMovies.Columns("iUserRating").Resizable = DataGridViewTriState.False
                 dgvMovies.Columns("iUserRating").ReadOnly = True
                 dgvMovies.Columns("iUserRating").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvMovies.Columns("iUserRating").Visible = Not DataGridView_CheckColumnHide_Movie("iUserRating")
                 dgvMovies.Columns("iUserRating").ToolTipText = Master.eLang.GetString(1467, "User Rating")
-                dgvMovies.Columns("VideoSource").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
+                DataGridView_AutoSizeColumn(dgvMovies.Columns("iUserRating"), DataGridViewAutoSizeColumnMode.AllCellsExceptHeader)
                 dgvMovies.Columns("VideoSource").MinimumWidth = 30
                 dgvMovies.Columns("VideoSource").Resizable = DataGridViewTriState.False
                 dgvMovies.Columns("VideoSource").ReadOnly = True
                 dgvMovies.Columns("VideoSource").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvMovies.Columns("VideoSource").Visible = Not DataGridView_CheckColumnHide_Movie("VideoSource")
                 dgvMovies.Columns("VideoSource").ToolTipText = Master.eLang.GetString(824, "Video Source")
-                dgvMovies.Columns("Year").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
+                DataGridView_AutoSizeColumn(dgvMovies.Columns("VideoSource"), DataGridViewAutoSizeColumnMode.AllCells)
                 dgvMovies.Columns("Year").Resizable = DataGridViewTriState.False
                 dgvMovies.Columns("Year").ReadOnly = True
                 dgvMovies.Columns("Year").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvMovies.Columns("Year").Visible = Not DataGridView_CheckColumnHide_Movie("Year")
                 dgvMovies.Columns("Year").ToolTipText = Master.eLang.GetString(278, "Year")
                 dgvMovies.Columns("Year").HeaderText = Master.eLang.GetString(278, "Year")
+                DataGridView_AutoSizeColumn(dgvMovies.Columns("Year"), DataGridViewAutoSizeColumnMode.AllCells)
 
                 dgvMovies.Columns("idMovie").ValueType = GetType(Long)
 
@@ -4654,7 +4669,6 @@ Public Class frmMain
                 dgvMovieSets.Columns("LandscapePath").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvMovieSets.Columns("LandscapePath").Visible = Not DataGridView_CheckColumnHide_Movieset("LandscapePath")
                 dgvMovieSets.Columns("LandscapePath").ToolTipText = Master.eLang.GetString(1035, "Landscape")
-                dgvMovieSets.Columns("Language").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
                 dgvMovieSets.Columns("Language").MinimumWidth = 45
                 dgvMovieSets.Columns("Language").Resizable = DataGridViewTriState.False
                 dgvMovieSets.Columns("Language").ReadOnly = True
@@ -4662,6 +4676,7 @@ Public Class frmMain
                 dgvMovieSets.Columns("Language").Visible = Not DataGridView_CheckColumnHide_Movieset("Language")
                 dgvMovieSets.Columns("Language").ToolTipText = Master.eLang.GetString(610, "Language")
                 dgvMovieSets.Columns("Language").HeaderText = Master.eLang.GetString(610, "Language")
+                DataGridView_AutoSizeColumn(dgvMovieSets.Columns("Language"), DataGridViewAutoSizeColumnMode.AllCells)
                 dgvMovieSets.Columns("ListTitle").Resizable = DataGridViewTriState.False
                 dgvMovieSets.Columns("ListTitle").ReadOnly = True
                 dgvMovieSets.Columns("ListTitle").MinimumWidth = 83
@@ -4681,7 +4696,6 @@ Public Class frmMain
                 dgvMovieSets.Columns("PosterPath").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvMovieSets.Columns("PosterPath").Visible = Not DataGridView_CheckColumnHide_Movieset("PosterPath")
                 dgvMovieSets.Columns("PosterPath").ToolTipText = Master.eLang.GetString(148, "Poster")
-                dgvMovieSets.Columns("TMDBColID").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
                 dgvMovieSets.Columns("TMDBColID").MinimumWidth = 45
                 dgvMovieSets.Columns("TMDBColID").Resizable = DataGridViewTriState.False
                 dgvMovieSets.Columns("TMDBColID").ReadOnly = True
@@ -4689,6 +4703,7 @@ Public Class frmMain
                 dgvMovieSets.Columns("TMDBColID").Visible = Not DataGridView_CheckColumnHide_Movieset("TMDBColID")
                 dgvMovieSets.Columns("TMDBColID").ToolTipText = Master.eLang.GetString(1135, "Collection ID")
                 dgvMovieSets.Columns("TMDBColID").HeaderText = "TMDb"
+                DataGridView_AutoSizeColumn(dgvMovieSets.Columns("TMDBColID"), DataGridViewAutoSizeColumnMode.AllCells)
 
                 dgvMovieSets.Columns("idSet").ValueType = GetType(Long)
 
@@ -4750,34 +4765,33 @@ Public Class frmMain
                 dgvTVShows.Columns("ClearLogoPath").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvTVShows.Columns("ClearLogoPath").Visible = Not DataGridView_CheckColumnHide_TVShow("ClearLogoPath")
                 dgvTVShows.Columns("ClearLogoPath").ToolTipText = Master.eLang.GetString(1097, "ClearLogo")
-                dgvTVShows.Columns("Country").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
                 dgvTVShows.Columns("Country").Resizable = DataGridViewTriState.False
                 dgvTVShows.Columns("Country").ReadOnly = True
                 dgvTVShows.Columns("Country").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvTVShows.Columns("Country").Visible = Not DataGridView_CheckColumnHide_TVShow("Country")
                 dgvTVShows.Columns("Country").ToolTipText = Master.eLang.GetString(301, "Country")
                 dgvTVShows.Columns("Country").HeaderText = Master.eLang.GetString(301, "Country")
-                dgvTVShows.Columns("Creator").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
+                DataGridView_AutoSizeColumn(dgvTVShows.Columns("Country"), DataGridViewAutoSizeColumnMode.AllCells)
                 dgvTVShows.Columns("Creator").Resizable = DataGridViewTriState.False
                 dgvTVShows.Columns("Creator").ReadOnly = True
                 dgvTVShows.Columns("Creator").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvTVShows.Columns("Creator").Visible = Not DataGridView_CheckColumnHide_TVShow("Creator")
                 dgvTVShows.Columns("Creator").ToolTipText = Master.eLang.GetString(744, "Creators")
                 dgvTVShows.Columns("Creator").HeaderText = Master.eLang.GetString(744, "Creators")
-                dgvTVShows.Columns("Director").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
+                DataGridView_AutoSizeColumn(dgvTVShows.Columns("Creator"), DataGridViewAutoSizeColumnMode.AllCells)
                 dgvTVShows.Columns("Director").Resizable = DataGridViewTriState.False
                 dgvTVShows.Columns("Director").ReadOnly = True
                 dgvTVShows.Columns("Director").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvTVShows.Columns("Director").Visible = Not DataGridView_CheckColumnHide_TVShow("Director")
                 dgvTVShows.Columns("Director").ToolTipText = Master.eLang.GetString(62, "Director")
                 dgvTVShows.Columns("Director").HeaderText = Master.eLang.GetString(62, "Director")
+                DataGridView_AutoSizeColumn(dgvTVShows.Columns("Director"), DataGridViewAutoSizeColumnMode.AllCells)
                 dgvTVShows.Columns("EFanartsPath").Width = 20
                 dgvTVShows.Columns("EFanartsPath").Resizable = DataGridViewTriState.False
                 dgvTVShows.Columns("EFanartsPath").ReadOnly = True
                 dgvTVShows.Columns("EFanartsPath").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvTVShows.Columns("EFanartsPath").Visible = Not DataGridView_CheckColumnHide_TVShow("EFanartsPath")
                 dgvTVShows.Columns("EFanartsPath").ToolTipText = Master.eLang.GetString(992, "Extrafanarts")
-                dgvTVShows.Columns("Episodes").AutoSizeMode = DataGridViewAutoSizeColumnMode.DisplayedCellsExceptHeader
                 dgvTVShows.Columns("Episodes").MinimumWidth = 30
                 dgvTVShows.Columns("Episodes").DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight
                 dgvTVShows.Columns("Episodes").Resizable = DataGridViewTriState.False
@@ -4786,26 +4800,26 @@ Public Class frmMain
                 dgvTVShows.Columns("Episodes").Visible = Not DataGridView_CheckColumnHide_TVShow("Episodes")
                 dgvTVShows.Columns("Episodes").ToolTipText = Master.eLang.GetString(682, "Episodes")
                 dgvTVShows.Columns("Episodes").HeaderText = String.Empty
+                DataGridView_AutoSizeColumn(dgvTVShows.Columns("Episodes"), DataGridViewAutoSizeColumnMode.DisplayedCellsExceptHeader)
                 dgvTVShows.Columns("FanartPath").Width = 20
                 dgvTVShows.Columns("FanartPath").Resizable = DataGridViewTriState.False
                 dgvTVShows.Columns("FanartPath").ReadOnly = True
                 dgvTVShows.Columns("FanartPath").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvTVShows.Columns("FanartPath").Visible = Not DataGridView_CheckColumnHide_TVShow("FanartPath")
                 dgvTVShows.Columns("FanartPath").ToolTipText = Master.eLang.GetString(149, "Fanart")
-                dgvTVShows.Columns("Genre").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
                 dgvTVShows.Columns("Genre").Resizable = DataGridViewTriState.False
                 dgvTVShows.Columns("Genre").ReadOnly = True
                 dgvTVShows.Columns("Genre").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvTVShows.Columns("Genre").Visible = Not DataGridView_CheckColumnHide_TVShow("Genre")
                 dgvTVShows.Columns("Genre").ToolTipText = Master.eLang.GetString(20, "Genre")
                 dgvTVShows.Columns("Genre").HeaderText = Master.eLang.GetString(20, "Genre")
+                DataGridView_AutoSizeColumn(dgvTVShows.Columns("Genre"), DataGridViewAutoSizeColumnMode.AllCells)
                 dgvTVShows.Columns("HasWatched").Width = 20
                 dgvTVShows.Columns("HasWatched").Resizable = DataGridViewTriState.False
                 dgvTVShows.Columns("HasWatched").ReadOnly = True
                 dgvTVShows.Columns("HasWatched").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvTVShows.Columns("HasWatched").Visible = Not DataGridView_CheckColumnHide_TVShow("HasWatched")
                 dgvTVShows.Columns("HasWatched").ToolTipText = Master.eLang.GetString(981, "Watched")
-                dgvTVShows.Columns("Language").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
                 dgvTVShows.Columns("Language").MinimumWidth = 45
                 dgvTVShows.Columns("Language").Resizable = DataGridViewTriState.False
                 dgvTVShows.Columns("Language").ReadOnly = True
@@ -4813,6 +4827,7 @@ Public Class frmMain
                 dgvTVShows.Columns("Language").Visible = Not DataGridView_CheckColumnHide_TVShow("Language")
                 dgvTVShows.Columns("Language").ToolTipText = Master.eLang.GetString(610, "Language")
                 dgvTVShows.Columns("Language").HeaderText = Master.eLang.GetString(610, "Language")
+                DataGridView_AutoSizeColumn(dgvTVShows.Columns("Language"), DataGridViewAutoSizeColumnMode.AllCells)
                 dgvTVShows.Columns("KeyartPath").Width = 20
                 dgvTVShows.Columns("KeyartPath").Resizable = DataGridViewTriState.False
                 dgvTVShows.Columns("KeyartPath").ReadOnly = True
@@ -4832,7 +4847,6 @@ Public Class frmMain
                 dgvTVShows.Columns("ListTitle").Visible = True
                 dgvTVShows.Columns("ListTitle").ToolTipText = Master.eLang.GetString(21, "Title")
                 dgvTVShows.Columns("ListTitle").HeaderText = Master.eLang.GetString(21, "Title")
-                dgvTVShows.Columns("MPAA").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCellsExceptHeader
                 dgvTVShows.Columns("MPAA").MinimumWidth = 45
                 dgvTVShows.Columns("MPAA").Resizable = DataGridViewTriState.False
                 dgvTVShows.Columns("MPAA").ReadOnly = True
@@ -4840,6 +4854,7 @@ Public Class frmMain
                 dgvTVShows.Columns("MPAA").Visible = Not DataGridView_CheckColumnHide_TVShow("MPAA")
                 dgvTVShows.Columns("MPAA").ToolTipText = Master.eLang.GetString(401, "MPAA")
                 dgvTVShows.Columns("MPAA").HeaderText = Master.eLang.GetString(401, "MPAA")
+                DataGridView_AutoSizeColumn(dgvTVShows.Columns("MPAA"), DataGridViewAutoSizeColumnMode.AllCellsExceptHeader)
                 dgvTVShows.Columns("NfoPath").Width = 20
                 dgvTVShows.Columns("NfoPath").Resizable = DataGridViewTriState.False
                 dgvTVShows.Columns("NfoPath").ReadOnly = True
@@ -4852,82 +4867,82 @@ Public Class frmMain
                 dgvTVShows.Columns("PosterPath").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvTVShows.Columns("PosterPath").Visible = Not DataGridView_CheckColumnHide_TVShow("PosterPath")
                 dgvTVShows.Columns("PosterPath").ToolTipText = Master.eLang.GetString(148, "Poster")
-                dgvTVShows.Columns("Premiered").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
                 dgvTVShows.Columns("Premiered").Resizable = DataGridViewTriState.False
                 dgvTVShows.Columns("Premiered").ReadOnly = True
                 dgvTVShows.Columns("Premiered").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvTVShows.Columns("Premiered").Visible = Not DataGridView_CheckColumnHide_TVShow("Premiered")
                 dgvTVShows.Columns("Premiered").ToolTipText = Master.eLang.GetString(724, "Premiered")
                 dgvTVShows.Columns("Premiered").HeaderText = Master.eLang.GetString(724, "Premiered")
-                dgvTVShows.Columns("Rating").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCellsExceptHeader
+                DataGridView_AutoSizeColumn(dgvTVShows.Columns("Premiered"), DataGridViewAutoSizeColumnMode.AllCells)
                 dgvTVShows.Columns("Rating").MinimumWidth = 30
                 dgvTVShows.Columns("Rating").Resizable = DataGridViewTriState.False
                 dgvTVShows.Columns("Rating").ReadOnly = True
                 dgvTVShows.Columns("Rating").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvTVShows.Columns("Rating").Visible = Not DataGridView_CheckColumnHide_TVShow("Rating")
                 dgvTVShows.Columns("Rating").ToolTipText = Master.eLang.GetString(400, "Rating")
-                dgvTVShows.Columns("Runtime").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
+                DataGridView_AutoSizeColumn(dgvTVShows.Columns("Rating"), DataGridViewAutoSizeColumnMode.AllCellsExceptHeader)
                 dgvTVShows.Columns("Runtime").Resizable = DataGridViewTriState.False
                 dgvTVShows.Columns("Runtime").ReadOnly = True
                 dgvTVShows.Columns("Runtime").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvTVShows.Columns("Runtime").Visible = Not DataGridView_CheckColumnHide_TVShow("Runtime")
                 dgvTVShows.Columns("Runtime").ToolTipText = Master.eLang.GetString(238, "Runtime")
                 dgvTVShows.Columns("Runtime").HeaderText = Master.eLang.GetString(238, "Runtime")
-                dgvTVShows.Columns("Status").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
+                DataGridView_AutoSizeColumn(dgvTVShows.Columns("Runtime"), DataGridViewAutoSizeColumnMode.AllCells)
                 dgvTVShows.Columns("Status").Resizable = DataGridViewTriState.False
                 dgvTVShows.Columns("Status").ReadOnly = True
                 dgvTVShows.Columns("Status").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvTVShows.Columns("Status").Visible = Not DataGridView_CheckColumnHide_TVShow("Status")
                 dgvTVShows.Columns("Status").ToolTipText = Master.eLang.GetString(215, "Status")
                 dgvTVShows.Columns("Status").HeaderText = Master.eLang.GetString(215, "Status")
-                dgvTVShows.Columns("strIMDB").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
+                DataGridView_AutoSizeColumn(dgvTVShows.Columns("Status"), DataGridViewAutoSizeColumnMode.AllCells)
                 dgvTVShows.Columns("strIMDB").Resizable = DataGridViewTriState.False
                 dgvTVShows.Columns("strIMDB").ReadOnly = True
                 dgvTVShows.Columns("strIMDB").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvTVShows.Columns("strIMDB").Visible = Not DataGridView_CheckColumnHide_TVShow("strIMDB")
                 dgvTVShows.Columns("strIMDB").ToolTipText = "IMDb ID"
                 dgvTVShows.Columns("strIMDB").HeaderText = "IMDb"
-                dgvTVShows.Columns("strOriginalTitle").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
+                DataGridView_AutoSizeColumn(dgvTVShows.Columns("strIMDB"), DataGridViewAutoSizeColumnMode.AllCells)
                 dgvTVShows.Columns("strOriginalTitle").Resizable = DataGridViewTriState.False
                 dgvTVShows.Columns("strOriginalTitle").ReadOnly = True
                 dgvTVShows.Columns("strOriginalTitle").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvTVShows.Columns("strOriginalTitle").Visible = Not DataGridView_CheckColumnHide_TVShow("strOriginalTitle")
                 dgvTVShows.Columns("strOriginalTitle").ToolTipText = Master.eLang.GetString(302, "Original Title")
                 dgvTVShows.Columns("strOriginalTitle").HeaderText = Master.eLang.GetString(302, "Original Title")
-                dgvTVShows.Columns("strTMDB").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
+                DataGridView_AutoSizeColumn(dgvTVShows.Columns("strOriginalTitle"), DataGridViewAutoSizeColumnMode.AllCells)
                 dgvTVShows.Columns("strTMDB").Resizable = DataGridViewTriState.False
                 dgvTVShows.Columns("strTMDB").ReadOnly = True
                 dgvTVShows.Columns("strTMDB").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvTVShows.Columns("strTMDB").Visible = Not DataGridView_CheckColumnHide_TVShow("strTMDB")
                 dgvTVShows.Columns("strTMDB").ToolTipText = "TMDb ID"
                 dgvTVShows.Columns("strTMDB").HeaderText = "TMDb"
-                dgvTVShows.Columns("Studio").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
+                DataGridView_AutoSizeColumn(dgvTVShows.Columns("strTMDB"), DataGridViewAutoSizeColumnMode.AllCells)
                 dgvTVShows.Columns("Studio").Resizable = DataGridViewTriState.False
                 dgvTVShows.Columns("Studio").ReadOnly = True
                 dgvTVShows.Columns("Studio").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvTVShows.Columns("Studio").Visible = Not DataGridView_CheckColumnHide_TVShow("Studio")
                 dgvTVShows.Columns("Studio").ToolTipText = Master.eLang.GetString(395, "Studio")
                 dgvTVShows.Columns("Studio").HeaderText = Master.eLang.GetString(395, "Studio")
+                DataGridView_AutoSizeColumn(dgvTVShows.Columns("Studio"), DataGridViewAutoSizeColumnMode.AllCells)
                 dgvTVShows.Columns("ThemePath").Width = 20
                 dgvTVShows.Columns("ThemePath").Resizable = DataGridViewTriState.False
                 dgvTVShows.Columns("ThemePath").ReadOnly = True
                 dgvTVShows.Columns("ThemePath").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvTVShows.Columns("ThemePath").Visible = Not DataGridView_CheckColumnHide_TVShow("ThemePath")
                 dgvTVShows.Columns("ThemePath").ToolTipText = Master.eLang.GetString(1118, "Theme")
-                dgvTVShows.Columns("TVDB").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
                 dgvTVShows.Columns("TVDB").Resizable = DataGridViewTriState.False
                 dgvTVShows.Columns("TVDB").ReadOnly = True
                 dgvTVShows.Columns("TVDB").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvTVShows.Columns("TVDB").Visible = Not DataGridView_CheckColumnHide_TVShow("TVDB")
                 dgvTVShows.Columns("TVDB").ToolTipText = "TVDb ID"
                 dgvTVShows.Columns("TVDB").HeaderText = "TVDb"
-                dgvTVShows.Columns("iUserRating").AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCellsExceptHeader
+                DataGridView_AutoSizeColumn(dgvTVShows.Columns("TVDB"), DataGridViewAutoSizeColumnMode.AllCells)
                 dgvTVShows.Columns("iUserRating").MinimumWidth = 30
                 dgvTVShows.Columns("iUserRating").Resizable = DataGridViewTriState.False
                 dgvTVShows.Columns("iUserRating").ReadOnly = True
                 dgvTVShows.Columns("iUserRating").SortMode = DataGridViewColumnSortMode.Automatic
                 dgvTVShows.Columns("iUserRating").Visible = Not DataGridView_CheckColumnHide_TVShow("iUserRating")
                 dgvTVShows.Columns("iUserRating").ToolTipText = Master.eLang.GetString(1467, "User Rating")
+                DataGridView_AutoSizeColumn(dgvTVShows.Columns("iUserRating"), DataGridViewAutoSizeColumnMode.AllCellsExceptHeader)
 
                 dgvTVShows.Columns("idShow").ValueType = GetType(Long)
 
@@ -14008,21 +14023,27 @@ Public Class frmMain
         End If
     End Function
 
+    ''' <summary>The first tab is selected right after all lists have been loaded</summary>
+    Private _startupListsAreLoaded As Boolean
+
     Private Sub MainTab_SelectedIndexChanged(ByVal sender As Object, ByVal e As EventArgs) Handles tcMain.SelectedIndexChanged
         InfoScreen_Clear()
         InfoScreen_Show_NoInformation(False)
         Dim currMainTabTag = MainTab_GetCurrentTag()
         ModulesManager.Instance.RuntimeObjects.MediaTabSelected = currMainTabTag
+        Dim listsAreLoaded = _startupListsAreLoaded
+        _startupListsAreLoaded = False
         Select Case currMainTabTag.ContentType
             Case Enums.ContentType.Movie
                 'fixing TV-Splitter issues
                 RemoveHandler scTV.SplitterMoved, AddressOf MediaList_SplitContianer_TV_SplitterMoved
                 RemoveHandler scTVSeasonsEpisodes.SplitterMoved, AddressOf MediaList_SplitContianer_TV_SplitterMoved
 
+                Dim isLoaded = listsAreLoaded AndAlso currList_Movies = currMainTabTag.DefaultList
                 currList_Movies = currMainTabTag.DefaultList
                 cbFilterLists_Movies.SelectedValue = currList_Movies
                 ModulesManager.Instance.RuntimeObjects.ListMovies = currList_Movies
-                DataGridView_FillList_Main(True, False, False)
+                If Not isLoaded Then DataGridView_FillList_Main(True, False, False)
                 mnuMainTools.Enabled = True
                 cmnuTrayTools.Enabled = True
                 mnuScrapeMovies.Visible = True
@@ -14064,10 +14085,11 @@ Public Class frmMain
                 RemoveHandler scTV.SplitterMoved, AddressOf MediaList_SplitContianer_TV_SplitterMoved
                 RemoveHandler scTVSeasonsEpisodes.SplitterMoved, AddressOf MediaList_SplitContianer_TV_SplitterMoved
 
+                Dim isLoaded = listsAreLoaded AndAlso currList_Moviesets = currMainTabTag.DefaultList
                 currList_Moviesets = currMainTabTag.DefaultList
                 cbFilterLists_MovieSets.SelectedValue = currList_Moviesets
                 ModulesManager.Instance.RuntimeObjects.ListMovieSets = currList_Moviesets
-                DataGridView_FillList_Main(False, True, False)
+                If Not isLoaded Then DataGridView_FillList_Main(False, True, False)
                 mnuMainTools.Enabled = True
                 cmnuTrayTools.Enabled = True
                 mnuScrapeMovies.Visible = False
@@ -14104,10 +14126,11 @@ Public Class frmMain
                 End If
 
             Case Enums.ContentType.TV
+                Dim isLoaded = listsAreLoaded AndAlso currList_TVShows = currMainTabTag.DefaultList
                 currList_TVShows = currMainTabTag.DefaultList
                 cbFilterLists_Shows.SelectedValue = currList_TVShows
                 ModulesManager.Instance.RuntimeObjects.ListTVShows = currList_TVShows
-                DataGridView_FillList_Main(False, False, True)
+                If Not isLoaded Then DataGridView_FillList_Main(False, False, True)
                 mnuMainTools.Enabled = True
                 cmnuTrayTools.Enabled = True
                 mnuScrapeMovies.Visible = False
@@ -15865,7 +15888,8 @@ Public Class frmMain
                     tScrapeItem.ScrapeModifiers.MainTrailer) Then
                     Dim tModifiers As New Structures.ScrapeModifiers With {.MainNFO = True}
                     Dim tOptions As New Structures.ScrapeOptions 'set all values to false to not override any field. ID's are always determined.
-                    If ModulesManager.Instance.ScrapeData_Movie(DBScrapeMovie, tModifiers, Args.ScrapeType, tOptions, Args.ScrapeList.Count = 1) Then
+                    If ModulesManager.Instance.ScrapeData_MovieWithOutcome(DBScrapeMovie, tModifiers, Args.ScrapeType, tOptions, Args.ScrapeList.Count = 1, False,
+                                                                           Function() bwMovieScraper.CancellationPending) <> MetadataScrapeOutcome.Success Then
                         logger.Trace(String.Format("[Movie Scraper] [Cancelled] Scraping {0}", OldTitle))
                         Cancelled = True
                         If Args.ScrapeType = Enums.ScrapeType.SingleAuto OrElse Args.ScrapeType = Enums.ScrapeType.SingleField OrElse Args.ScrapeType = Enums.ScrapeType.SingleScrape Then
@@ -15920,7 +15944,7 @@ Public Class frmMain
                             End Using
                         Else
                             'autoscraping
-                            Images.SetPreferredImages(DBScrapeMovie, SearchResultsContainer, tScrapeItem.ScrapeModifiers, IsAutoScraper:=True)
+                            Images.SetPreferredImages(DBScrapeMovie, SearchResultsContainer, tScrapeItem.ScrapeModifiers, IsAutoScraper:=True, cancellationPending:=Function() bwMovieScraper.CancellationPending)
                         End If
                     End If
                 End If
@@ -16000,8 +16024,9 @@ Public Class frmMain
                 If bwMovieScraper.CancellationPending Then Exit For
 
                 If Not (Args.ScrapeType = Enums.ScrapeType.SingleScrape) Then
-                    ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.ScraperMulti_Movie, Nothing, Nothing, False, DBScrapeMovie)
                     bwMovieScraper.ReportProgress(-3, String.Concat(Master.eLang.GetString(399, "Downloading and Saving Contents into Database"), ":"))
+                    If Not ArtworkDownloads.Prepare(DBScrapeMovie, False, Function() bwMovieScraper.CancellationPending) Then Exit For
+                    ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.ScraperMulti_Movie, Nothing, Nothing, False, DBScrapeMovie)
                     Master.DB.Save_Movie(DBScrapeMovie, False, tScrapeItem.ScrapeModifiers.MainNFO OrElse tScrapeItem.ScrapeModifiers.MainMeta OrElse trailerLinkUpdated, True, True, False)
                     bwMovieScraper.ReportProgress(-2, DBScrapeMovie.ID)
                     bwMovieScraper.ReportProgress(-1, If(Not OldTitle = NewTitle, String.Format(Master.eLang.GetString(812, "Old Title: {0} | New Title: {1}"), OldTitle, NewTitle), NewTitle))
@@ -16078,7 +16103,8 @@ Public Class frmMain
 
             If tScrapeItem.ScrapeModifiers.MainNFO Then
                 bwMovieSetScraper.ReportProgress(-3, String.Concat(Master.eLang.GetString(253, "Scraping Data"), ":"))
-                If ModulesManager.Instance.ScrapeData_Movieset(DBScrapeMovieSet, tScrapeItem.ScrapeModifiers, Args.ScrapeType, Args.ScrapeOptions, Args.ScrapeList.Count = 1) Then
+                If ModulesManager.Instance.ScrapeData_Movieset(DBScrapeMovieSet, tScrapeItem.ScrapeModifiers, Args.ScrapeType, Args.ScrapeOptions, Args.ScrapeList.Count = 1,
+                                                                       Function() bwMovieSetScraper.CancellationPending) Then
                     logger.Trace(String.Format("[MovieSet Scraper] [Cancelled] Scraping {0}", OldTitle))
                     Cancelled = True
                     If Args.ScrapeType = Enums.ScrapeType.SingleAuto OrElse Args.ScrapeType = Enums.ScrapeType.SingleField OrElse Args.ScrapeType = Enums.ScrapeType.SingleScrape Then
@@ -16097,7 +16123,8 @@ Public Class frmMain
                     tScrapeItem.ScrapeModifiers.MainLandscape Or
                     tScrapeItem.ScrapeModifiers.MainPoster) Then
                     Dim tOpt As New Structures.ScrapeOptions 'all false value not to override any field
-                    If ModulesManager.Instance.ScrapeData_Movieset(DBScrapeMovieSet, tScrapeItem.ScrapeModifiers, Args.ScrapeType, tOpt, Args.ScrapeList.Count = 1) Then
+                    If ModulesManager.Instance.ScrapeData_Movieset(DBScrapeMovieSet, tScrapeItem.ScrapeModifiers, Args.ScrapeType, tOpt, Args.ScrapeList.Count = 1,
+                                                                           Function() bwMovieSetScraper.CancellationPending) Then
                         logger.Trace(String.Format("[MovieSet Scraper] [Cancelled] Scraping {0}", OldTitle))
                         Cancelled = True
                         Exit For
@@ -16128,7 +16155,8 @@ Public Class frmMain
 
                     Dim SearchResultsContainer As New MediaContainers.SearchResultsContainer
                     bwMovieSetScraper.ReportProgress(-3, String.Concat(Master.eLang.GetString(254, "Scraping Images"), ":"))
-                    If Not ModulesManager.Instance.ScrapeImage_Movieset(DBScrapeMovieSet, SearchResultsContainer, tScrapeItem.ScrapeModifiers) Then
+                    If Not ModulesManager.Instance.ScrapeImage_Movieset(DBScrapeMovieSet, SearchResultsContainer, tScrapeItem.ScrapeModifiers,
+                                                                            Function() bwMovieSetScraper.CancellationPending) Then
                         If Args.ScrapeType = Enums.ScrapeType.SingleScrape AndAlso Master.eSettings.MovieSetImagesDisplayImageSelect Then
                             Using dImgSelect As New dlgImgSelect
                                 If dImgSelect.ShowDialog(DBScrapeMovieSet, SearchResultsContainer, tScrapeItem.ScrapeModifiers) <> DialogResult.OK Then
@@ -16139,7 +16167,7 @@ Public Class frmMain
                             End Using
                         Else
                             'autoscraping
-                            Images.SetPreferredImages(DBScrapeMovieSet, SearchResultsContainer, tScrapeItem.ScrapeModifiers, IsAutoScraper:=True)
+                            Images.SetPreferredImages(DBScrapeMovieSet, SearchResultsContainer, tScrapeItem.ScrapeModifiers, IsAutoScraper:=True, cancellationPending:=Function() bwMovieSetScraper.CancellationPending)
                         End If
                     End If
                 End If
@@ -16148,6 +16176,7 @@ Public Class frmMain
 
                 If Not (Args.ScrapeType = Enums.ScrapeType.SingleScrape) Then
                     bwMovieSetScraper.ReportProgress(-3, String.Concat(Master.eLang.GetString(399, "Downloading and Saving Contents into Database"), ":"))
+                    If Not ArtworkDownloads.Prepare(DBScrapeMovieSet, False, Function() bwMovieSetScraper.CancellationPending) Then Exit For
                     Master.DB.Save_MovieSet(DBScrapeMovieSet, True, True, True, True, True)
                     bwMovieSetScraper.ReportProgress(-2, DBScrapeMovieSet.ID)
                     bwMovieSetScraper.ReportProgress(-1, If(Not OldTitle = NewTitle, String.Format(Master.eLang.GetString(812, "Old Title: {0} | New Title: {1}"), OldTitle, NewTitle), NewTitle))
@@ -16221,7 +16250,8 @@ Public Class frmMain
                     tScrapeItem.ScrapeModifiers.MainPoster Or
                     tScrapeItem.ScrapeModifiers.MainTheme) Then
                     Dim tOpt As New Structures.ScrapeOptions 'all false value not to override any field
-                    If ModulesManager.Instance.ScrapeData_TVEpisode(DBScrapeEpisode, tOpt, Args.ScrapeList.Count = 1) Then
+                    If ModulesManager.Instance.ScrapeData_TVEpisodeWithOutcome(DBScrapeEpisode, tOpt, Args.ScrapeList.Count = 1,
+                                                                               Function() bwTVEpisodeScraper.CancellationPending) <> MetadataScrapeOutcome.Success Then
                         Cancelled = True
                         Exit For
                     End If
@@ -16263,7 +16293,7 @@ Public Class frmMain
                             End Using
                         Else
                             'autoscraping
-                            Images.SetPreferredImages(DBScrapeEpisode, SearchResultsContainer, tScrapeItem.ScrapeModifiers, IsAutoScraper:=True)
+                            Images.SetPreferredImages(DBScrapeEpisode, SearchResultsContainer, tScrapeItem.ScrapeModifiers, IsAutoScraper:=True, cancellationPending:=Function() bwTVEpisodeScraper.CancellationPending)
                         End If
                     End If
                 End If
@@ -16271,8 +16301,9 @@ Public Class frmMain
                 If bwTVEpisodeScraper.CancellationPending Then Exit For
 
                 If Not (Args.ScrapeType = Enums.ScrapeType.SingleScrape) Then
-                    ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.ScraperMulti_TVEpisode, Nothing, Nothing, False, DBScrapeEpisode)
                     bwTVEpisodeScraper.ReportProgress(-3, String.Concat(Master.eLang.GetString(399, "Downloading and Saving Contents into Database"), ":"))
+                    If Not ArtworkDownloads.Prepare(DBScrapeEpisode, False, Function() bwTVEpisodeScraper.CancellationPending) Then Exit For
+                    ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.ScraperMulti_TVEpisode, Nothing, Nothing, False, DBScrapeEpisode)
                     Master.DB.Save_TVEpisode(DBScrapeEpisode, False, tScrapeItem.ScrapeModifiers.EpisodeNFO OrElse tScrapeItem.ScrapeModifiers.EpisodeMeta, True, True, True)
                     bwTVEpisodeScraper.ReportProgress(-2, DBScrapeEpisode.ID)
                     bwTVEpisodeScraper.ReportProgress(-1, If(Not OldEpisodeTitle = NewEpisodeTitle, String.Format(Master.eLang.GetString(812, "Old Title: {0} | New Title: {1}"), OldEpisodeTitle, NewEpisodeTitle), NewEpisodeTitle))
@@ -16380,7 +16411,7 @@ Public Class frmMain
                             End Using
                         Else
                             'autoscraping
-                            Images.SetPreferredImages(DBScrapeSeason, SearchResultsContainer, tScrapeItem.ScrapeModifiers, IsAutoScraper:=True)
+                            Images.SetPreferredImages(DBScrapeSeason, SearchResultsContainer, tScrapeItem.ScrapeModifiers, IsAutoScraper:=True, cancellationPending:=Function() bwTVSeasonScraper.CancellationPending)
                         End If
                     End If
                 End If
@@ -16388,8 +16419,9 @@ Public Class frmMain
                 If bwTVSeasonScraper.CancellationPending Then Exit For
 
                 If Not (Args.ScrapeType = Enums.ScrapeType.SingleScrape) Then
-                    ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.ScraperMulti_TVSeason, Nothing, Nothing, False, DBScrapeSeason)
                     bwTVSeasonScraper.ReportProgress(-3, String.Concat(Master.eLang.GetString(399, "Downloading and Saving Contents into Database"), ":"))
+                    If Not ArtworkDownloads.Prepare(DBScrapeSeason, False, Function() bwTVSeasonScraper.CancellationPending) Then Exit For
+                    ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.ScraperMulti_TVSeason, Nothing, Nothing, False, DBScrapeSeason)
                     Master.DB.Save_TVSeason(DBScrapeSeason, False, True, True)
                     bwTVSeasonScraper.ReportProgress(-2, DBScrapeSeason.ID)
                 End If
@@ -16461,7 +16493,8 @@ Public Class frmMain
                     tScrapeItem.ScrapeModifiers.MainPoster Or
                     tScrapeItem.ScrapeModifiers.MainTheme) Then
                     Dim tOpt As New Structures.ScrapeOptions 'all false value not to override any field
-                    If ModulesManager.Instance.ScrapeData_TVShow(DBScrapeShow, tScrapeItem.ScrapeModifiers, Args.ScrapeType, tOpt, Args.ScrapeList.Count = 1) Then
+                    If ModulesManager.Instance.ScrapeData_TVShowWithOutcome(DBScrapeShow, tScrapeItem.ScrapeModifiers, Args.ScrapeType, tOpt, Args.ScrapeList.Count = 1,
+                                                                            Function() bwTVScraper.CancellationPending) <> MetadataScrapeOutcome.Success Then
                         Cancelled = True
                         Exit For
                     End If
@@ -16494,7 +16527,7 @@ Public Class frmMain
                         End Using
                     Else
                         'autoscraping
-                        Images.SetPreferredImages(DBScrapeShow, SearchResultsContainer, tScrapeItem.ScrapeModifiers, IsAutoScraper:=True)
+                        Images.SetPreferredImages(DBScrapeShow, SearchResultsContainer, tScrapeItem.ScrapeModifiers, IsAutoScraper:=True, cancellationPending:=Function() bwTVScraper.CancellationPending)
                     End If
                 End If
 
@@ -16542,8 +16575,9 @@ Public Class frmMain
 
                 If bwTVScraper.CancellationPending Then Exit For
                 If Not (Args.ScrapeType = Enums.ScrapeType.SingleScrape) Then
-                    ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.ScraperMulti_TVShow, Nothing, Nothing, False, DBScrapeShow)
                     bwTVScraper.ReportProgress(-3, String.Concat(Master.eLang.GetString(399, "Downloading and Saving Contents into Database"), ":"))
+                    If Not ArtworkDownloads.Prepare(DBScrapeShow, tScrapeItem.ScrapeModifiers.withEpisodes, Function() bwTVScraper.CancellationPending) Then Exit For
+                    ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.ScraperMulti_TVShow, Nothing, Nothing, False, DBScrapeShow)
                     Master.DB.Save_TVShow(DBScrapeShow, False, tScrapeItem.ScrapeModifiers.MainNFO OrElse tScrapeItem.ScrapeModifiers.MainMeta, True, tScrapeItem.ScrapeModifiers.withEpisodes)
                     bwTVScraper.ReportProgress(-2, DBScrapeShow.ID)
                     bwTVScraper.ReportProgress(-1, If(Not OldTitle = NewTitle, String.Format(Master.eLang.GetString(812, "Old Title: {0} | New Title: {1}"), OldTitle, NewTitle), NewTitle))
@@ -17041,6 +17075,7 @@ Public Class frmMain
                 dgvMovies.Columns("TMDB").Visible = Not DataGridView_CheckColumnHide_Movie("TMDB")
                 dgvMovies.Columns("TrailerPath").Visible = Not DataGridView_CheckColumnHide_Movie("TrailerPath")
                 dgvMovies.Columns("Year").Visible = Not DataGridView_CheckColumnHide_Movie("Year")
+                DataGridView_AutoSizeShownColumns(dgvMovies)
             End If
 
             If dgvMovieSets.RowCount > 0 Then
@@ -17052,6 +17087,7 @@ Public Class frmMain
                 dgvMovieSets.Columns("LandscapePath").Visible = Not DataGridView_CheckColumnHide_Movieset("LandscapePath")
                 dgvMovieSets.Columns("NfoPath").Visible = Not DataGridView_CheckColumnHide_Movieset("NfoPath")
                 dgvMovieSets.Columns("PosterPath").Visible = Not DataGridView_CheckColumnHide_Movieset("PosterPath")
+                DataGridView_AutoSizeShownColumns(dgvMovieSets)
             End If
 
             If dgvTVShows.RowCount > 0 Then
@@ -17066,6 +17102,7 @@ Public Class frmMain
                 dgvTVShows.Columns("PosterPath").Visible = Not DataGridView_CheckColumnHide_TVShow("PosterPath")
                 dgvTVShows.Columns("Status").Visible = Not DataGridView_CheckColumnHide_TVShow("Status")
                 dgvTVShows.Columns("ThemePath").Visible = Not DataGridView_CheckColumnHide_TVShow("ThemePath")
+                DataGridView_AutoSizeShownColumns(dgvTVShows)
             End If
 
             If dgvTVSeasons.RowCount > 0 Then
