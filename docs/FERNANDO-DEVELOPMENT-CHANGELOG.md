@@ -4,6 +4,14 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Modules of a downloaded copy (1.14.8, 2026-12-26, awaiting acceptance)
+
+- Reported by movieview on the Kodi forum for 1.14.5: "An attempt was made to load an assembly from a network location", and nearly all modules missing. Windows marks a downloaded ZIP and the files extracted from it, and .NET refuses to load marked modules. `loadFromRemoteSources` in the program's configuration file allows it. Builds copied from the build folder have no mark, so the fault did not show in earlier tests.
+- A new installation of x64 with every file marked: 37 module files not loaded with 1.14.7, none with 1.14.8.
+- ModuleLoading now marks its healthy module as downloaded. It fails with 1.14.7 and passes with 1.14.8 on x64 and x86.
+- Packages must be tested with marked files before they are published.
+- Workaround for older versions: *Properties > Unblock* on the ZIP, then extract it again.
+
 ## A message for everything that is skipped or fails (1.14.7, 2026-12-26, accepted 2026-12-26)
 
 - **Nothing to scrape**: a scrape that has nothing to do now says why, for example because the selected movies are locked, and how to unlock them. It used to end without any sign.

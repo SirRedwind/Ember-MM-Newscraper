@@ -57,6 +57,10 @@ public class FixtureModule : Interfaces.GenericModule {
         Compile(modules, "c.create", Module("throw new System.InvalidOperationException(\"create\");", ""));
         Compile(modules, "d.init", Module("", "throw new System.InvalidOperationException(\"init\");"));
         Compile(modules, "e.healthy", Module("", ""));
+        // Windows marks every file of a downloaded ZIP; a marked module works as well.
+        string marked = Path.Combine(modules, "e.healthy", "e.healthy.dll");
+        using (var cmd = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c (echo [ZoneTransfer]& echo ZoneId=3)>\"" + marked + ":Zone.Identifier\"") { UseShellExecute = false })) cmd.WaitForExit();
+        Check(System.Security.Policy.Zone.CreateFromUrl(marked).SecurityZone == System.Security.SecurityZone.Internet, "the healthy module is marked as downloaded");
         string[] faulty = { "a.damaged", "b.dependency", "c.create", "d.init" };
         foreach (string name in faulty.Concat(new[] { "e.healthy" }))
             Master.eSettings.EmberModules.Add(new ModulesManager._XMLEmberModuleClass { AssemblyName = name, AssemblyFileName = name + ".dll", GenericEnabled = true, ModuleEnabled = true, ModuleOrder = 7, ContentType = Enums.ContentType.Generic });
