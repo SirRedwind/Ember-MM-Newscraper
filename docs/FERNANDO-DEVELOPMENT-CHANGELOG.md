@@ -4,7 +4,7 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
-## Posters in the search windows (1.14.5, 2026-12-26, awaiting acceptance)
+## Posters in the search windows (1.14.5, 2026-12-26, accepted 2026-12-26)
 
 - Selecting the next search result before the poster of the previous one had arrived could end in "Parameter is not valid" (TVDB and IMDb windows). The previous poster was still shown and was released by the next download. An older fault, not caused by 1.14.4.
 - Each poster now has its own download and copy, in all six search windows of TVDB, IMDb and TMDb. A poster that arrives late is ignored, so a result no longer shows the poster of another one.
@@ -12,7 +12,7 @@ The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c
 - Kodi Interface: disabling the module during an update could end in an error, because several threads wrote to the removed status text.
 - New fixture SearchPosters: 42 assertions, reproduces the error with 1.14.3.
 
-## TV shows missing from the search list (1.14.4, 2026-12-26, awaiting acceptance)
+## TV shows missing from the search list (1.14.4, 2026-12-26, accepted 2026-12-26)
 
 - TMDb does not have the TVDB ID of every show. Ember then asks TheTVDB with the IMDb ID, but asked for all such shows at the same time, which the TVDB library cannot do. Depending on the timing, a show was left out of the list (since 1.13.2). The lookups now run one after another.
 - A lookup that does not finish within the time limit of the search only leaves out that show. The shows found already stay in the list.
