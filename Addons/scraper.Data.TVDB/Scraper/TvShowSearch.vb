@@ -39,6 +39,7 @@ Namespace TVDBs
 
         Private Shared ReadOnly Client As New HttpClient With {.Timeout = Timeout.InfiniteTimeSpan}
         Private Shared ReadOnly Logger As Logger = LogManager.GetCurrentClassLogger()
+        Private Shared ReadOnly ImdbLookups As New SemaphoreSlim(1)
 
         ''' <param name="findByImdb">Returns the TVDB ID that belongs to an IMDb ID, or -1</param>
         Friend Shared Function Find(title As String, language As String, findByImdb As Func(Of String, Integer)) As SearchResults
@@ -103,11 +104,32 @@ Namespace TVDBs
             Try
                 Dim ids = Read(Of ExternalIds)(Await request(String.Format("tv/{0}/external_ids", tmdbId), token).ConfigureAwait(False))
                 If ids.TvdbId.GetValueOrDefault() > 0 Then Return ids.TvdbId.Value
-                If Not String.IsNullOrEmpty(ids.ImdbId) Then Return findByImdb(ids.ImdbId)
+                If Not String.IsNullOrEmpty(ids.ImdbId) Then Return Await GetTvdbIdByImdb(ids.ImdbId, findByImdb, token).ConfigureAwait(False)
             Catch ex As Exception When Not token.IsCancellationRequested
                 Logger.Warn("TVDB ID of TMDb show {0} could not be read ({1}).", tmdbId, ex.GetBaseException().GetType().Name)
             End Try
             Return -1
+        End Function
+
+        ''' <summary>
+        ''' TheTVDB library uses one connection for all its requests and fails if two of them run at the same time.
+        ''' A lookup that does not finish in time only costs this show, not the shows that have been found already.
+        ''' </summary>
+        Private Shared Async Function GetTvdbIdByImdb(imdbId As String, findByImdb As Func(Of String, Integer), token As CancellationToken) As Task(Of Integer)
+            Try
+                Await ImdbLookups.WaitAsync(token).ConfigureAwait(False)
+            Catch ex As OperationCanceledException
+                Return -1
+            End Try
+            Dim lookup = Task.Run(Function()
+                                      Try
+                                          Return findByImdb(imdbId)
+                                      Finally
+                                          ImdbLookups.Release()
+                                      End Try
+                                  End Function)
+            If Await Task.WhenAny(lookup, Task.Delay(Timeout.Infinite, token)).ConfigureAwait(False) IsNot lookup Then Return -1
+            Return Await lookup.ConfigureAwait(False)
         End Function
 
         Private Shared Function Read(Of T)(content As Byte()) As T

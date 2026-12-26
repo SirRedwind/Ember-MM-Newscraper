@@ -4,6 +4,12 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## TV shows missing from the search list (1.14.4, 2026-12-26, awaiting acceptance)
+
+- TMDb does not have the TVDB ID of every show. Ember then asks TheTVDB with the IMDb ID, but asked for all such shows at the same time, which the TVDB library cannot do. Depending on the timing, a show was left out of the list (since 1.13.2). The lookups now run one after another.
+- A lookup that does not finish within the time limit of the search only leaves out that show. The shows found already stay in the list.
+- 2 new assertions, both fail with 1.14.3.
+
 ## Fewer Kodi messages (1.14.3, 2026-12-25, accepted 2026-12-25)
 
 - **One message after a save**, not one for each season and episode. Several saves in a row are combined, for example "25 items: Sync OK".

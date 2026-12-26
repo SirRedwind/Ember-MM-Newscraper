@@ -47,18 +47,19 @@ static class TvShowSearch
         };
     }
 
-    static Found Find(string title, Func<string, string> answer, int milliseconds = 5000)
+    static Found Find(string title, Func<string, string> answer, int milliseconds = 5000, Func<string, int> imdb = null)
     {
         requests.Clear();
         Func<string, CancellationToken, Task<byte[]>> request = async (query, token) =>
         {
             lock (requests) requests.Add(query);
             string text = answer(query);
+            await Task.Delay(20); // real answers arrive together, on other threads
             if (text == null) throw new HttpRequestException("test");
             if (text == "wait") await Task.Delay(-1, token);
             return Encoding.UTF8.GetBytes(text);
         };
-        Func<string, int> byImdb = id => id == "tt0000005" ? 5005 : -1;
+        Func<string, int> byImdb = imdb ?? (id => id == "tt0000005" ? 5005 : -1);
         var method = search.GetMethods(BindingFlags.Static | BindingFlags.NonPublic).Single(m => m.Name == "Find" && m.GetParameters().Length == 5);
         return Read(method.Invoke(null, new object[] { title, "de", byImdb, TimeSpan.FromMilliseconds(milliseconds), request }));
     }
@@ -93,6 +94,27 @@ static class TvShowSearch
         Check(found.Matches.Count == 0 && found.Best == null && !found.Single, "only a show without TVDB ID");
         found = Find("Mix", Service(Page(Show(4, "Fails", ""), Show(5, "By IMDb", ""), Show(1, "One", ""), Show(6, "Same", "")), ids));
         Check(found.Ids == "5005,1001", "one failed lookup, one by IMDb ID and one duplicate: " + found.Ids);
+
+        // TheTVDB library can only do one lookup at a time
+        int running = 0, atOnce = 0;
+        Func<string, int> single = id =>
+        {
+            try
+            {
+                if (Interlocked.Increment(ref running) > 1) { Interlocked.Increment(ref atOnce); throw new NotSupportedException("test"); }
+                Thread.Sleep(50);
+                if (id == "tt12") throw new HttpRequestException("test");
+                return 7000 + int.Parse(id.Substring(2));
+            }
+            finally { Interlocked.Decrement(ref running); }
+        };
+        var byId = new Dictionary<int, string> { { 1, ids[1] } };
+        for (int i = 10; i < 15; i++) byId.Add(i, "{\"id\":" + i + ",\"tvdb_id\":null,\"imdb_id\":\"tt" + i + "\"}");
+        found = Find("Imdb", Service(Page(new[] { 1, 10, 11, 12, 13, 14 }.Select(i => Show(i, "Show " + i, "")).ToArray()), byId), imdb: single);
+        Check(atOnce == 0 && found.Ids == "1001,7010,7011,7013,7014", "lookups by IMDb ID run one after another: " + found.Ids);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        found = Find("Imdb", Service(Page(Show(1, "One", ""), Show(10, "Hangs", ""), Show(11, "Waits", "")), byId), 300, id => { Thread.Sleep(1500); return 1; });
+        Check(found.Ids == "1001" && clock.ElapsedMilliseconds < 1200, "a lookup that hangs does not cost the other shows: " + found.Ids + " in " + clock.ElapsedMilliseconds + " ms");
 
         found = Find("One (2011)", query => query.StartsWith("tv/") ? ids[1] : query.EndsWith("&query=One&first_air_date_year=2011") ? Page(Show(1, "One", "2011-01-01")) : Page());
         Check(found.Single && requests.Count == 3, "a name with the year is searched again without it");
