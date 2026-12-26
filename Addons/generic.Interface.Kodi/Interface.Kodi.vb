@@ -1346,9 +1346,7 @@ Public Class KodiInterface
                                 'connection test
                                 If Await Task.Run(Function() _APIKodi.GetConnectionToHost) Then
                                     Await _APIKodi.VideoLibrary_Clean.ConfigureAwait(False)
-                                    While Await _APIKodi.IsScanningVideo()
-                                        Threading.Thread.Sleep(1000)
-                                    End While
+                                    Await _APIKodi.WaitForScan(Kodi.APIKodi.ScanWaitLibrary).ConfigureAwait(False)
                                 Else
                                     getError = True
                                 End If
@@ -1361,9 +1359,7 @@ Public Class KodiInterface
                                 'connection test
                                 If Await Task.Run(Function() _APIKodi.GetConnectionToHost) Then
                                     Await _APIKodi.VideoLibrary_Scan.ConfigureAwait(False)
-                                    While Await _APIKodi.IsScanningVideo()
-                                        Threading.Thread.Sleep(1000)
-                                    End While
+                                    Await _APIKodi.WaitForScan(Kodi.APIKodi.ScanWaitLibrary).ConfigureAwait(False)
                                 Else
                                     getError = True
                                 End If

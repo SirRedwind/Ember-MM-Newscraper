@@ -36,10 +36,16 @@ Public Class dlgSourceMovie
     Private strPrevPath As String = String.Empty
     Private strTempPath As String
     Private _id As Long = -1
+    Private _saved As Database.DBSource
 
 #End Region 'Fields
 
 #Region "Methods"
+
+    ''' <summary>
+    ''' True if an option was changed that matters for what is already in the library
+    ''' </summary>
+    Public ReadOnly Property NeedsReload As Boolean
 
     Public Sub New()
         ' This call is required by the designer.
@@ -179,6 +185,7 @@ Public Class dlgSourceMovie
 
         If Not _id = -1 Then
             Dim s As Database.DBSource = Master.DB.LoadAll_Sources_Movie.FirstOrDefault(Function(y) y.ID = _id)
+            _saved = s
             If s IsNot Nothing Then
                 bAutoName = False
                 If cbSourceLanguage.Items.Count > 0 Then
@@ -266,6 +273,10 @@ Public Class dlgSourceMovie
             SQLtransaction.Commit()
         End Using
 
+        If _saved IsNot Nothing Then
+            Dim current = Master.DB.Load_Source_Movie(_id)
+            _NeedsReload = current.GetYear <> _saved.GetYear OrElse current.UseFolderName <> _saved.UseFolderName OrElse current.Language <> _saved.Language
+        End If
         DialogResult = DialogResult.OK
     End Sub
 

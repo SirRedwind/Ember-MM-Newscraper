@@ -260,6 +260,9 @@
     <Compile Include="dlgIMDbRatings.vb">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="dlgReloadAll.vb">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="dlgMovieIdList.vb">
       <SubType>Form</SubType>
     </Compile>

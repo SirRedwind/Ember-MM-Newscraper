@@ -885,7 +885,7 @@ Public Class dlgSettings
             Using dMovieSource As New dlgSourceMovie
                 If dMovieSource.ShowDialog(Convert.ToInt32(lvMovieSources.SelectedItems(0).Text)) = DialogResult.OK Then
                     RefreshMovieSources()
-                    sResult.NeedsReload_Movie = True 'TODO: Check if we have to use Reload or DBUpdate
+                    If dMovieSource.NeedsReload Then sResult.NeedsReload_Movie = True
                     SetApplyButton(True)
                 End If
             End Using
@@ -917,7 +917,7 @@ Public Class dlgSettings
             Using dTVSource As New dlgSourceTVShow
                 If dTVSource.ShowDialog(Convert.ToInt32(lvTVSources.SelectedItems(0).Text)) = DialogResult.OK Then
                     RefreshTVSources()
-                    sResult.NeedsReload_TVShow = True
+                    If dTVSource.NeedsReload Then sResult.NeedsReload_TVShow = True
                     SetApplyButton(True)
                 End If
             End Using
@@ -4561,7 +4561,7 @@ Public Class dlgSettings
             Using dMovieSource As New dlgSourceMovie
                 If dMovieSource.ShowDialog(Convert.ToInt32(lvMovieSources.SelectedItems(0).Text)) = DialogResult.OK Then
                     RefreshMovieSources()
-                    sResult.NeedsReload_Movie = True 'TODO: Check if we have to use Reload or DBUpdate
+                    If dMovieSource.NeedsReload Then sResult.NeedsReload_Movie = True
                     SetApplyButton(True)
                 End If
             End Using
@@ -4593,7 +4593,7 @@ Public Class dlgSettings
             Using dTVSource As New dlgSourceTVShow
                 If dTVSource.ShowDialog(Convert.ToInt32(lvTVSources.SelectedItems(0).Text)) = DialogResult.OK Then
                     RefreshTVSources()
-                    sResult.NeedsReload_TVShow = True
+                    If dTVSource.NeedsReload Then sResult.NeedsReload_TVShow = True
                     SetApplyButton(True)
                 End If
             End Using

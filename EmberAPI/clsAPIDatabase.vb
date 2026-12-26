@@ -5338,6 +5338,8 @@ Public Class Database
     Private Function Set_MoviesetsForMovie(ByVal dbElement As DBElement, ByRef moviesets As MediaContainers.MoviesetContainer) As Boolean
         Remove_MoviesetFromMovie(dbElement.ID)
         Dim hasChanged As Boolean = False
+        'without this option a movie NFO contains only the title of the movieset, so the other details always seem to be changed
+        Dim nfoHasDetails = Master.eSettings.MovieScraperCollectionsExtendedInfo
         If moviesets.Items.Count > 0 Then
             moviesets.Items.Sort()
             Dim iOrder As Integer = 0
@@ -5356,17 +5358,15 @@ Public Class Database
                         moviesets.Items(i) = lstMoviesets.FirstOrDefault(Function(f) f.UniqueIDs.TMDbId = Inital_TMDbId)
                         moviesets.Items(i).Order = iOrder
                         Add_LinkToMovieset_Movie(dbElement.ID, moviesets.Items(i).ID, iOrder)
-                        If Not moviesets.Items(i).Plot = Initial_Plot OrElse
-                            Not moviesets.Items(i).UniqueIDs.TMDbId = Inital_TMDbId OrElse
-                            Not moviesets.Items(i).Title = Initial_Title Then hasChanged = True
+                        If Not moviesets.Items(i).Title = Initial_Title OrElse
+                            (nfoHasDetails AndAlso (Not moviesets.Items(i).Plot = Initial_Plot OrElse Not moviesets.Items(i).UniqueIDs.TMDbId = Inital_TMDbId)) Then hasChanged = True
                     ElseIf moviesets.Items(i).TitleSpecified AndAlso lstMoviesets.FirstOrDefault(Function(f) f.Title = Initial_Title) IsNot Nothing Then
                         'use existing movieset based on title
                         moviesets.Items(i) = lstMoviesets.FirstOrDefault(Function(f) f.Title = Initial_Title)
                         moviesets.Items(i).Order = iOrder
                         Add_LinkToMovieset_Movie(dbElement.ID, moviesets.Items(i).ID, iOrder)
-                        If Not moviesets.Items(i).Plot = Initial_Plot OrElse
-                            Not moviesets.Items(i).UniqueIDs.TMDbId = Inital_TMDbId OrElse
-                            Not moviesets.Items(i).Title = Initial_Title Then hasChanged = True
+                        If Not moviesets.Items(i).Title = Initial_Title OrElse
+                            (nfoHasDetails AndAlso (Not moviesets.Items(i).Plot = Initial_Plot OrElse Not moviesets.Items(i).UniqueIDs.TMDbId = Inital_TMDbId)) Then hasChanged = True
                     Else
                         'create new movieset
                         Dim nDBMovieset As New DBElement(Enums.ContentType.MovieSet) With {.MovieSet = moviesets.Items(i)}

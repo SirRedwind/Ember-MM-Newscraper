@@ -48,7 +48,7 @@ static class KodiInterface
         public readonly Dictionary<string, string[]> Folders = new Dictionary<string, string[]>();
         public JObject MovieArt = new JObject();
         public JObject ShowArt = new JObject();
-        public bool Scanning;
+        public bool Scanning, Empty; // Empty: a library without movies
         public int FailingEpisode, Delay, ClosesAfter = -1; // number of answers until this Kodi is closed
 
         public FakeKodi()
@@ -92,7 +92,7 @@ static class KodiInterface
             {
                 case "JSONRPC.Ping": return "pong";
                 case "JSONRPC.Version": return new JObject { ["version"] = new JObject { ["major"] = 13, ["minor"] = 2000, ["patch"] = 0 } };
-                case "VideoLibrary.GetMovies": return new JObject { ["movies"] = new JArray(movie) };
+                case "VideoLibrary.GetMovies": return new JObject { ["movies"] = Empty ? new JArray() : new JArray(movie) };
                 case "VideoLibrary.GetMovieDetails": return new JObject { ["moviedetails"] = movie };
                 case "VideoLibrary.GetTVShows": return new JObject { ["tvshows"] = new JArray(show) };
                 case "VideoLibrary.GetTVShowDetails": return new JObject { ["tvshowdetails"] = show };
@@ -226,6 +226,25 @@ static class KodiInterface
         Check(Update(host, "UpdateInfo_MovieSet", set), "movie set updated");
         art = (JObject)kodi.Last("VideoLibrary.SetMovieSetDetails")["art"];
         Check(art.Count == 1 && (string)art["poster"] == "/storage/Movies/MovieSets/Set/poster.jpg", "movie set images: " + art);
+    }
+
+    // a Kodi that reported a running scan forever stopped all updates (found in 1.17.0)
+    static void EndlessScan(FakeKodi kodi, object host)
+    {
+        var limit = tApi.GetField("ScanWaitItem", Any); var normal = limit.GetValue(null);
+        kodi.Clear(); kodi.Empty = true; kodi.Scanning = true;
+        limit.SetValue(null, TimeSpan.FromSeconds(1.5));
+        var clock = Stopwatch.StartNew();
+        Check(!Update(host, "UpdateInfo_Movie", Movie()), "a movie that Kodi does not find is not updated");
+        Check(clock.ElapsedMilliseconds >= 1400 && clock.ElapsedMilliseconds < 8000, "an endless scan ends at the time limit: " + clock.ElapsedMilliseconds + " ms");
+        limit.SetValue(null, TimeSpan.FromSeconds(30));
+        clock.Restart(); Update(host, "UpdateInfo_Movie", Movie());
+        Check(clock.ElapsedMilliseconds < 12000, "the next movie does not wait for the whole time again: " + clock.ElapsedMilliseconds + " ms");
+        kodi.Scanning = false; Update(host, "UpdateInfo_Movie", Movie());
+        kodi.Clear(); kodi.Scanning = true;
+        Task.Delay(6500).ContinueWith(t => { kodi.Empty = false; kodi.Scanning = false; });
+        Check(Update(host, "UpdateInfo_Movie", Movie()) && kodi.Count("SetMovieDetails") == 1, "after a finished scan the full time counts again and the new movie is updated");
+        kodi.Empty = false; kodi.Scanning = false; limit.SetValue(null, normal);
     }
 
     static void TwoKodis(FakeKodi first, FakeKodi second, object firstHost, object secondHost)
@@ -566,6 +585,7 @@ static class KodiInterface
         Step("Paths"); Paths();
         Step("Artwork"); Artwork();
         Step("Updates"); Updates(first, firstHost);
+        Step("EndlessScan"); EndlessScan(first, firstHost);
         Step("TwoKodis"); TwoKodis(first, second, firstHost, secondHost);
         Step("Messages"); Messages(first, firstHost, args.Contains("--shot"));
         Step("CatchUp"); CatchUp(first, second, firstHost, secondHost);

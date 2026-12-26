@@ -48,6 +48,16 @@ Namespace Kodi
         Private Shared ReadOnly _changedHosts As New Dictionary(Of String, Host)
         'hosts the user has already been told about
         Private Shared ReadOnly _announced As New HashSet(Of String)
+        ''' <summary>
+        ''' Addresses of the Kodis that reported a running scan for longer than the time limit
+        ''' </summary>
+        Private Shared ReadOnly _endlessScans As New HashSet(Of String)
+        ''' <summary>
+        ''' Time limits for a scan of one folder and of the whole library. A Kodi may report a running scan long after it finished.
+        ''' </summary>
+        Friend Shared ScanWaitItem As TimeSpan = TimeSpan.FromMinutes(5)
+        Friend Shared ScanWaitLibrary As TimeSpan = TimeSpan.FromMinutes(60)
+        Private Shared ReadOnly ScanWaitEndless As TimeSpan = TimeSpan.FromSeconds(5)
         Private Const PingTimeout As Integer = 6000
         Private Const RetryAfterSeconds As Integer = 60
         'Private NotificationsEnabled As Boolean
@@ -1430,9 +1440,7 @@ Namespace Kodi
                 If KodiElement Is Nothing Then
                     logger.Trace(String.Format("[APIKodi] [{0}] UpdateMovieInfo: ""{1}"" | NOT found in database, scan directory on host...", _currenthost.Label, mDBElement.Movie.Title))
                     If Await VideoLibrary_ScanPath(mDBElement).ConfigureAwait(False) Then
-                        While Await IsScanningVideo()
-                            Threading.Thread.Sleep(1000)
-                        End While
+                        Await WaitForScan(ScanWaitItem).ConfigureAwait(False)
                         KodiElement = Await GetFullDetailsByID_Movie(Await GetMediaID(mDBElement))
                         If KodiElement IsNot Nothing Then bIsNew = True
                     Else
@@ -1751,9 +1759,7 @@ Namespace Kodi
                 If KodiElement Is Nothing Then
                     logger.Trace(String.Format("[APIKodi] [{0}] UpdateTVEpisodeInfo: ""{1}"" | NOT found in database, scan directory on host...", _currenthost.Label, mDBElement.TVEpisode.Title))
                     If Await VideoLibrary_ScanPath(mDBElement).ConfigureAwait(False) Then
-                        While Await IsScanningVideo()
-                            Threading.Thread.Sleep(1000)
-                        End While
+                        Await WaitForScan(ScanWaitItem).ConfigureAwait(False)
                         KodiElement = Await GetFullDetailsByID_TVEpisode(Await GetMediaID(mDBElement))
                         If KodiElement IsNot Nothing Then bIsNew = True
                     Else
@@ -1918,9 +1924,7 @@ Namespace Kodi
                 If KodiElement Is Nothing Then
                     logger.Trace(String.Format("[APIKodi] [{0}] UpdateTVSeasonInfo: ""{1}: Season {2}"" | NOT found in database, scan directory on host...", _currenthost.Label, mDBElement.ShowPath, mDBElement.TVSeason.Season))
                     If Await VideoLibrary_ScanPath(mDBElement).ConfigureAwait(False) Then
-                        While Await IsScanningVideo()
-                            Threading.Thread.Sleep(1000)
-                        End While
+                        Await WaitForScan(ScanWaitItem).ConfigureAwait(False)
                         KodiElement = Await GetFullDetailsByID_TVSeason(Await GetMediaID(mDBElement))
                         If KodiElement IsNot Nothing Then bIsNew = True
                     Else
@@ -2021,9 +2025,7 @@ Namespace Kodi
                 If KodiElement Is Nothing Then
                     logger.Trace(String.Format("[APIKodi] [{0}] UpdateTVShowInfo: ""{1}"" | NOT found in database, scan directory on host...", _currenthost.Label, mDBElement.TVShow.Title))
                     If Await VideoLibrary_ScanPath(mDBElement).ConfigureAwait(False) Then
-                        While Await IsScanningVideo()
-                            Threading.Thread.Sleep(1000)
-                        End While
+                        Await WaitForScan(ScanWaitItem).ConfigureAwait(False)
                         KodiElement = Await GetFullDetailsByID_TVShow(Await GetMediaID(mDBElement))
                         If KodiElement IsNot Nothing Then bIsNew = True
                     Else
@@ -2564,6 +2566,32 @@ Namespace Kodi
                 logger.Error(ex, New StackFrame().GetMethod().Name)
                 Return False
             End Try
+        End Function
+
+        ''' <summary>
+        ''' Waits until Kodi has finished its scan, but not forever. After a scan that seemed endless the next waits are short until Kodi reports the end of it.
+        ''' </summary>
+        ''' <returns>False if Kodi still reported a running scan at the end of the time limit</returns>
+        Friend Async Function WaitForScan(ByVal limit As TimeSpan) As Task(Of Boolean)
+            Dim address = String.Format("{0}:{1}", _currenthost.Address, _currenthost.Port)
+            SyncLock _endlessScans
+                If _endlessScans.Contains(address) AndAlso limit > ScanWaitEndless Then limit = ScanWaitEndless
+            End SyncLock
+            Dim waited = Stopwatch.StartNew
+            While Await IsScanningVideo().ConfigureAwait(False)
+                If waited.Elapsed >= limit Then
+                    SyncLock _endlessScans
+                        _endlessScans.Add(address)
+                    End SyncLock
+                    logger.Warn(String.Format("[APIKodi] [{0}] WaitForScan | Still scanning after {1:0} seconds, going on without waiting", _currenthost.Label, waited.Elapsed.TotalSeconds))
+                    Return False
+                End If
+                Await Task.Delay(1000).ConfigureAwait(False)
+            End While
+            SyncLock _endlessScans
+                _endlessScans.Remove(address)
+            End SyncLock
+            Return True
         End Function
 
 #Region "Unused code"

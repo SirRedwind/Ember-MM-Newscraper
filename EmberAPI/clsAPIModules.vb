@@ -867,7 +867,30 @@ Public Class ModulesManager
     ''' <param name="RunOnlyOne">If <c>True</c>, allow only one module to perform the required task.</param>
     ''' <returns></returns>
     ''' <remarks>Note that if any module returns a result of breakChain, no further modules are processed</remarks>
+    ''' <summary>
+    ''' True while everything is reloaded and the other programs, like Kodi, do not have to get all of it again
+    ''' </summary>
+    Public Property SkipSync As Boolean
+
+    ''' <summary>
+    ''' True if a module gets the changes of movies or TV shows
+    ''' </summary>
+    Public ReadOnly Property AnySyncEnabled As Boolean
+        Get
+            Return externalGenericModules.Any(Function(f) f.ProcessorModule.Enabled AndAlso f.ProcessorModule.ModuleType.Any(Function(t) IsSync(t)))
+        End Get
+    End Property
+
+    Private Shared Function IsSync(ByVal type As Enums.ModuleEventType) As Boolean
+        Select Case type
+            Case Enums.ModuleEventType.Sync_Movie, Enums.ModuleEventType.Sync_MovieSet, Enums.ModuleEventType.Sync_TVEpisode, Enums.ModuleEventType.Sync_TVSeason, Enums.ModuleEventType.Sync_TVShow
+                Return True
+        End Select
+        Return False
+    End Function
+
     Public Function RunGeneric(ByVal mType As Enums.ModuleEventType, ByRef _params As List(Of Object), Optional ByVal _singleobjekt As Object = Nothing, Optional ByVal RunOnlyOne As Boolean = False, Optional ByRef DBElement As Database.DBElement = Nothing) As Boolean
+        If SkipSync AndAlso IsSync(mType) Then Return False
         logger.Trace(String.Format("[ModulesManager] [RunGeneric] [Start] <{0}>", mType.ToString))
         Dim ret As Interfaces.ModuleResult
 

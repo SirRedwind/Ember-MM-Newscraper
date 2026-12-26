@@ -101,6 +101,30 @@ static class MovieSetSave
         Check(Scalar("SELECT Plot FROM sets WHERE idSet=" + idSet) == "Next plot", "a save after a failed one is kept");
     }
 
+    // loading a movie again wrote its NFO again, because the file holds only the title of the set and the database also a plot
+    static void Reload(bool extended)
+    {
+        Master.eSettings.MovieScraperCollectionsExtendedInfo = extended;
+        string nfo = Path.Combine("media", "Film 1.nfo");
+        var past = new DateTime(2020, 1, 2, 3, 4, 5);
+        Func<bool> written = () =>
+        {
+            var element = Master.DB.Load_Movie(long.Parse(Scalar("SELECT idMovie FROM movie WHERE MoviePath LIKE '%Film 1.mkv'")));
+            element.Movie = NFO.LoadFromNFO_Movie(nfo, true);
+            File.SetLastWriteTime(nfo, past);
+            Master.DB.Save_Movie(element, false, false, false, false, false);
+            return File.GetLastWriteTime(nfo) != past;
+        };
+        Check(written() == extended, "a set plot that the NFO does not hold: written=" + !extended + ", extended=" + extended);
+        Check(File.ReadAllText(nfo).Contains("Next plot") == extended, "the plot is only in the NFO with the extended option " + extended);
+        Check(!written(), "loading it again writes nothing, extended=" + extended);
+        Check(Scalar("SELECT count(*) FROM setlinkmovie") == "3", "the movie stays in its set");
+        File.WriteAllText(nfo, File.ReadAllText(nfo).Replace("Trilogy", "Trilogy new"));
+        Check((extended || !written()) && Scalar("SELECT count(*) FROM sets") != "1", "another set title of the NFO is taken over");
+        File.WriteAllText(nfo, File.ReadAllText(nfo).Replace("Trilogy new", "Trilogy"));
+        written();
+    }
+
     static int Main(string[] args)
     {
         if (Environment.Is64BitProcess != args.Contains("--x64")) return 2;
@@ -108,7 +132,7 @@ static class MovieSetSave
         Master.eSettings = new Settings { GeneralOverwriteNfo = true, MovieUseFrodo = true, MovieNFOFrodo = true };
         AdvancedSettings.Start();
         Check(Master.DB.Connect_MyVideos(), "isolated database opened");
-        try { Mappings(); Save(Prepare()); }
+        try { Mappings(); Save(Prepare()); Reload(false); Reload(true); }
         catch (Exception ex) { failed++; Console.WriteLine("FAILED " + ex); }
         finally { Master.DB.Close_MyVideos(); }
         Console.WriteLine("{0} movie set save assertions, {1} failed", checks, failed);

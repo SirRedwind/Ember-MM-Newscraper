@@ -56,6 +56,12 @@ static class KodiNfo
         Check(first[0] == '<' && System.Text.Encoding.UTF8.GetString(first).StartsWith("<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n<movie"), "header and encoding are unchanged");
         NFO.SaveToNFO_Movie(ref element, false);
         Check(File.ReadAllBytes(nfo).SequenceEqual(first), "saving again gives the same file");
+        var past = new DateTime(2020, 1, 2, 3, 4, 5); File.SetLastWriteTime(nfo, past);
+        NFO.SaveToNFO_Movie(ref element, false);
+        Check(File.GetLastWriteTime(nfo) == past, "a file with the same content is not written again");
+        element.Movie.Title = "Other"; NFO.SaveToNFO_Movie(ref element, false);
+        Check(File.GetLastWriteTime(nfo) != past && Value(nfo, "title") == "Other", "a change is written");
+        element.Movie.Title = "Saved"; NFO.SaveToNFO_Movie(ref element, false);
         NFO.SaveToNFO_Movie(ref element, true);
         Check(File.ReadAllBytes(nfo).SequenceEqual(first), "tags are kept when old files are cleaned up first");
         Check(NFO.LoadFromNFO_Movie(nfo, true).Title == "Saved", "the file can be read by Ember");

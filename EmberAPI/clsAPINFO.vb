@@ -2181,7 +2181,9 @@ Public Class NFO
                         Using xmlSW As New Utf8StringWriter
                             tDBElement.NfoPath = a
                             xmlSer.Serialize(xmlSW, tMovie)
-                            File.WriteAllText(a, NfoExtras.KeepUnknownTags(GetType(MediaContainers.Movie), "movie", xmlSW.ToString, existingNfos(a)))
+                            Dim content = NfoExtras.KeepUnknownTags(GetType(MediaContainers.Movie), "movie", xmlSW.ToString, existingNfos(a))
+                            'a file that already has the same content is not written again
+                            If Not doesExist OrElse Not File.ReadAllBytes(a).SequenceEqual(New Text.UTF8Encoding(False).GetBytes(content)) Then File.WriteAllText(a, content)
                         End Using
                         If doesExist And fAttWritable Then File.SetAttributes(a, fAtt)
                     End If

@@ -4,6 +4,15 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## No surprise reload, no endless wait for Kodi (1.17.1, 2026-12-26, test build)
+
+- Any change of a source in the settings loaded all movies or TV shows again. That replaced new IMDb ratings with the old ones of the NFO files and sent the whole library to Kodi. Now only options that matter for existing entries do this: default language, folder name and year for movies, default language for TV shows.
+- A full reload, from the settings or from *Tools > Reload All*, asks first and explains what is replaced. Kodi does not get everything again unless the box in this window is ticked. Removals and later changes are still sent.
+- Files that are not found no longer stop a reload with one box each. One message at the end tells how many entries were left unchanged. The same applies to a reload of several selected entries.
+- A reload wrote the NFO of nearly every movie in a set again, with a new *datemodified* as the only difference (711 files in one production reload). The NFO holds only the title of the set unless the extended option is on, so the plot of the set always seemed to be changed. Plot and ID are now compared only with the extended option. A movie NFO with identical content is not written again.
+- After asking Kodi to scan a folder, Ember waited until Kodi reported the end of the scan. A Kodi that kept reporting a running scan for 8 minutes held up all waiting updates. The wait now ends after 5 minutes (60 for the whole library) and is short after that until Kodi reports the end of a scan.
+- Tests: ReloadAll (13 checks, new), KodiInterface (135), MovieSetSave (22), KodiNfo (41); the real source windows with 12 changes; two full reloads of a private copy with dummy files, no NFO written.
+
 ## Movie IDs from a list, original titles for a movie source (1.17.0, 2026-12-26, test build)
 
 - New command *Tools > Add Movie IDs from List*. The list is a text file with tabs: `Movie file`, `TMDB ID`, `IMDb ID` in the first line, then one movie per line with its full path and at least one ID. A wrong line refuses the whole list.
