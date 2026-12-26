@@ -2204,10 +2204,11 @@ Public Class KodiInterface
     End Sub
 
     Public Sub ChangeTaskManagerStatus(control As ToolStripLabel, value As String)
-        'no owner: the module has been disabled while it was still working
+        'no owner: the module has been disabled while it was still working, so nobody can see the task manager
         Dim owner = control.Owner
+        If owner Is Nothing Then Return
         Try
-            If owner IsNot Nothing AndAlso owner.InvokeRequired Then
+            If owner.InvokeRequired Then
                 owner.BeginInvoke(New Delegate_ChangeTaskManagerStatus(AddressOf ChangeTaskManagerStatus), New Object() {control, value})
             Else
                 control.Text = value
@@ -2219,10 +2220,11 @@ Public Class KodiInterface
     End Sub
 
     Public Sub ChangeTaskManagerProgressBar(control As ToolStripProgressBar, value As ProgressBarStyle)
-        'no owner: the module has been disabled while it was still working
+        'no owner: the module has been disabled while it was still working, so nobody can see the task manager
         Dim owner = control.Owner
+        If owner Is Nothing Then Return
         Try
-            If owner IsNot Nothing AndAlso owner.InvokeRequired Then
+            If owner.InvokeRequired Then
                 owner.BeginInvoke(New Delegate_ChangeTaskManagerProgressBar(AddressOf ChangeTaskManagerProgressBar), New Object() {control, value})
             Else
                 control.Style = value

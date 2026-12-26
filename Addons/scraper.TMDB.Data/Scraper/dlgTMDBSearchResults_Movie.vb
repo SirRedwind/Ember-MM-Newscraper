@@ -153,15 +153,7 @@ Public Class dlgTMDBSearchResults_Movie
     Private Sub bwDownloadPic_DoWork(ByVal sender As Object, ByVal e As System.ComponentModel.DoWorkEventArgs) Handles bwDownloadPic.DoWork
         Dim Args As Arguments = DirectCast(e.Argument, Arguments)
 
-        Dim sHTTP As New HTTP
-        sHTTP.StartDownloadImage(Args.pURL)
-
-        While sHTTP.IsDownloading
-            Application.DoEvents()
-            Threading.Thread.Sleep(50)
-        End While
-
-        e.Result = New Results With {.Result = sHTTP.Image, .IMDBId = Args.IMDBId}
+        e.Result = New Results With {.Result = HTTP.DownloadPreview(Args.pURL), .IMDBId = Args.IMDBId}
     End Sub
 
     Private Sub bwDownloadPic_RunWorkerCompleted(ByVal sender As Object, ByVal e As System.ComponentModel.RunWorkerCompletedEventArgs) Handles bwDownloadPic.RunWorkerCompleted

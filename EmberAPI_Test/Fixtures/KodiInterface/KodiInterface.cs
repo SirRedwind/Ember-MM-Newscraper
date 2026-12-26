@@ -389,6 +389,7 @@ static class KodiInterface
                 if (box == IntPtr.Zero) continue;
                 var text = new StringBuilder(2000);
                 for (var child = IntPtr.Zero; (child = FindWindowEx(box, child, "Static", null)) != IntPtr.Zero;) { var part = new StringBuilder(2000); GetWindowText(child, part, 2000); text.Append(part); }
+                if (text.Length == 0) continue; // the box is still being created
                 PostMessage(box, 0x10, IntPtr.Zero, IntPtr.Zero);
                 message = text.ToString();
             }

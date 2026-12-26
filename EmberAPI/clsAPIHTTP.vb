@@ -564,6 +564,17 @@ Public Class HTTP
         dThread.IsBackground = True
         dThread.Start()
     End Sub
+    ''' <summary>
+    ''' Downloads a picture for a window and waits for it
+    ''' </summary>
+    ''' <returns>An own copy that no later download can release, or <c>Nothing</c> if the picture is not available</returns>
+    Public Shared Function DownloadPreview(ByVal sURL As String) As Image
+        Using client As New HTTP
+            client._URL = sURL
+            client.DownloadImage()
+            Return If(client._image Is Nothing, Nothing, New Bitmap(client._image))
+        End Using
+    End Function
 
 #End Region 'Methods
 
