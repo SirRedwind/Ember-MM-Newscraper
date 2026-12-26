@@ -18,7 +18,7 @@ Friend NotInheritable Class MovieMergePreview
     Private ReadOnly _confirmedIMDb As String
     Private ReadOnly _confirmedTMDb As Integer
     Private ReadOnly _applyVerified As Boolean
-    Private ReadOnly _keepDerivedTitle As Boolean
+    Private _keepDerivedTitle As Boolean
     Private ReadOnly _keepDerivedOutline As Boolean
     Private ReadOnly _cleanPlotOutline As Boolean
     Private ReadOnly _sources As List(Of (Name As String, Priority As Integer, Movie As Movie))
@@ -60,6 +60,13 @@ Friend NotInheritable Class MovieMergePreview
             Return Nothing
         End Try
     End Function
+
+    ''' <summary>
+    ''' The title has been replaced with the original title, as chosen for the movie source
+    ''' </summary>
+    Friend Sub KeepOriginalTitle()
+        _keepDerivedTitle = True
+    End Sub
 
     Private Sub New(stored As Movie, language As String, options As Structures.ScrapeOptions, settings As Settings,
                     sources As List(Of (Name As String, Priority As Integer, Movie As Movie)))

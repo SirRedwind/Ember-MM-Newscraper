@@ -369,7 +369,7 @@ Public Class NFO
         End If
 
         'OriginalTitle as Title
-        If (Not DBMovie.Movie.TitleSpecified OrElse Not Master.eSettings.MovieLockTitle) AndAlso Master.eSettings.MovieScraperOriginalTitleAsTitle AndAlso DBMovie.Movie.OriginalTitleSpecified Then
+        If (Not DBMovie.Movie.TitleSpecified OrElse Not Master.eSettings.MovieLockTitle) AndAlso (Master.eSettings.MovieScraperOriginalTitleAsTitle OrElse DBMovie.Source.UseOriginalTitle) AndAlso DBMovie.Movie.OriginalTitleSpecified Then
             DBMovie.Movie.Title = DBMovie.Movie.OriginalTitle
         End If
 

@@ -4,6 +4,15 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Movie IDs from a list, original titles for a movie source (1.17.0, 2026-12-26, test build)
+
+- New command *Tools > Add Movie IDs from List*. The list is a text file with tabs: `Movie file`, `TMDB ID`, `IMDb ID` in the first line, then one movie per line with its full path and at least one ID. A wrong line refuses the whole list.
+- A window first shows every movie of the list. Only movies without an ID get one; another ID is never replaced. The IDs are stored in one transaction after a backup (*Before adding IDs*).
+- Ember then scrapes the details of exactly these movies, but no images. Locked movies are included, because they were chosen in the list, and stay locked. Movies that already have the ID of the list are scraped as well, so an interrupted run can be repeated.
+- A movie source has the new option *Keep original titles*: the original title becomes the title when a movie of this source is scraped. Before, this was possible for all movies only. Titles that are already in Ember change with their next scrape.
+- The option is the column `bOriginalTitle` of `moviesource`, added when the database is opened. Older versions ignore it, so the database version stays 48.
+- MovieIdList covers reading, comparing, storing, a database error, the title rule, an older database and both windows. In a private copy 87 of 87 movies got their details from TMDB, on dummy files.
+
 ## IMDb ratings from the official data file (1.16.0, 2026-12-26, accepted 2026-12-26)
 
 - IMDb refuses programs that read its website (HTTP 202 with a WAF challenge, 18 of 18 logged requests on 2026-12-26), and its terms do not allow it. Ember does not try to get around that. IMDb offers a data file with ratings and votes for personal and non-commercial use.

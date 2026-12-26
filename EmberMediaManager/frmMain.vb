@@ -36,6 +36,7 @@ Public Class frmMain
     Friend WithEvents bwCleanDB As New ComponentModel.BackgroundWorker
     Private mnuMainToolsRestoreDB As ToolStripMenuItem
     Private mnuMainToolsIMDbRatings As ToolStripMenuItem
+    Private mnuMainToolsMovieIdList As ToolStripMenuItem
     Private _changeEpisodeIsRunning As Boolean
     Private WithEvents tmrArtworkProblems As New Timer With {.Interval = 2000}
     Friend WithEvents bwDownloadPic As New ComponentModel.BackgroundWorker
@@ -414,6 +415,12 @@ Public Class frmMain
         }
         AddHandler mnuMainToolsIMDbRatings.Click, AddressOf IMDbRatings_Update
         mnuMainTools.DropDownItems.Insert(mnuMainTools.DropDownItems.IndexOf(mnuMainToolsRestoreDB) + 1, mnuMainToolsIMDbRatings)
+        mnuMainToolsMovieIdList = New ToolStripMenuItem(String.Concat(Master.eLang.GetString(99999, "Add Movie IDs from List"), "...")) With {
+            .Name = "mnuMainToolsMovieIdList",
+            .Tag = New Structures.ModulesMenus With {.ForMovies = True, .IfTabMovies = True, .IfTabMovieSets = True, .IfNoMovieSets = True, .IfNoTVShows = True, .IfTabTVShows = True}
+        }
+        AddHandler mnuMainToolsMovieIdList.Click, AddressOf MovieIdList_Add
+        mnuMainTools.DropDownItems.Insert(mnuMainTools.DropDownItems.IndexOf(mnuMainToolsIMDbRatings) + 1, mnuMainToolsMovieIdList)
         UpdatemnuVersion(Master.Version, Color.DarkBlue)
         bwCheckVersion.RunWorkerAsync()
 
@@ -4346,6 +4353,39 @@ Public Class frmMain
             dlg.ShowDialog(Me)
             If dlg.HasChanged Then DataGridView_FillList_Main(True, False, True)
         End Using
+    End Sub
+
+    ''' <summary>
+    ''' Adds the IDs of a text file to movies without an ID and scrapes the details of these movies, but no images
+    ''' </summary>
+    Private Sub MovieIdList_Add(ByVal sender As Object, ByVal e As EventArgs)
+        Dim title As String = Master.eLang.GetString(99999, "Add Movie IDs from List")
+        If OtherMainProgressActive() OrElse bwMovieScraper.IsBusy OrElse bwMovieSetScraper.IsBusy OrElse bwTVScraper.IsBusy OrElse _tvShowSaveOperation IsNot Nothing Then
+            MessageBox.Show(Master.eLang.GetString(99999, "Ember is still busy. Wait until it has finished, then try again."), title, MessageBoxButtons.OK, MessageBoxIcon.Information)
+            Return
+        End If
+        Dim items As List(Of MovieIdList.Item)
+        Using dlg As New OpenFileDialog With {.Filter = String.Concat(Master.eLang.GetString(99999, "Text files"), " (*.txt)|*.txt"), .Title = title}
+            If dlg.ShowDialog(Me) <> DialogResult.OK Then Return
+            Try
+                items = MovieIdList.Read(dlg.FileName)
+                Master.DB.MovieIdList_Compare(items)
+            Catch ex As Exception
+                logger.Error(ex, "[MovieIdList] The list could not be read")
+                MessageBox.Show(String.Concat(Master.eLang.GetString(99999, "This list could not be used. Nothing was changed."), Environment.NewLine, Environment.NewLine, ex.Message), title, MessageBoxButtons.OK, MessageBoxIcon.Warning)
+                Return
+            End Try
+        End Using
+        Dim movies As HashSet(Of Long)
+        Using dlg As New dlgMovieIdList(items)
+            dlg.ShowDialog(Me)
+            movies = dlg.MovieIDs
+        End Using
+        If movies.Count = 0 Then Return
+        DataGridView_FillList_Main(True, False, False)
+        Dim modifiers As New Structures.ScrapeModifiers
+        Functions.SetScrapeModifiers(modifiers, Enums.ModifierType.MainNFO, True)
+        Scraper_CreateList_Movie(Enums.ScrapeType.SelectedSkip, Master.DefaultOptions_Movie, modifiers, movies:=movies)
     End Sub
 
     Private Sub Database_Restore(ByVal sender As Object, ByVal e As EventArgs)
@@ -15244,7 +15284,8 @@ Public Class frmMain
         End Select
     End Sub
 
-    Private Sub Scraper_CreateList_Movie(ByVal sType As Enums.ScrapeType, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal ScrapeModifiers As Structures.ScrapeModifiers, Optional ByVal ArtworkOnly As Boolean = False)
+    Private Sub Scraper_CreateList_Movie(ByVal sType As Enums.ScrapeType, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal ScrapeModifiers As Structures.ScrapeModifiers, Optional ByVal ArtworkOnly As Boolean = False,
+                                         Optional ByVal movies As HashSet(Of Long) = Nothing)
         If Not TryBeginPrimaryScrape() Then Return
 
         Try
@@ -15252,7 +15293,11 @@ Public Class frmMain
         Dim ScrapeList As New List(Of ScrapeItem)
         Dim report As New ScrapeReport(Enums.ContentType.Movie, sType)
 
-        Select Case sType
+        'the given movies were chosen on purpose, so a lock does not matter
+        If movies IsNot Nothing Then DataRowList.AddRange(dtMovies.Rows.Cast(Of DataRow).Where(Function(f) movies.Contains(Convert.ToInt64(f.Item("idMovie")))))
+
+        Select Case If(movies Is Nothing, sType, Enums.ScrapeType.None)
+            Case Enums.ScrapeType.None
             Case Enums.ScrapeType.SelectedAsk, Enums.ScrapeType.SelectedAuto, Enums.ScrapeType.SelectedSkip,
                 Enums.ScrapeType.SingleAuto, Enums.ScrapeType.SingleField, Enums.ScrapeType.SingleScrape
                 'create snapshoot list of selected movies
@@ -15326,7 +15371,7 @@ Public Class frmMain
             End Select
             report.Requested += 1
             If Functions.ScrapeModifiersAnyEnabled(sModifier) Then
-                If Convert.ToBoolean(drvRow.Item("Lock")) AndAlso Not sType = Enums.ScrapeType.SingleScrape Then
+                If Convert.ToBoolean(drvRow.Item("Lock")) AndAlso Not sType = Enums.ScrapeType.SingleScrape AndAlso movies Is Nothing Then
                     report.Locked.Add(Scraper_GetName(drvRow, Enums.ContentType.Movie))
                 Else
                     ScrapeList.Add(New ScrapeItem With {.DataRow = drvRow, .ScrapeModifiers = sModifier})

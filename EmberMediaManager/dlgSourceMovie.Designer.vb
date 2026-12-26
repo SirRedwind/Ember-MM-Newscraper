@@ -37,6 +37,7 @@ Partial Class dlgSourceMovie
         Me.lblHint = New System.Windows.Forms.Label()
         Me.lblSourceLanguage = New System.Windows.Forms.Label()
         Me.chkExclude = New System.Windows.Forms.CheckBox()
+        Me.chkOriginalTitle = New System.Windows.Forms.CheckBox()
         Me.chkGetYear = New System.Windows.Forms.CheckBox()
         Me.chkSingle = New System.Windows.Forms.CheckBox()
         Me.chkUseFolderName = New System.Windows.Forms.CheckBox()
@@ -152,10 +153,11 @@ Partial Class dlgSourceMovie
         Me.tblSourceOptions.ColumnStyles.Add(New System.Windows.Forms.ColumnStyle())
         Me.tblSourceOptions.ColumnStyles.Add(New System.Windows.Forms.ColumnStyle())
         Me.tblSourceOptions.Controls.Add(Me.chkScanRecursive, 0, 0)
-        Me.tblSourceOptions.Controls.Add(Me.cbSourceLanguage, 1, 5)
-        Me.tblSourceOptions.Controls.Add(Me.lblHint, 0, 6)
-        Me.tblSourceOptions.Controls.Add(Me.lblSourceLanguage, 0, 5)
+        Me.tblSourceOptions.Controls.Add(Me.cbSourceLanguage, 1, 6)
+        Me.tblSourceOptions.Controls.Add(Me.lblHint, 0, 7)
+        Me.tblSourceOptions.Controls.Add(Me.lblSourceLanguage, 0, 6)
         Me.tblSourceOptions.Controls.Add(Me.chkExclude, 0, 4)
+        Me.tblSourceOptions.Controls.Add(Me.chkOriginalTitle, 0, 5)
         Me.tblSourceOptions.Controls.Add(Me.chkGetYear, 0, 3)
         Me.tblSourceOptions.Controls.Add(Me.chkSingle, 0, 1)
         Me.tblSourceOptions.Controls.Add(Me.chkUseFolderName, 0, 2)
@@ -195,7 +197,7 @@ Partial Class dlgSourceMovie
         Me.cbSourceLanguage.Location = New System.Drawing.Point(111, 118)
         Me.cbSourceLanguage.Name = "cbSourceLanguage"
         Me.cbSourceLanguage.Size = New System.Drawing.Size(172, 21)
-        Me.cbSourceLanguage.TabIndex = 8
+        Me.cbSourceLanguage.TabIndex = 9
         '
         'lblHint
         '
@@ -248,6 +250,18 @@ Partial Class dlgSourceMovie
         Me.chkGetYear.TabIndex = 6
         Me.chkGetYear.Text = "Get year from folder name"
         Me.chkGetYear.UseVisualStyleBackColor = True
+        '
+        'chkOriginalTitle
+        '
+        Me.chkOriginalTitle.AutoSize = True
+        Me.tblSourceOptions.SetColumnSpan(Me.chkOriginalTitle, 2)
+        Me.chkOriginalTitle.Font = New System.Drawing.Font("Segoe UI", 8.25!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(238, Byte))
+        Me.chkOriginalTitle.Location = New System.Drawing.Point(3, 118)
+        Me.chkOriginalTitle.Name = "chkOriginalTitle"
+        Me.chkOriginalTitle.Size = New System.Drawing.Size(300, 17)
+        Me.chkOriginalTitle.TabIndex = 8
+        Me.chkOriginalTitle.Text = "Keep original titles (for example Portuguese or Spanish)"
+        Me.chkOriginalTitle.UseVisualStyleBackColor = True
         '
         'chkSingle
         '
@@ -395,7 +409,7 @@ Partial Class dlgSourceMovie
         Me.AutoSize = True
         Me.AutoSizeMode = System.Windows.Forms.AutoSizeMode.GrowAndShrink
         Me.CancelButton = Me.Cancel_Button
-        Me.ClientSize = New System.Drawing.Size(451, 338)
+        Me.ClientSize = New System.Drawing.Size(451, 361)
         Me.Controls.Add(Me.pnlMain)
         Me.Controls.Add(Me.pnlBottom)
         Me.Font = New System.Drawing.Font("Segoe UI", 8.25!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(0, Byte))
@@ -444,6 +458,7 @@ Partial Class dlgSourceMovie
     Friend WithEvents pnlMain As System.Windows.Forms.Panel
     Friend WithEvents chkExclude As System.Windows.Forms.CheckBox
     Friend WithEvents chkGetYear As System.Windows.Forms.CheckBox
+    Friend WithEvents chkOriginalTitle As System.Windows.Forms.CheckBox
     Friend WithEvents lblSourceLanguage As System.Windows.Forms.Label
     Friend WithEvents cbSourceLanguage As System.Windows.Forms.ComboBox
     Friend WithEvents pnlBottom As System.Windows.Forms.Panel

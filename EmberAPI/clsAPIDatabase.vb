@@ -1204,6 +1204,19 @@ Public Class Database
             connection.Dispose()
         End Try
     End Sub
+
+    ''' <summary>
+    ''' Adds the option to keep the original titles of a movie source. Older versions of Ember ignore the column, so the version of the database stays the same.
+    ''' </summary>
+    Private Sub AddColumn_MovieSourceOriginalTitle()
+        Using command As SQLiteCommand = _myvideosDBConn.CreateCommand()
+            command.CommandText = "SELECT COUNT(*) FROM pragma_table_info('moviesource') WHERE name='bOriginalTitle';"
+            If CLng(command.ExecuteScalar()) > 0 Then Return
+            command.CommandText = "ALTER TABLE moviesource ADD COLUMN bOriginalTitle BOOL NOT NULL DEFAULT 0;"
+            command.ExecuteNonQuery()
+        End Using
+    End Sub
+
     ''' <summary>
     ''' Creates the connection to the MediaDB database
     ''' </summary>
@@ -1315,6 +1328,11 @@ Public Class Database
                 End Using
             Catch ex As SQLiteException
                 logger.Warn("Episode lookup indexes could not be created ({0}). The database will use the existing query plan.", ex.ResultCode)
+            End Try
+            Try
+                AddColumn_MovieSourceOriginalTitle()
+            Catch ex As SQLiteException
+                logger.Error(ex, "[Database] The original title option of the movie sources could not be added")
             End Try
             Try
                 RepairEpisodeTrigger()
@@ -2273,7 +2291,8 @@ Public Class Database
                         .Name = SQLreader("strName").ToString,
                         .Path = SQLreader("strPath").ToString,
                         .Recursive = Convert.ToBoolean(SQLreader("bRecursive")),
-                        .UseFolderName = Convert.ToBoolean(SQLreader("bFoldername"))
+                        .UseFolderName = Convert.ToBoolean(SQLreader("bFoldername")),
+                        .UseOriginalTitle = Convert.ToBoolean(SQLreader("bOriginalTitle"))
                     }
                     lstSources.Add(msource)
                 End While
@@ -2818,6 +2837,7 @@ Public Class Database
                     _source.IsSingle = Convert.ToBoolean(SQLreader("bSingle"))
                     _source.Exclude = Convert.ToBoolean(SQLreader("bExclude"))
                     _source.GetYear = Convert.ToBoolean(SQLreader("bGetYear"))
+                    _source.UseOriginalTitle = Convert.ToBoolean(SQLreader("bOriginalTitle"))
                     _source.Language = SQLreader("strLanguage").ToString
                     _source.LastScan = SQLreader("strLastScan").ToString
                 End If
@@ -6761,6 +6781,11 @@ Public Class Database
         Public Property Recursive() As Boolean = False
 
         Public Property UseFolderName() As Boolean = False
+
+        ''' <summary>
+        ''' The original title of a movie becomes its title, for example for Brazilian movies
+        ''' </summary>
+        Public Property UseOriginalTitle() As Boolean = False
 
 #End Region 'Properties 
 

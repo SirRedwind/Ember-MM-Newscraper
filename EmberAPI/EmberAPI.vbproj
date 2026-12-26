@@ -176,6 +176,7 @@
     <Compile Include="clsAPIDatabase.vb" />
     <Compile Include="clsAPIDatabaseBackup.vb" />
     <Compile Include="clsAPIIMDbRatings.vb" />
+    <Compile Include="clsAPIMovieIdList.vb" />
     <Compile Include="clsAPIDVD.vb" />
     <Compile Include="clsAPIFileUtils.vb" />
     <Compile Include="clsAPIHTTP.vb" />

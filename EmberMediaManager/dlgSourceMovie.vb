@@ -199,6 +199,7 @@ Public Class dlgSourceMovie
                 chkScanRecursive.Checked = s.Recursive
                 chkSingle.Checked = s.IsSingle
                 chkUseFolderName.Checked = s.UseFolderName
+                chkOriginalTitle.Checked = s.UseOriginalTitle
                 txtSourceName.Text = s.Name
                 txtSourcePath.Text = s.Path
             End If
@@ -231,9 +232,9 @@ Public Class dlgSourceMovie
         Using SQLtransaction As SQLite.SQLiteTransaction = Master.DB.MyVideosDBConn.BeginTransaction()
             Using SQLcommand As SQLite.SQLiteCommand = Master.DB.MyVideosDBConn.CreateCommand()
                 If Not _id = -1 Then
-                    SQLcommand.CommandText = String.Concat("UPDATE moviesource SET strName = (?), strPath = (?), bRecursive = (?), bFoldername = (?), bSingle = (?), strLastScan = (?), bExclude = (?), bGetYear = (?) , strLanguage = (?) WHERE idSource =", _id, ";")
+                    SQLcommand.CommandText = String.Concat("UPDATE moviesource SET strName = (?), strPath = (?), bRecursive = (?), bFoldername = (?), bSingle = (?), strLastScan = (?), bExclude = (?), bGetYear = (?) , strLanguage = (?), bOriginalTitle = (?) WHERE idSource =", _id, ";")
                 Else
-                    SQLcommand.CommandText = "INSERT OR REPLACE INTO moviesource (strName, strPath, bRecursive, bFoldername, bSingle, strLastScan, bExclude, bGetYear, strLanguage) VALUES (?,?,?,?,?,?,?,?,?);"
+                    SQLcommand.CommandText = "INSERT OR REPLACE INTO moviesource (strName, strPath, bRecursive, bFoldername, bSingle, strLastScan, bExclude, bGetYear, strLanguage, bOriginalTitle) VALUES (?,?,?,?,?,?,?,?,?,?);"
                 End If
                 Dim parName As SQLite.SQLiteParameter = SQLcommand.Parameters.Add("parName", DbType.String, 0, "strNme")
                 Dim parPath As SQLite.SQLiteParameter = SQLcommand.Parameters.Add("parPath", DbType.String, 0, "strPath")
@@ -244,6 +245,7 @@ Public Class dlgSourceMovie
                 Dim parExclude As SQLite.SQLiteParameter = SQLcommand.Parameters.Add("parExclude", DbType.Boolean, 0, "bExclude")
                 Dim parGetYear As SQLite.SQLiteParameter = SQLcommand.Parameters.Add("parGetYear", DbType.Boolean, 0, "bGetYear")
                 Dim parLanguage As SQLite.SQLiteParameter = SQLcommand.Parameters.Add("parLanguage", DbType.String, 0, "strLanguage")
+                Dim parOriginalTitle As SQLite.SQLiteParameter = SQLcommand.Parameters.Add("parOriginalTitle", DbType.Boolean, 0, "bOriginalTitle")
                 parName.Value = txtSourceName.Text.Trim
                 parPath.Value = strSourcePath
                 parRecur.Value = chkScanRecursive.Checked
@@ -252,6 +254,7 @@ Public Class dlgSourceMovie
                 parLastScan.Value = DateTime.Now
                 parExclude.Value = chkExclude.Checked
                 parGetYear.Value = chkGetYear.Checked
+                parOriginalTitle.Value = chkOriginalTitle.Checked
                 If Not String.IsNullOrEmpty(cbSourceLanguage.Text) Then
                     parLanguage.Value = APIXML.ScraperLanguages.Languages.FirstOrDefault(Function(l) l.Description = cbSourceLanguage.Text).Abbreviation
                 Else
@@ -277,6 +280,7 @@ Public Class dlgSourceMovie
         lblSourceLanguage.Text = String.Concat(Master.eLang.GetString(1166, "Default Language"), ":")
         chkExclude.Text = Master.eLang.GetString(164, "Exclude path from library updates")
         chkGetYear.Text = Master.eLang.GetString(585, "Get year from folder name")
+        chkOriginalTitle.Text = Master.eLang.GetString(99999, "Keep original titles (for example Portuguese or Spanish)")
         chkSingle.Text = Master.eLang.GetString(202, "Movies are in separate folders *")
         chkUseFolderName.Text = Master.eLang.GetString(203, "Use Folder Name for Initial Listing")
         chkScanRecursive.Text = Master.eLang.GetString(204, "Scan Recursively")

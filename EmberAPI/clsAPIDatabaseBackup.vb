@@ -41,6 +41,7 @@ Public NotInheritable Class DatabaseBackup
         BeforeClean
         BeforeRestore
         BeforeRatings
+        BeforeIds
     End Enum
 
     Public Class Entry

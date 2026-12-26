@@ -89,6 +89,8 @@ Public Class dlgRestoreDatabase
                 Return Master.eLang.GetString(99999, "Before restoring")
             Case DatabaseBackup.Reason.BeforeRatings
                 Return Master.eLang.GetString(99999, "Before updating ratings")
+            Case DatabaseBackup.Reason.BeforeIds
+                Return Master.eLang.GetString(99999, "Before adding IDs")
             Case Else
                 Return Master.eLang.GetString(99999, "Daily")
         End Select

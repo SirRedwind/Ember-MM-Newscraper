@@ -1146,6 +1146,7 @@ Public Class ModulesManager
 
                 'Merge scraperresults considering global datascraper settings
                 Dim preview = MovieMergePreview.TryCapture(DBElement.Movie, DBElement.Language, ScrapeOptions, previewSources)
+                If DBElement.Source.UseOriginalTitle Then preview?.KeepOriginalTitle()
                 DBElement = NFO.MergeDataScraperResults_Movie(DBElement, ScrapedList, ScrapeType, ScrapeOptions)
                 If useMergePreview Then preview?.LogComparison(DBElement.Movie)
                 If applyVerifiedMerge AndAlso Not retrievalFailed AndAlso Not If(cancellationPending?.Invoke(), False) Then
