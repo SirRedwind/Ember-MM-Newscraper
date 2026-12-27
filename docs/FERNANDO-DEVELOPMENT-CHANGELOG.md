@@ -4,7 +4,7 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
-## Movie sets compared with the collections of TMDB (1.19.0, 2026-12-27, test build)
+## Movie sets compared with the collections of TMDB (1.19.0, 2026-12-27, accepted 2026-12-27)
 
 - Locked movies are never scraped again, so their sets never followed TMDB. In the production library 303 movies belonged to a collection of TMDB but were in no set, and 271 of 381 sets did not know their TMDB ID.
 - New command *Tools > Update Movie Collections*. It asks TMDB for the collection of each movie that has a TMDB or IMDb ID, eight at a time, and shows a list with boxes to tick. Nothing is changed before *Update Collections*.
@@ -13,9 +13,10 @@ The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c
 - The changes are written to the database after a copy of it (`BeforeCollections`), to the NFO files of the movies, and sent to Kodi as after any other save. Locked movies stay locked. Images of a renamed set get the new name. Sets that are right but do not know their ID get it.
 - Movies that cannot be reached and NFO files that cannot be written are listed at the end. A second run finds what is left. New sets can get their description and images at once.
 - The names are asked in the language of most movies of the library.
-- Tests: MovieCollections (new, 41 checks), the other fixtures as before; a private copy with 4,213 movies on a hidden desktop: the comparison took less than 25 seconds, 169 movies were added, 22 sets renamed and 52 created without a failure. No lock, rating, image, actor or genre of a movie was changed.
+- Tests: MovieCollections (new, 41 checks), the other fixtures as before (28 of them do not run in the common run, or only on one architecture, because they need modules, a database or parameters); a private copy with 4,213 movies on a hidden desktop: the comparison took less than 25 seconds, 169 movies were added, 22 sets renamed and 52 created without a failure. No lock, rating, image, actor or genre of a movie was changed.
+- Production: 169 movies added, 22 sets renamed, 52 created, no failure and no error in the log. The collections in both Kodi libraries match Ember.
 
-## A running scan of Kodi is not stopped any more (1.18.3, 2026-12-27, test build)
+## A running scan of Kodi is not stopped any more (1.18.3, 2026-12-27, accepted as part of 1.19.0)
 
 - Kodi stops a running library scan when it gets a request for another one, and does not say so (`UpdateLibrary` in its `LibraryBuiltins.cpp`). Ember sent such a request for an item that Kodi did not have yet. In production this ended a scan after 48 of 189 TV shows; the logs of both programs show the request and the end of the scan at the same moment.
 - Ember now asks Kodi before each request for a scan. If Kodi is scanning, the change is kept in the list of missed changes and sent when the scan has finished, also after a restart of Ember. One note for each scan tells the user. Items that Kodi already has are updated at once, as before.
@@ -24,7 +25,7 @@ The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c
 - Remaining risk: a scan that starts in the moment between the question and the request can still be stopped.
 - Tests: KodiInterface (175 checks), the other fixtures as before; the Kodi of the fixture now stops a scan in the same way as the real one.
 
-## Messages only when something is wrong (1.18.2, 2026-12-27, test build)
+## Messages only when something is wrong (1.18.2, 2026-12-27, accepted as part of 1.19.0)
 
 - Kodi: a library update sends each new movie to Kodi, which has nothing to receive before the movie has an NFO file. This opened the window *These items were not updated in Kodi*. Now nothing is said, unless the user sends such an item from the Kodi menu.
 - Kodi: an item that Kodi does not have in its library, even after the search of its folder, is a short note after an automatic update. The window opens only if the user sent the item. Other reasons, such as joined files, duplicates, missing folder mappings and errors of Kodi, are failures as before.
