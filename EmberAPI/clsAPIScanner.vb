@@ -2025,6 +2025,7 @@ Public Class Scanner
                     .Message = String.Format("{0} media metadata warning{1}. See log for details.", _mediaInfoOperationContext.FailureCount, If(_mediaInfoOperationContext.FailureCount = 1, String.Empty, "s"))
                 })
             End If
+            Notifications.FinishGroups(Notifications.Type.Added_Movie, Notifications.Type.Added_TVEpisode)
             RaiseEvent ProgressUpdate(New ProgressValue With {.EventType = Enums.ScannerEventType.ScannerEnded})
             If Not String.IsNullOrEmpty(_cleaningProblem) Then
                 RaiseEvent ProgressUpdate(New ProgressValue With {.EventType = Enums.ScannerEventType.DatabaseNotCleaned, .Message = _cleaningProblem})

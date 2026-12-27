@@ -1006,7 +1006,7 @@ Public Class Scraper
         Dim result = ResolveRequest(Function(token) TVClient.GetTvEpisodeAsync(showId, seasonNumber, episodeNumber, methods, language:=TVLanguage, cancellationToken:=token), String.Format("GetInfo_TVEpisode: tmdbID={0}, Season={1}, Episode={2}, Language={3}", showId, seasonNumber, episodeNumber, TVLanguage))
 
         If result?.Id Is Nothing Then
-            _Logger.Error(String.Format("Can't scrape or episode not found: tmdbID={0}, Season{1}, Episode{2}", showId, seasonNumber, episodeNumber))
+            _Logger.Info(String.Format("Can't scrape or episode not found: tmdbID={0}, Season{1}, Episode{2}", showId, seasonNumber, episodeNumber))
             Return Nothing
         End If
         Return result
@@ -1200,7 +1200,7 @@ Public Class Scraper
         Dim Result As TMDbLib.Objects.TvShows.TvSeason = ResolveRequest(Function(token) TVClient.GetTvSeasonAsync(showId, seasonNumber, methods, language:=TVLanguage, cancellationToken:=token), String.Format("GetInfo_TVSeason/TVShow: tmdbID={0}, Season={1}, Language={2}", showId, seasonNumber, TVLanguage))
 
         If Result Is Nothing OrElse Result.Id Is Nothing Then
-            _Logger.Error(String.Format("Can't scrape or season not found: ShowID={0}, Season={1}", showId, seasonNumber))
+            _Logger.Info(String.Format("Can't scrape or season not found: ShowID={0}, Season={1}", showId, seasonNumber))
             Return
         End If
 
@@ -1316,7 +1316,7 @@ Public Class Scraper
         Dim Result As TMDbLib.Objects.TvShows.TvSeason = ResolveRequest(Function(token) TVClient.GetTvSeasonAsync(showId, seasonNumber, TMDbLib.Objects.TvShows.TvSeasonMethods.ExternalIds, language:=TVLanguage, cancellationToken:=token), String.Format("GetInfo_TVSeason: tmdbID={0}, Season={1}, Language={2}", showId, seasonNumber, TVLanguage))
 
         If Result Is Nothing OrElse Result.Id Is Nothing OrElse Result.Id <= 0 OrElse Result.SeasonNumber <> seasonNumber Then
-            _Logger.Error(String.Format("Can't scrape or season not found: tmdbID={0}, Season={1}", showId, seasonNumber))
+            _Logger.Info(String.Format("Can't scrape or season not found: tmdbID={0}, Season={1}", showId, seasonNumber))
             Return Nothing
         End If
 
@@ -1398,7 +1398,7 @@ Public Class Scraper
         Dim Result As TMDbLib.Objects.TvShows.TvShow = ResolveRequest(Function(token) TvShowLookup.GetAsync(TVClient, showId, methods, identity, token, TVLanguage), String.Format("GetInfo_TVShow: tmdbID={0}, Language={1}", showId, TVLanguage))
 
         If Result Is Nothing OrElse Not Result.Id > 0 Then
-            _Logger.Error(String.Format("Can't scrape or tv show not found: [{0}]", showId))
+            _Logger.Warn(String.Format("Can't scrape or tv show not found: [{0}]", showId))
             Return Nothing
         End If
 

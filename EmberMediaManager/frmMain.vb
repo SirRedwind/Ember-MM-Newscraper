@@ -1636,6 +1636,8 @@ Public Class frmMain
     Private Sub Scraper_ShowReport(ByVal e As System.ComponentModel.RunWorkerCompletedEventArgs, ByVal preview As Boolean)
         Dim report = _scrapeReport
         _scrapeReport = Nothing
+        Notifications.FinishGroups(Notifications.Type.Scraped_Movie, Notifications.Type.Scraped_Movieset, Notifications.Type.Scraped_TVEpisode,
+                                   Notifications.Type.Scraped_TVSeason, Notifications.Type.Scraped_TVShow)
         If report Is Nothing OrElse preview Then Return
 
         Dim problems As String

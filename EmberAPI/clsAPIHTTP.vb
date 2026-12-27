@@ -349,12 +349,22 @@ Public Class HTTP
                 End Using
             End If
         Catch ex As WebException
-            If Not _cancelRequested Then RememberMissingAmazonArtwork(_URL, ex)
+            If IsGone(ex) Then
+                'the user is told by the save if this image was selected
+                logger.Info(String.Format("[HTTP] The website does not have this image any more: <{0}>", _URL))
+                If Not _cancelRequested Then RememberMissingAmazonArtwork(_URL, ex)
+                Return
+            End If
             logger.Error(ex, New StackFrame().GetMethod().Name & Convert.ToChar(Windows.Forms.Keys.Tab) & "<" & _URL & ">")
         Catch ex As Exception
             logger.Error(ex, New StackFrame().GetMethod().Name & Convert.ToChar(Windows.Forms.Keys.Tab) & "<" & _URL & ">")
         End Try
     End Sub
+
+    Private Shared Function IsGone(failure As WebException) As Boolean
+        Dim response = TryCast(failure.Response, HttpWebResponse)
+        Return response IsNot Nothing AndAlso (response.StatusCode = HttpStatusCode.NotFound OrElse response.StatusCode = HttpStatusCode.Gone)
+    End Function
 
     Private Shared Function AmazonArtworkKey(url As String) As String
         Dim address As Uri = Nothing

@@ -34,6 +34,7 @@ static class ArtworkSourceFailure
         Console.WriteLine("LOST  " + label);
     }
     // Answers every request with 404 at once. A refused connection would take Windows two seconds per image.
+    static string Answer = "404 Not Found";
     static void StartMissingFileServer()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -48,10 +49,23 @@ static class ArtworkSourceFailure
                 {
                     while (!string.IsNullOrEmpty(reader.ReadLine())) { }
                     Interlocked.Increment(ref requests);
-                    var answer = Encoding.ASCII.GetBytes("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    var answer = Encoding.ASCII.GetBytes("HTTP/1.1 " + Answer + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                     stream.Write(answer, 0, answer.Length);
                 }
         }) { IsBackground = true }.Start();
+    }
+    // A photo that is gone from a website is normal. A website that does not work is an error.
+    static void LogLevels()
+    {
+        var target = new NLog.Targets.MemoryTarget { Layout = "${level}" };
+        NLog.Config.SimpleConfigurator.ConfigureForTargetLogging(target, NLog.LogLevel.Info);
+        foreach (string answer in new[] { "404 Not Found", "410 Gone", "503 Service Unavailable" })
+        {
+            Answer = answer; target.Logs.Clear();
+            var image = Dead("level.jpg");
+            Check(!image.LoadAndCache(Enums.ContentType.Movie, true) && target.Logs.SequenceEqual(new[] { answer.StartsWith("503") ? "Error" : "Info" }), answer + " is logged as: " + string.Join(",", target.Logs));
+        }
+        Answer = "404 Not Found"; NLog.LogManager.Configuration = null;
     }
     static string Picture(string name, Color color)
     {
@@ -414,7 +428,7 @@ static class ArtworkSourceFailure
         try
         {
             blue = Picture("blue.jpg", Color.Blue); green = Picture("green.jpg", Color.Green); red = Picture("red.jpg", Color.Red);
-            foreach (Action group in new Action[] { MovieArtwork, () => ExtraImages(false), () => ExtraImages(true), ActorPhotos, ThemeAndTrailer, MovieSets, MovieSetFolders, Television, OfflineFolder })
+            foreach (Action group in new Action[] { MovieArtwork, () => ExtraImages(false), () => ExtraImages(true), ActorPhotos, ThemeAndTrailer, MovieSets, MovieSetFolders, Television, OfflineFolder, LogLevels })
             {
                 try { group(); }
                 catch (Exception ex) when (report) { failures++; Console.WriteLine("ERROR " + ex.GetType().Name + ": " + ex.Message); }

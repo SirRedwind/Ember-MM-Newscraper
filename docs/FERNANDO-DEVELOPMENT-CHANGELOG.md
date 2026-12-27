@@ -4,6 +4,16 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Messages only when something is wrong (1.18.2, 2026-12-27, test build)
+
+- Kodi: a library update sends each new movie to Kodi, which has nothing to receive before the movie has an NFO file. This opened the window *These items were not updated in Kodi*. Now nothing is said, unless the user sends such an item from the Kodi menu.
+- Kodi: an item that Kodi does not have in its library, even after the search of its folder, is a short note after an automatic update. The window opens only if the user sent the item. Other reasons, such as joined files, duplicates, missing folder mappings and errors of Kodi, are failures as before.
+- Kodi does not look at the NFO files of a movie folder that contains a subfolder if none of its videos has changed. A new request to scan cannot force that. The note tells the user what to do.
+- Notifications of the same kind that follow each other: the first three are shown, the others are counted and shown as one message, at the end of a library update or a scrape, or for Kodi after 30 seconds without another one (`Notifications.NewGroupedNotification`). Warnings and errors are never held back.
+- An image that a website does not have any more (HTTP 404 or 410) is a line in the log, not an error. If the user selected it, the message after saving still names it. A website that does not work is still an error.
+- TMDB does not know an episode or a season: a line in the log, not an error, because another scraper often has it. If no scraper has it, the scrape report says so as before.
+- Tests: KodiInterface (160 checks), LibraryScan (55), ArtworkSourceFailure (79), the other fixtures of the API and of the TMDB, TVDB, IMDb and FanartTV modules as before; an update with three new movies in a private copy on a hidden desktop.
+
 ## Entries without a file, shows without numbers, actor IDs (1.18.1, 2026-12-26, accepted 2026-12-27)
 
 - After a library update Ember lists movies and episodes whose file was renamed, moved or deleted, and offers to remove those entries (`clsAPIMissingFiles.vb`). Only the listed entries go, after a copy of the database and another look at each file. Nothing is said about sources or folders that cannot be read. With *No* they are not mentioned again until the next start. It is skipped where *Clean database after updating library* is on, and on the command line.

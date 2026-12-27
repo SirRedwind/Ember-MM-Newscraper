@@ -1336,7 +1336,7 @@ Namespace Kodi
             Return String.Format(Master.eLang.GetString(99999, "The folder ""{0}"" has no matching Kodi folder in the settings of the Kodi Interface."), If(tDBElement.Source?.Path, tDBElement.ShowPath))
         End Function
 
-        Private Shared Function ReasonNotFound() As String
+        Friend Shared Function ReasonNotFound() As String
             Return Master.eLang.GetString(99999, "Kodi searched the folder again, but this is still not in its library.")
         End Function
 
@@ -1555,7 +1555,7 @@ Namespace Kodi
                         KodiElement = Await GetFullDetailsByID_Movie(Await GetMediaID(mDBElement))
                         If KodiElement IsNot Nothing Then bIsNew = True
                     Else
-                        logger.Error(String.Format("[APIKodi] [{0}] UpdateMovieInfo: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.Movie.Title))
+                        logger.Warn(String.Format("[APIKodi] [{0}] UpdateMovieInfo: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.Movie.Title))
                         Fail(ReasonNotFound())
                         Return False
                     End If
@@ -1731,7 +1731,7 @@ Namespace Kodi
                         Return True
                     End If
                 Else
-                    logger.Error(String.Format("[APIKodi] [{0}] UpdateInfo_Movie: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.Movie.Title))
+                    logger.Warn(String.Format("[APIKodi] [{0}] UpdateInfo_Movie: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.Movie.Title))
                     Fail(ReasonNotFound())
                     Return False
                 End If
@@ -1768,7 +1768,7 @@ Namespace Kodi
                 Dim KodiElement As Video.Details.MovieSet = Await GetFullDetailsByID_MovieSet(Await GetMediaID(mDBElement))
 
                 If KodiElement Is Nothing Then
-                    logger.Error(String.Format("[APIKodi] [{0}] UpdateInfo_MovieSet: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.MovieSet.Title))
+                    logger.Warn(String.Format("[APIKodi] [{0}] UpdateInfo_MovieSet: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.MovieSet.Title))
                     Fail(Master.eLang.GetString(99999, "Kodi has no movie set with this name."))
                     Return False
                     'what to do in this case?
@@ -1839,7 +1839,7 @@ Namespace Kodi
                         Return True
                     End If
                 Else
-                    logger.Error(String.Format("[APIKodi] [{0}] UpdateInfo_MovieSet: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.MovieSet.Title))
+                    logger.Warn(String.Format("[APIKodi] [{0}] UpdateInfo_MovieSet: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.MovieSet.Title))
                     Fail(Master.eLang.GetString(99999, "Kodi has no movie set with this name."))
                     Return False
                 End If
@@ -1884,7 +1884,7 @@ Namespace Kodi
                         KodiElement = Await GetFullDetailsByID_TVEpisode(Await GetMediaID(mDBElement))
                         If KodiElement IsNot Nothing Then bIsNew = True
                     Else
-                        logger.Error(String.Format("[APIKodi] [{0}] UpdateTVEpisodeInfo: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.TVEpisode.Title))
+                        logger.Warn(String.Format("[APIKodi] [{0}] UpdateTVEpisodeInfo: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.TVEpisode.Title))
                         Fail(ReasonNotFound())
                         Return False
                     End If
@@ -2002,7 +2002,7 @@ Namespace Kodi
                         Return True
                     End If
                 Else
-                    logger.Error(String.Format("[APIKodi] [{0}] UpdateInfo_TVEpisode: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.TVEpisode.Title))
+                    logger.Warn(String.Format("[APIKodi] [{0}] UpdateInfo_TVEpisode: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.TVEpisode.Title))
                     Fail(ReasonNotFound())
                     Return False
                 End If
@@ -2054,7 +2054,7 @@ Namespace Kodi
                         KodiElement = Await GetFullDetailsByID_TVSeason(Await GetMediaID(mDBElement))
                         If KodiElement IsNot Nothing Then bIsNew = True
                     Else
-                        logger.Error(String.Format("[APIKodi] [{0}] UpdateTVSeasonInfo: ""{1}: Season {2}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.ShowPath, mDBElement.TVSeason.Season))
+                        logger.Warn(String.Format("[APIKodi] [{0}] UpdateTVSeasonInfo: ""{1}: Season {2}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.ShowPath, mDBElement.TVSeason.Season))
                         Fail(ReasonNotFound())
                         Return False
                     End If
@@ -2115,7 +2115,7 @@ Namespace Kodi
                         Return True
                     End If
                 Else
-                    logger.Error(String.Format("[APIKodi] [{0}] UpdateInfo_TVSeason: ""{1}: Season {2}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.ShowPath, mDBElement.TVSeason.Season))
+                    logger.Warn(String.Format("[APIKodi] [{0}] UpdateInfo_TVSeason: ""{1}: Season {2}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.ShowPath, mDBElement.TVSeason.Season))
                     Fail(ReasonNotFound())
                     Return False
                 End If
@@ -2160,7 +2160,7 @@ Namespace Kodi
                         KodiElement = Await GetFullDetailsByID_TVShow(Await GetMediaID(mDBElement))
                         If KodiElement IsNot Nothing Then bIsNew = True
                     Else
-                        logger.Error(String.Format("[APIKodi] [{0}] UpdateTVShowInfo: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.TVShow.Title))
+                        logger.Warn(String.Format("[APIKodi] [{0}] UpdateTVShowInfo: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.TVShow.Title))
                         Fail(If(HasNoNumberedEpisodes(mDBElement.ShowPath), ReasonNoEpisodes(), ReasonNotFound()))
                         Return False
                     End If
@@ -2324,7 +2324,7 @@ Namespace Kodi
                         Return True
                     End If
                 Else
-                    logger.Error(String.Format("[APIKodi] [{0}] UpdateInfo_TVShow: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.TVShow.Title))
+                    logger.Warn(String.Format("[APIKodi] [{0}] UpdateInfo_TVShow: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.TVShow.Title))
                     Fail(If(HasNoNumberedEpisodes(mDBElement.ShowPath), ReasonNoEpisodes(), ReasonNotFound()))
                     Return False
                 End If
@@ -2534,7 +2534,7 @@ Namespace Kodi
                     logger.Trace(String.Format("[APIKodi] [{0}] [Remove_Movie]: ""{1}"" | Not on host, nothing to remove", _currenthost.Label, mDBElement.Movie.Title))
                     Return True
                 Else
-                    logger.Error(String.Format("[APIKodi] [{0}] [Remove_Movie]: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.Movie.Title))
+                    logger.Warn(String.Format("[APIKodi] [{0}] [Remove_Movie]: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.Movie.Title))
                     Fail(Master.eLang.GetString(99999, "This is not in the library of Kodi."))
                     Return False
                 End If
@@ -2586,7 +2586,7 @@ Namespace Kodi
                     logger.Trace(String.Format("[APIKodi] [{0}] [Remove_TVEpisode]: ""{1}"" | Not on host, nothing to remove", _currenthost.Label, mDBElement.TVEpisode.Title))
                     Return True
                 Else
-                    logger.Error(String.Format("[APIKodi] [{0}] [Remove_TVEpisode]: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.TVEpisode.Title))
+                    logger.Warn(String.Format("[APIKodi] [{0}] [Remove_TVEpisode]: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.TVEpisode.Title))
                     Fail(Master.eLang.GetString(99999, "This is not in the library of Kodi."))
                     Return False
                 End If
@@ -2642,7 +2642,7 @@ Namespace Kodi
                     logger.Trace(String.Format("[APIKodi] [{0}] [Remove_TVShow]: ""{1}"" | Not on host, nothing to remove", _currenthost.Label, mDBElement.TVShow.Title))
                     Return True
                 Else
-                    logger.Error(String.Format("[APIKodi] [{0}] [Remove_TVShow]: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.TVShow.Title))
+                    logger.Warn(String.Format("[APIKodi] [{0}] [Remove_TVShow]: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.TVShow.Title))
                     Fail(Master.eLang.GetString(99999, "This is not in the library of Kodi."))
                     Return False
                 End If

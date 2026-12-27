@@ -351,6 +351,22 @@ static class LibraryScan
         for (var timer = Stopwatch.StartNew(); !ended && timer.ElapsedMilliseconds < 20000; Thread.Sleep(10)) Application.DoEvents();
         Expect(Episodes().Contains(deep), "a show scan includes folders inside a season folder");
 
+        // A few new movies are named, many are counted at the end of the update.
+        settings.GeneralNotificationAddedMovie = true;
+        var shown = new List<string>();
+        Notifications.ShowNotificationEventHandler note = (timeout, title, message, icon) => { lock (shown) shown.Add(title + ": " + message); };
+        Notifications.ShowNotification += note;
+        foreach (int count in new[] { 2, 7 })
+        {
+            shown.Clear();
+            string many = Directory.CreateDirectory(Path.Combine(multi, "C Many " + count)).FullName;
+            for (int i = 0; i < count; i++) File.WriteAllBytes(Path.Combine(many, "Newcomer " + (char)('A' + i) + ".mkv"), new byte[0]);
+            Run();
+            Expect(count == 2 ? shown.Count == 2 && shown.All(m => m.Contains("Newcomer")) : shown.Count == 4 && shown[3].EndsWith(": 4 more added"), count + " new movies: " + string.Join("; ", shown));
+        }
+        Notifications.ShowNotification -= note;
+        settings.GeneralNotificationAddedMovie = false;
+
         // Saving something without the ID of an actor does not clear the ID.
         foreach (string id in new[] { "4711", "" })
             typeof(Database).GetMethod("Add_Actor", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(Master.DB, new object[] { "Fixture Actor", "", "", "", id, true, null });

@@ -384,6 +384,7 @@ static class KodiInterface
         Master.eSettings.GeneralNotificationInformation = Master.eSettings.GeneralNotificationError = true;
         var messages = new List<string>();
         Notifications.ShowNotification += (timeout, title, message, icon) => { lock (messages) messages.Add(message); };
+        Action finish = () => Notifications.FinishGroups(Notifications.Type.Information); // forgets how many have been shown
         Func<bool> busy = () => (bool)tModule.GetProperty("IsBusy").GetValue(instance);
         bool seen = false;
         using (var main = new Form { Text = "Main", ClientSize = new Size(800, 400), StartPosition = FormStartPosition.Manual })
@@ -410,7 +411,7 @@ static class KodiInterface
             Master.DB.Save_TVShow(ref show, false, true, true, false); pump(100);
             Check(kodi.Count("SetSeasonDetails") >= 1, "the season of a new show is sent");
             // the season 0 of this Kodi is unknown, and Ember does not list its episodes as missing yet
-            window()?.Close(); messages.Clear(); kodi.Clear();
+            finish(); window()?.Close(); messages.Clear(); kodi.Clear();
             for (int i = 1; i <= 4; i++) add(1, i, true);
             add(0, 1, false); add(0, 2, false);
             foreach (var episode in show.Episodes) episode.ShowID = show.ID;
@@ -429,8 +430,25 @@ static class KodiInterface
             var list = failures.Controls.OfType<ListView>().Single();
             Check(list.Items.Count == 1 && list.Items[0].SubItems[1].Text == "Show S01E03 Episode 3" && list.Items[0].Text == "One", "it names the episode: " + string.Join("; ", list.Items.Cast<ListViewItem>().Select(i => i.Text + " " + i.SubItems[1].Text)));
             Check(list.Items[0].SubItems[2].Text.StartsWith("Kodi ") && failures.Controls.OfType<TextBox>().Single().Text == list.Items[0].SubItems[2].Text, "and the reason: " + list.Items[0].SubItems[2].Text);
+            // sent by a library update or a save: nothing to say about a movie without NFO, a short note if Kodi does not have it yet
+            Action<Database.DBElement> automatic = movie => { tModule.GetMethod("RunGeneric").Invoke(instance, new object[] { Enums.ModuleEventType.Sync_Movie, null, null, movie }); pump(100); };
+            Action<Database.DBElement> byHand = movie =>
+            {
+                var task = Activator.CreateInstance(tModule.GetNestedType("KodiTask", Any));
+                foreach (var part in new Dictionary<string, object> { ["mDBElement"] = movie, ["mHost"] = host, ["mType"] = Enums.ModuleEventType.Sync_Movie }) task.GetType().GetField(part.Key, Any).SetValue(task, part.Value);
+                tModule.GetMethod("AddTask", Any).Invoke(instance, new[] { task }); pump(100);
+            };
             var unscraped = Movie(); unscraped.NfoPath = ""; unscraped.Movie.Title = "Never scraped";
-            tModule.GetMethod("RunGeneric").Invoke(instance, new object[] { Enums.ModuleEventType.Sync_Movie, null, null, unscraped }); pump(100);
+            messages.Clear();
+            automatic(unscraped);
+            Check(list.Items.Count == 1 && messages.Count == 0, "a new movie without NFO is no failure: " + list.Items.Count + " " + string.Join("; ", messages));
+            var absent = Movie(); absent.Movie.Title = "Not in Kodi"; kodi.Empty = true;
+            automatic(absent);
+            Check(list.Items.Count == 1 && messages.Count == 1 && messages[0].StartsWith("Not in Kodi is saved in Ember. It is not in the library of the Kodi \"One\" yet."), "a movie that Kodi does not have yet is no failure: " + string.Join("; ", messages));
+            byHand(absent);
+            Check(list.Items.Count == 2 && list.Items[1].SubItems[2].Text.Contains("still not in its library"), "it is one if the user sends it");
+            list.Items[1].Remove(); kodi.Empty = false;
+            byHand(unscraped);
             var row = list.Items.Cast<ListViewItem>().SingleOrDefault(i => i.SubItems[1].Text == "Never scraped");
             Check(row != null && row.SubItems[2].Text.Contains("Scrape it in Ember first"), "a movie that was never scraped says so");
             if (shot) { kodi.StoredFile = "stack:///storage/Movies/Action/Batman Knightfall Part 1.mkv , /storage/Movies/Action/Batman Knightfall Part 2.mkv"; var joined = Movie(); joined.Filename = Touch(root + @"\Movies\Action\Batman Knightfall Part 2.mkv"); joined.Movie.Title = "Batman: Knightfall Part 2"; tModule.GetMethod("RunGeneric").Invoke(instance, new object[] { Enums.ModuleEventType.Sync_Movie, null, null, joined }); pump(100); kodi.StoredFile = null; list.Items[0].Selected = false; list.Items[2].Selected = true; pump(50); }
@@ -441,10 +459,16 @@ static class KodiInterface
             pump(100);
             Check(window() == failures && list.Items.Count == 1, "the same failure is listed once: " + list.Items.Count);
 
-            kodi.FailingEpisode = 0; kodi.Clear(); messages.Clear();
+            finish(); kodi.FailingEpisode = 0; kodi.Clear(); messages.Clear();
             var again = failures.Controls.OfType<FlowLayoutPanel>().Single().Controls.OfType<Button>().Single(b => b.Text == "Try Again");
             again.PerformClick(); pump(100);
             Check(window() == null && kodi.Count("SetTVShowDetails") == 1 && messages.SequenceEqual(new[] { "One | Show: Sync OK" }), "Try Again sends the show again and closes the window: " + kodi.Count("SetTVShowDetails"));
+
+            finish(); messages.Clear();
+            for (int i = 1; i <= 6; i++) { var movie = Movie(); movie.Movie.Title = "Saved " + i; automatic(movie); }
+            Check(messages.Count == 3 && messages[2] == "One | Saved 3: Sync OK", "the first of many saves are shown: " + string.Join("; ", messages));
+            finish();
+            Check(messages.Count == 4 && messages[3] == "3 more items were sent to Kodi", "the others are one message: " + messages.Last());
 
             messages.Clear(); seen = false;
             var run = tModule.GetMethod("RunGeneric");
