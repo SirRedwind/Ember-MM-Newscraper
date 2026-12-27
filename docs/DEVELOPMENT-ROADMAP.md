@@ -1,6 +1,6 @@
 # Ember 1.x development roadmap
 
-The current release line is **1.18.0 x64 and x86 / .NET Framework 4.8**. The [development changelog](FERNANDO-DEVELOPMENT-CHANGELOG.md) records evidence and checkpoint details. The latest accepted build is `fernando-1.18.0-x64-kodi-names-ratings-nfo` (Kodi file names and messages, second language, long paths, ratings in NFO files). The latest public pre-release is `v1.14.9-sirredwind.1`.
+The current release line is **1.18.1 x64 and x86 / .NET Framework 4.8**. The [development changelog](FERNANDO-DEVELOPMENT-CHANGELOG.md) records evidence and checkpoint details. The latest accepted build is `fernando-1.18.0-x64-kodi-names-ratings-nfo` (Kodi file names and messages, second language, long paths, ratings in NFO files). The latest public pre-release is `v1.14.9-sirredwind.1`.
 
 **1.12.0 public pre-release (2026-12-19):** [`v1.12.0-sirredwind.1`](https://github.com/SirRedwind/Ember-MM-Newscraper/releases/tag/v1.12.0-sirredwind.1) packages the accepted checkpoint 61 functionality with updated application and API versions. Release x86 and package integrity are verified, including all 24 module API references, the actual version display and both uploaded asset digests. Published from commit `4118df7e`. Production remains on checkpoint 61 until manual deployment. Next priority remains measured performance or provider reliability.
 
@@ -69,7 +69,7 @@ The current release line is **1.18.0 x64 and x86 / .NET Framework 4.8**. The [de
 
 ## Open issues
 
-- The TMDB ID of an actor is stored in the database, but not read again for movies, and an item without the ID clears it (`Add_Actor`). An NFO that is written from the database, for example by *Rewrite Movie Content*, therefore loses the `tmdbid` of the actors. The ratings update of 1.18.0 changes only the ratings and keeps them.
+- `actors` has one row for each name, so two people with the same name share a TMDB ID in the database. The IDs in the NFO of a movie or show therefore come from the scraper or the existing NFO, not from the database (1.18.1).
 - IMDb can return an empty HTTP 202 AWS WAF challenge. Ember reports terminal retrieval failures and continues when another provider is enabled. Successful live IMDb extraction and production IMDb TV workflows remain unverified, including the earlier KISStory and Get Smart S01E08/S01E09 cases.
 - Artwork download errors, including TVDB actor-image HTTP 403, remain open. NAS permissions were corrected in production. Standalone movie primary artwork writes were accepted in production at checkpoint 53. Failed destinations, existing-file preservation and database reference consistency remain fixture-tested. Primary TV artwork and ordinary movie primary artwork were subsequently protected. Review auxiliary movie artwork and movie-set artwork next.
 - Review the remaining build warnings and dormant Kodi listener concerns in focused changes. x64 is the primary acceptance platform. Keep x86 supported and validate shared changes on both architectures.

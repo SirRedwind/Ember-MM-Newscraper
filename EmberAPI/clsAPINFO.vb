@@ -2147,6 +2147,9 @@ Public Class NFO
 
                 'Create a clone of MediaContainer to prevent changes on database data that only needed in NFO
                 Dim tMovie As MediaContainers.Movie = CType(tDBElement.Movie.CloneDeep, MediaContainers.Movie)
+                For Each existing In existingNfos.Values
+                    NfoExtras.KeepActorIds(tMovie.Actors, existing)
+                Next
 
                 Dim xmlSer As New XmlSerializer(GetType(MediaContainers.Movie))
                 Dim doesExist As Boolean = False
@@ -2507,6 +2510,7 @@ Public Class NFO
 
                 For Each a In FileUtils.GetFilenameList.TVShow(tDBElement, Enums.ModifierType.MainNFO)
                     Dim existingNfo = NfoExtras.ReadRoot(a, "tvshow")
+                    NfoExtras.KeepActorIds(tTVShow.Actors, existingNfo)
                     If Not Master.eSettings.GeneralOverwriteNfo Then
                         KeepUnreadableNfo(a, AddressOf IsConformingNFO_TVShow)
                     End If

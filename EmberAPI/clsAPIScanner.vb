@@ -40,6 +40,8 @@ Public Class Scanner
     Private _cleaningProblem As String = String.Empty
     Private ReadOnly _unrecognizedEpisodes As New List(Of String)
     Private ReadOnly _tooLongPaths As New List(Of String)
+    Private _missingFiles As New List(Of Database.MissingFile)
+    Private ReadOnly _keptFiles As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
 
 #End Region 'Fields
 
@@ -1548,6 +1550,12 @@ Public Class Scanner
         Return True
     End Function
     ''' <summary>
+    ''' The user keeps these entries, so they are not mentioned again until the next start
+    ''' </summary>
+    Public Sub KeepMissingFiles(ByVal entries As IEnumerable(Of Database.MissingFile))
+        _keptFiles.UnionWith(entries.Select(Function(f) f.FilePath))
+    End Sub
+    ''' <summary>
     ''' Remember a path that could not be read, it is shown to the user after the scan
     ''' </summary>
     Private Sub AddUnreachablePath(ByVal path As String, ByVal ex As Exception)
@@ -1700,6 +1708,7 @@ Public Class Scanner
         _cleaningProblem = String.Empty
         _unrecognizedEpisodes.Clear()
         _tooLongPaths.Clear()
+        _missingFiles = New List(Of Database.MissingFile)
         bwPrelim = New System.ComponentModel.BackgroundWorker With {
             .WorkerReportsProgress = True,
             .WorkerSupportsCancellation = True
@@ -1964,6 +1973,19 @@ Public Class Scanner
             End Try
         End If
 
+        'without the cleaning, the user is asked about entries whose file is gone
+        If Not Master.isCL Then
+            Dim lookForMovies = Args.Scan.Movies AndAlso Not Master.eSettings.MovieCleanDB
+            Dim lookForEpisodes = Args.Scan.TV AndAlso Not Master.eSettings.TVCleanDB
+            If lookForMovies OrElse lookForEpisodes Then
+                Try
+                    _missingFiles = Master.DB.Get_MissingFiles(lookForMovies, lookForEpisodes, Args.SourceIDs, _unreachablePaths).Where(Function(f) Not _keptFiles.Contains(f.FilePath)).ToList
+                Catch ex As Exception
+                    logger.Error(ex, "[Scanner] The library could not be checked for missing files")
+                End Try
+            End If
+        End If
+
         e.Result = Args
     End Sub
 
@@ -2017,6 +2039,9 @@ Public Class Scanner
             If _tooLongPaths.Count > 0 Then
                 RaiseEvent ProgressUpdate(New ProgressValue With {.EventType = Enums.ScannerEventType.PathsTooLong, .Message = String.Join(Environment.NewLine, _tooLongPaths)})
             End If
+            If _missingFiles.Count > 0 Then
+                RaiseEvent ProgressUpdate(New ProgressValue With {.EventType = Enums.ScannerEventType.FilesMissing, .MissingFiles = _missingFiles, .Message = String.Join(Environment.NewLine, _missingFiles.Select(Function(f) f.FilePath).Distinct)})
+            End If
             _mediaInfoOperationContext = Nothing
         End Try
     End Sub
@@ -2045,6 +2070,7 @@ Public Class Scanner
         Dim EventType As Enums.ScannerEventType
         Dim ID As Long
         Dim Message As String
+        Dim MissingFiles As List(Of Database.MissingFile)
 
 #End Region 'Fields
 

@@ -103,7 +103,7 @@ static class KodiInterface
                     }
                     return new JObject { ["movies"] = Empty ? new JArray() : new JArray(movie) };
                 case "VideoLibrary.GetMovieDetails": return new JObject { ["moviedetails"] = movie };
-                case "VideoLibrary.GetTVShows": return new JObject { ["tvshows"] = new JArray(show) };
+                case "VideoLibrary.GetTVShows": return new JObject { ["tvshows"] = Empty ? new JArray() : new JArray(show) };
                 case "VideoLibrary.GetTVShowDetails": return new JObject { ["tvshowdetails"] = show };
                 case "VideoLibrary.GetSeasons": return new JObject { ["seasons"] = new JArray(new JObject { ["seasonid"] = 5, ["season"] = 1, ["label"] = "Season 1" }) };
                 case "VideoLibrary.GetSeasonDetails": return new JObject { ["seasondetails"] = new JObject { ["seasonid"] = 5, ["season"] = 1, ["label"] = "Season 1", ["art"] = new JObject() } };
@@ -150,6 +150,14 @@ static class KodiInterface
         var args = new object[info.GetParameters().Length];
         args[0] = element; if (args.Length > 1) args[1] = false;
         return Task.Run(() => (Task<bool>)info.Invoke(Api(host), args)).Result;
+    }
+    // why an update failed, or null if it worked
+    static string Why(object host, string method, Database.DBElement element)
+    {
+        object api = Api(host); var info = tApi.GetMethod(method);
+        var args = new object[info.GetParameters().Length];
+        args[0] = element; if (args.Length > 1) args[1] = false;
+        return Task.Run(() => (Task<bool>)info.Invoke(api, args)).Result ? null : (string)tApi.GetProperty("FailureReason", Any).GetValue(api);
     }
     static T Static<T>(string name, params object[] args) => (T)tApi.GetMethods(Any).Single(m => m.Name == name && m.GetParameters().Length == args.Length).Invoke(null, args);
     static string Touch(string path) { Directory.CreateDirectory(Path.GetDirectoryName(path)); File.WriteAllText(path, "x"); return path; }
@@ -332,6 +340,18 @@ static class KodiInterface
         Set(secondHost, "RemoveItems", true);
         send(Enums.ModuleEventType.Remove_Movie); wait();
         Check(first.Count("RemoveMovie") == 0 && second.Count("RemoveMovie") == 1, "removed only from the Kodi where it is wanted");
+        second.Empty = true;
+        foreach (string action in new[] { "Remove_Movie", "Remove_TVShow" })
+            Check(Update(secondHost, action, action == "Remove_Movie" ? Movie(0) : Show()), action + ": what Kodi does not have needs no removal");
+        var nameless = Show(); nameless.ShowPath = root + @"\TV\Stuart";
+        Touch(nameless.ShowPath + @"\Stuart Little 1.avi");
+        string reason = Why(secondHost, "UpdateInfo_TVShow", nameless);
+        Check(reason != null && reason.Contains("no season and episode number"), "a show without numbered files is explained: " + reason);
+        Touch(nameless.ShowPath + @"\Stuart S01E01.avi");
+        if (Master.eSettings.TVShowMatching.Count == 0) Master.eSettings.TVShowMatching.Add(new Settings.regexp { ID = 0, byDate = false, defaultSeason = -2, Regexp = @"s([0-9]+)[ ._-]*e([0-9]+)([^\\/]*)$" });
+        reason = Why(secondHost, "UpdateInfo_TVShow", nameless);
+        Check(reason != null && reason.Contains("still not in its library"), "a show with a numbered file has another reason: " + reason);
+        second.Empty = false; second.Clear();
         Set(secondHost, "RemoveItems", false);
 
         // a folder that only the first Kodi has

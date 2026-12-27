@@ -4282,7 +4282,27 @@ Public Class frmMain
         End If
     End Sub
 
-    Private Sub Database_Clean(ByVal Clean As Structures.ScanOrClean)
+    ''' <summary>
+    ''' After a library update: entries whose file was renamed, moved or deleted
+    ''' </summary>
+    Private Sub Database_AskMissingFiles(ByVal progress As Scanner.ProgressValue)
+        If MessageBox.Show(String.Concat(Master.eLang.GetString(99999, "Ember still lists these files, but they no longer exist. They were renamed, moved or deleted:"), Environment.NewLine, Environment.NewLine,
+                                         JoinForMessage(progress.Message.Split({Environment.NewLine}, StringSplitOptions.None)), Environment.NewLine, Environment.NewLine,
+                                         Master.eLang.GetString(99999, "Remove these old entries from Ember? No file is deleted."), Environment.NewLine, Environment.NewLine,
+                                         Master.eLang.GetString(99999, "If you choose No, Ember does not ask about them again until you restart it.")),
+                           Master.eLang.GetString(99999, "Files No Longer There"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) = DialogResult.Yes Then
+            If bwCleanDB.IsBusy OrElse fScanner.IsBusy Then
+                MessageBox.Show(Master.eLang.GetString(99999, "Ember is busy, so nothing was removed. Update the library again later."), Master.eLang.GetString(99999, "Files No Longer There"), MessageBoxButtons.OK, MessageBoxIcon.Information)
+            Else
+                Database_Clean(progress.MissingFiles)
+            End If
+        Else
+            fScanner.KeepMissingFiles(progress.MissingFiles)
+        End If
+    End Sub
+
+    ''' <param name="Clean">What to clean, or the entries to remove</param>
+    Private Sub Database_Clean(ByVal Clean As Object)
         SetControlsEnabled(False, True)
         tspbLoading.Style = ProgressBarStyle.Marquee
         Filter_Enable_Movie(False)
@@ -4297,6 +4317,10 @@ Public Class frmMain
     End Sub
 
     Private Sub Database_Clean_DoWork(ByVal sender As Object, ByVal e As System.ComponentModel.DoWorkEventArgs) Handles bwCleanDB.DoWork
+        If TypeOf e.Argument Is List(Of Database.MissingFile) Then
+            e.Result = Master.DB.Delete_MissingFiles(DirectCast(e.Argument, List(Of Database.MissingFile)))
+            Return
+        End If
         Dim Args As Structures.ScanOrClean = DirectCast(e.Argument, Structures.ScanOrClean)
         e.Result = Master.DB.Clean(Args.Movies, Args.MovieSets, Args.TV)
     End Sub
@@ -15366,6 +15390,8 @@ Public Class frmMain
                                                   Master.eLang.GetString(99999, "Add the number to the file names, for example S01E01, then update the library again. Ember tells you only once about each file.")),
                                     Master.eLang.GetString(99999, "TV Files Not Added"), MessageBoxButtons.OK, MessageBoxIcon.Information)
                 End If
+            Case Enums.ScannerEventType.FilesMissing
+                If Not Master.isCL Then Database_AskMissingFiles(eProgressValue)
             Case Enums.ScannerEventType.FoldersUnreachable
                 If Not Master.isCL Then
                     MessageBox.Show(String.Concat(Master.eLang.GetString(99999, "These folders could not be read. Nothing from them has been changed or removed in Ember."), Environment.NewLine, Environment.NewLine,

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using EmberAPI;
@@ -104,6 +105,24 @@ static class NfoReading
         NFO.SaveToNFO_Movie(ref element, false);
         Check(File.ReadAllText(Path.Combine(root, @"empty\movie.nfo")).Contains("Saved"), "movie with empty tags is updated by a save");
         Check(!File.Exists(Path.Combine(root, @"empty\movie.info")), "a readable movie is not set aside when saving");
+
+        // The database does not have the IDs of actors, so they come from the existing file.
+        const string cast = "<actor><name>Ann</name><role>A</role><tmdbid>11</tmdbid><imdbid>nm1</imdbid></actor><actor><name>Ben</name><role>B</role><tmdbid>22</tmdbid></actor>" +
+            "<actor><name>Tom</name><role>Father</role><tmdbid>31</tmdbid></actor><actor><name>Tom</name><role>Son</role><tmdbid>32</tmdbid></actor>";
+        Func<string, string, string, Person> person = (name, role, id) => new Person { Name = name, Role = role, TMDbId = id };
+        Func<List<Person>> people = () => new List<Person> { person("Ben", "B", "99"), person("ann", "A", ""), person("Tom", "Son", ""), person("Tom", "Uncle", ""), person("New", "", "") };
+        const string expected = "99,11,32,,";
+        Func<IEnumerable<Person>, string> ids = list => string.Join(",", list.Select(p => p.TMDbId));
+        path = Write(@"cast\movie.nfo", "<movie><title>Cast</title>" + cast + "</movie>");
+        element = new Database.DBElement(Enums.ContentType.Movie) { Filename = Write(@"cast\film.mkv", "video"), IsSingle = true, Movie = new Movie { Title = "Cast", Actors = people() } };
+        NFO.SaveToNFO_Movie(ref element, false);
+        var saved = NFO.LoadFromNFO_Movie(path, true).Actors;
+        Check(ids(saved) == expected && saved[1].IMDbId == "nm1", "the actor IDs of a movie stay in its file: " + ids(saved));
+        Check(ids(element.Movie.Actors) == "99,,,,", "the movie in memory is not changed");
+        path = Write(@"castshow\tvshow.nfo", "<tvshow><title>Cast</title>" + cast + "</tvshow>");
+        element = new Database.DBElement(Enums.ContentType.TVShow) { ShowPath = Path.GetDirectoryName(path), TVShow = new TVShow { Title = "Cast", Actors = people() } };
+        NFO.SaveToNFO_TVShow(ref element);
+        Check(ids(NFO.LoadFromNFO_TVShow(path).Actors) == expected, "the actor IDs of a show stay in its file: " + ids(NFO.LoadFromNFO_TVShow(path).Actors));
     }
 
     static void Shows()

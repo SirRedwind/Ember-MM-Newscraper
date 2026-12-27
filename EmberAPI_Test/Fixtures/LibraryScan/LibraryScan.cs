@@ -212,7 +212,7 @@ static class LibraryScan
         Execute("INSERT INTO moviesource(idSource,strName,strPath,bRecursive,bSingle) VALUES(90002,'Multi',?,1,0)", multi);
         Execute("INSERT INTO tvshowsource(idSource,strName,strPath,strLastScan,strLanguage,iOrdering,bExclude,iEpisodeSorting,bSingle) " +
             "VALUES(90003,'TV',?,'1900/01/01','en-US',0,0,0,0)", tv);
-        Action<int, string> movie = (id, path) => Execute("INSERT OR REPLACE INTO movie(idMovie,idSource,MoviePath,Type,Title) VALUES(" + id + ",90001,?,1,'Fixture')", path);
+        Action<int, string> movie = (id, path) => Execute("INSERT OR REPLACE INTO movie(idMovie,idSource,MoviePath,Type,Title,Mark,Lock,OutOfTolerance,MarkCustom1,MarkCustom2,MarkCustom3,MarkCustom4) VALUES(" + id + ",90001,?,1,'Fixture',0,0,0,0,0,0,0)", path);
         movie(26197, known);
         movie(26198, missing);
         // As in Ember, all messages of a scan arrive on this thread. Otherwise the ones that follow ScannerEnded can come too late.
@@ -220,18 +220,21 @@ static class LibraryScan
         SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
         var scan = new Scanner();
         bool ended = false;
-        string unreachable = null, unnumbered = null;
+        string unreachable = null, unnumbered = null, gone = null;
+        List<Database.MissingFile> goneFiles = null;
         scan.ProgressUpdate += progress =>
         {
             if (progress.EventType == Enums.ScannerEventType.ScannerEnded) ended = true;
             if (progress.EventType.ToString() == "FoldersUnreachable") unreachable = progress.Message;
             if (progress.EventType.ToString() == "EpisodesNotRecognized") unnumbered = progress.Message;
+            if (progress.EventType == Enums.ScannerEventType.FilesMissing) { gone = progress.Message; goneFiles = progress.MissingFiles; }
         };
         void Run()
         {
             ended = false;
             unreachable = null;
             unnumbered = null;
+            gone = null;
             scan.Start(new Structures.ScanOrClean { Movies = true, TV = true }, new List<long> { 90001, 90002, 90003 }, "");
             var timer = Stopwatch.StartNew();
             while (!ended)
@@ -308,6 +311,29 @@ static class LibraryScan
         File.WriteAllBytes(Path.Combine(special, "Reunion.mkv"), new byte[0]);
         Run();
         Check(unnumbered == special + " (1)", "a new file without a number is reported: " + unnumbered);
+
+        // Entries without a file: the user is asked, only those entries go, and nothing of a folder that cannot be reached.
+        Directory.Move(single, single + "-offline");
+        Run();
+        Check(gone == first, "nothing is said about the movies of an offline folder: " + gone);
+        Directory.Move(single + "-offline", single);
+        string moved = Path.Combine(Path.GetDirectoryName(zebra), "Zebra S01E02.mkv");
+        File.Move(zebra, moved); File.Delete(late);
+        Run();
+        Check(gone != null && gone.Split(new[] { Environment.NewLine }, StringSplitOptions.None).OrderBy(p => p).SequenceEqual(new[] { missing, first, late, zebra }.OrderBy(p => p)), "movies and episodes without a file are named: " + gone);
+        File.WriteAllBytes(late, new byte[0]);
+        Master.DB.Delete_MissingFiles(goneFiles);
+        Check(!Movies().Contains(missing) && Movies().Contains(known) && Movies().Contains(fresh), "only the movie without a file is removed");
+        Check(Episodes().Contains(late) && Episodes().Contains(moved) && Episodes().Contains(second) && !Episodes().Contains(zebra) && !Episodes().Contains(first), "episodes: those whose file is gone, a file that is back stays");
+        File.Delete(moved); File.Delete(fresh);
+        Run();
+        Check(goneFiles.Count == 2 && gone.Contains(moved) && gone.Contains(fresh), "asked about the new ones only: " + gone);
+        scan.KeepMissingFiles(goneFiles.Where(f => f.FilePath == fresh));
+        Master.DB.Delete_MissingFiles(goneFiles.Where(f => f.FilePath == moved));
+        Check(Query("SELECT Title FROM tvshow WHERE TVShowPath='" + Path.GetDirectoryName(moved).Replace("'", "''") + "' OR Title LIKE 'Zebra%'").Length == 0, "a show without any video is removed");
+        Run();
+        Check(gone == null && Movies().Contains(fresh), "kept entries are not mentioned again: " + gone);
+        File.WriteAllBytes(fresh, new byte[0]);
         // A DVD folder does not turn the rest of a source into "one movie per folder".
         string video = Directory.CreateDirectory(Path.Combine(multi, "A Disc", "VIDEO_TS")).FullName;
         foreach (string name in new[] { "VIDEO_TS.IFO", "VIDEO_TS.BUP", "VIDEO_TS.VOB" }) File.WriteAllBytes(Path.Combine(video, name), new byte[0]);
@@ -324,6 +350,11 @@ static class LibraryScan
         scan.Start(new Structures.ScanOrClean { SpecificFolder = true }, new List<long>(), showFolder);
         for (var timer = Stopwatch.StartNew(); !ended && timer.ElapsedMilliseconds < 20000; Thread.Sleep(10)) Application.DoEvents();
         Expect(Episodes().Contains(deep), "a show scan includes folders inside a season folder");
+
+        // Saving something without the ID of an actor does not clear the ID.
+        foreach (string id in new[] { "4711", "" })
+            typeof(Database).GetMethod("Add_Actor", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(Master.DB, new object[] { "Fixture Actor", "", "", "", id, true, null });
+        Expect(Query("SELECT strTMDB FROM actors WHERE strActor='Fixture Actor'").Single() == "4711", "the ID of an actor is not cleared");
 
         // Two episodes in one video: removing one keeps the video of the other.
         string Trigger() => Query("SELECT sql FROM sqlite_master WHERE name='delete_episode'")[0];

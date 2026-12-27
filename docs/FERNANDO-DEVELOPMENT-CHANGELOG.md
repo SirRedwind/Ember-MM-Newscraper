@@ -4,6 +4,15 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Entries without a file, shows without numbers, actor IDs (1.18.1, 2026-12-26, test build)
+
+- After a library update Ember lists movies and episodes whose file was renamed, moved or deleted, and offers to remove those entries (`clsAPIMissingFiles.vb`). Only the listed entries go, after a copy of the database and another look at each file. Nothing is said about sources or folders that cannot be read. With *No* they are not mentioned again until the next start. It is skipped where *Clean database after updating library* is on, and on the command line.
+- The check reads each folder once, four at a time, instead of asking for each file: about 7 instead of more than 100 seconds for 4,136 movies and 11,479 episodes on a network drive (measured with a script that does the same, partly extrapolated).
+- Kodi: if a show is not in the library of Kodi and none of its videos has a season and episode number, the failure says so and what to do.
+- Kodi: removing something that Kodi does not have is no longer a failure.
+- Saving an NFO keeps the `tmdbid`, `imdbid` and `tvdbid` of actors that the existing NFO has. Two people with the same name are told apart by their role. Saving an item without the ID of an actor no longer clears it in the database.
+- Tests: LibraryScan (53 checks), KodiInterface (155), NfoReading (47); a renamed movie in a private copy on a hidden desktop.
+
 ## Kodi file names, clearer messages, second language, long paths, ratings in NFO files (1.18.0, 2026-12-26, accepted 2026-12-26)
 
 - Kodi: a movie with a comma in its file name was never found. Kodi doubles commas inside a `stack://` path; the search now does the same there and compares plain names exactly.

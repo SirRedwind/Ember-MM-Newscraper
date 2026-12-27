@@ -1064,10 +1064,12 @@ Namespace Kodi
                         Return Nothing
                     Else
                         logger.Warn(String.Format("[APIKodi] [{0}] [SearchMovie] ""{1}"" | NOT found in host database!", _currenthost.Label, tDBElement.Filename))
+                        _isAbsent = True
                         Return Nothing
                     End If
                 Else
                     logger.Warn(String.Format("[APIKodi] [{0}] [SearchMovie] ""{1}"" | NOT found in host database!", _currenthost.Label, tDBElement.Filename))
+                    _isAbsent = True
                     Return Nothing
                 End If
             Else
@@ -1179,14 +1181,17 @@ Namespace Kodi
                             Return Nothing
                         Else
                             logger.Warn(String.Format("[APIKodi] [{0}] SearchTVEpisode: ""{1}"" | NOT found in host database!", _currenthost.Label, tDBElement.Filename))
+                            _isAbsent = True
                             Return Nothing
                         End If
                     Else
                         logger.Warn(String.Format("[APIKodi] [{0}] SearchTVEpisode: ""{1}"" | NOT found in host database!", _currenthost.Label, tDBElement.Filename))
+                        _isAbsent = True
                         Return Nothing
                     End If
                 Else
                     logger.Warn(String.Format("[APIKodi] [{0}] SearchTVEpisode: ""{1}"" | NOT found in host database!", _currenthost.Label, tDBElement.Filename))
+                    _isAbsent = True
                     Return Nothing
                 End If
             Else
@@ -1278,10 +1283,12 @@ Namespace Kodi
                         Return Nothing
                     Else
                         logger.Warn(String.Format("[APIKodi] [{0}] SearchTVShow: ""{1}"" | NOT found in host database!", _currenthost.Label, tDBElement.ShowPath))
+                        _isAbsent = True
                         Return Nothing
                     End If
                 Else
                     logger.Warn(String.Format("[APIKodi] [{0}] SearchTVShow: ""{1}"" | NOT found in host database!", _currenthost.Label, tDBElement.ShowPath))
+                    _isAbsent = True
                     Return Nothing
                 End If
             Else
@@ -1305,6 +1312,10 @@ Namespace Kodi
 
         Private _failureReason As String = String.Empty
         ''' <summary>
+        ''' Kodi has answered the search, and does not have the item
+        ''' </summary>
+        Private _isAbsent As Boolean
+        ''' <summary>
         ''' Keeps the first reason, the others are its consequences
         ''' </summary>
         ''' <returns>Always False</returns>
@@ -1327,6 +1338,21 @@ Namespace Kodi
 
         Private Shared Function ReasonNotFound() As String
             Return Master.eLang.GetString(99999, "Kodi searched the folder again, but this is still not in its library.")
+        End Function
+
+        Private Shared Function ReasonNoEpisodes() As String
+            Return Master.eLang.GetString(99999, "The video files in this folder have no season and episode number in their names, so Kodi cannot add them as a TV show. Rename the episodes, for example S01E01. If these are movies, move them to a movie folder. Then update Ember and send the show again.")
+        End Function
+        ''' <summary>
+        ''' True if the folder has videos, and none of them can be recognized as an episode
+        ''' </summary>
+        Private Shared Function HasNoNumberedEpisodes(ByVal showPath As String) As Boolean
+            Try
+                Dim videos = Directory.EnumerateFiles(showPath, "*", SearchOption.AllDirectories).Where(Function(f) Master.eSettings.FileSystemValidExts.Contains(Path.GetExtension(f).ToLower)).ToList
+                Return videos.Count > 0 AndAlso Not videos.Any(Function(f) Scanner.RegexGetTVEpisode(f, -1).Count > 0)
+            Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is ArgumentException
+                Return False
+            End Try
         End Function
 
         Private Shared Function ReasonJoined(ByVal files As IEnumerable(Of String)) As String
@@ -2135,7 +2161,7 @@ Namespace Kodi
                         If KodiElement IsNot Nothing Then bIsNew = True
                     Else
                         logger.Error(String.Format("[APIKodi] [{0}] UpdateTVShowInfo: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.TVShow.Title))
-                        Fail(ReasonNotFound())
+                        Fail(If(HasNoNumberedEpisodes(mDBElement.ShowPath), ReasonNoEpisodes(), ReasonNotFound()))
                         Return False
                     End If
                 End If
@@ -2299,7 +2325,7 @@ Namespace Kodi
                     End If
                 Else
                     logger.Error(String.Format("[APIKodi] [{0}] UpdateInfo_TVShow: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.TVShow.Title))
-                    Fail(ReasonNotFound())
+                    Fail(If(HasNoNumberedEpisodes(mDBElement.ShowPath), ReasonNoEpisodes(), ReasonNotFound()))
                     Return False
                 End If
             Catch ex As Exception
@@ -2477,6 +2503,7 @@ Namespace Kodi
         ''' </remarks>
         Public Async Function Remove_Movie(ByVal mDBElement As Database.DBElement, ByVal blnSendHostNotification As Boolean, ByVal GenericSubEvent As IProgress(Of GenericSubEventCallBackAsync), ByVal GenericMainEvent As IProgress(Of GenericEventCallBackAsync)) As Task(Of Boolean)
             _failureReason = String.Empty
+            _isAbsent = False
             If _kodi Is Nothing Then
                 logger.Error("[APIKodi] [Remove_Movie]: No host initialized! Abort!")
                 Return False
@@ -2503,6 +2530,9 @@ Namespace Kodi
                         logger.Trace(String.Format("[APIKodi] [{0}] [Remove_Movie]: ""{1}"" | {2} on host", _currenthost.Label, mDBElement.Movie.Title, "Removed"))
                         Return True
                     End If
+                ElseIf _isAbsent AndAlso String.IsNullOrEmpty(_failureReason) Then
+                    logger.Trace(String.Format("[APIKodi] [{0}] [Remove_Movie]: ""{1}"" | Not on host, nothing to remove", _currenthost.Label, mDBElement.Movie.Title))
+                    Return True
                 Else
                     logger.Error(String.Format("[APIKodi] [{0}] [Remove_Movie]: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.Movie.Title))
                     Fail(Master.eLang.GetString(99999, "This is not in the library of Kodi."))
@@ -2525,6 +2555,7 @@ Namespace Kodi
         ''' </remarks>
         Public Async Function Remove_TVEpisode(ByVal mDBElement As Database.DBElement, ByVal blnSendHostNotification As Boolean, ByVal GenericSubEvent As IProgress(Of GenericSubEventCallBackAsync), ByVal GenericMainEvent As IProgress(Of GenericEventCallBackAsync)) As Task(Of Boolean)
             _failureReason = String.Empty
+            _isAbsent = False
             If _kodi Is Nothing Then
                 logger.Error("[APIKodi] [Remove_TVEpisode]: No host initialized! Abort!")
                 Return False
@@ -2551,6 +2582,9 @@ Namespace Kodi
                         logger.Trace(String.Format("[APIKodi] [{0}] [Remove_TVEpisode]: ""{1}"" | {2} on host", _currenthost.Label, mDBElement.TVEpisode.Title, "Removed"))
                         Return True
                     End If
+                ElseIf _isAbsent AndAlso String.IsNullOrEmpty(_failureReason) Then
+                    logger.Trace(String.Format("[APIKodi] [{0}] [Remove_TVEpisode]: ""{1}"" | Not on host, nothing to remove", _currenthost.Label, mDBElement.TVEpisode.Title))
+                    Return True
                 Else
                     logger.Error(String.Format("[APIKodi] [{0}] [Remove_TVEpisode]: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.TVEpisode.Title))
                     Fail(Master.eLang.GetString(99999, "This is not in the library of Kodi."))
@@ -2573,6 +2607,7 @@ Namespace Kodi
         ''' </remarks>
         Public Async Function Remove_TVShow(ByVal mDBElement As Database.DBElement, ByVal blnSendHostNotification As Boolean, ByVal GenericSubEvent As IProgress(Of GenericSubEventCallBackAsync), ByVal GenericMainEvent As IProgress(Of GenericEventCallBackAsync)) As Task(Of Boolean)
             _failureReason = String.Empty
+            _isAbsent = False
             If _kodi Is Nothing Then
                 logger.Error("[APIKodi] [Remove_TVShow]: No host initialized! Abort!")
                 Return False
@@ -2603,6 +2638,9 @@ Namespace Kodi
                         logger.Trace(String.Format("[APIKodi] [{0}] [Remove_TVShow]: ""{1}"" | {2} on host", _currenthost.Label, mDBElement.TVShow.Title, "Removed"))
                         Return True
                     End If
+                ElseIf _isAbsent AndAlso String.IsNullOrEmpty(_failureReason) Then
+                    logger.Trace(String.Format("[APIKodi] [{0}] [Remove_TVShow]: ""{1}"" | Not on host, nothing to remove", _currenthost.Label, mDBElement.TVShow.Title))
+                    Return True
                 Else
                     logger.Error(String.Format("[APIKodi] [{0}] [Remove_TVShow]: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.TVShow.Title))
                     Fail(Master.eLang.GetString(99999, "This is not in the library of Kodi."))

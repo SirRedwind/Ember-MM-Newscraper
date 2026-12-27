@@ -72,6 +72,27 @@ Public NotInheritable Class NfoExtras
         Return Nothing
     End Function
 
+    ''' <summary>
+    ''' The database does not have the IDs of the actors of a movie or show. They are taken from the existing NFO, but never replace others.
+    ''' </summary>
+    Friend Shared Sub KeepActorIds(ByVal actors As List(Of MediaContainers.Person), ByVal existing As XElement)
+        If existing Is Nothing OrElse actors Is Nothing Then Return
+        Dim getValue = Function(actor As XElement, name As String) If(actor.Elements().FirstOrDefault(Function(f) f.Name.LocalName.Equals(name, StringComparison.OrdinalIgnoreCase))?.Value, String.Empty).Trim
+        Dim known = existing.Elements().Where(Function(f) f.Name.LocalName.Equals("actor", StringComparison.OrdinalIgnoreCase)).ToLookup(Function(f) getValue(f, "name"), StringComparer.OrdinalIgnoreCase)
+        For Each actor In actors
+            If String.IsNullOrEmpty(actor.Name) Then Continue For
+            Dim same = known(actor.Name.Trim).ToList
+            'two people with the same name can only be told apart by their role
+            If same.Count > 1 Then same = same.Where(Function(f) getValue(f, "role").Equals(If(actor.Role, String.Empty).Trim, StringComparison.OrdinalIgnoreCase)).ToList
+            If Not same.Count = 1 Then Continue For
+            Dim tmdbId = getValue(same(0), "tmdbid")
+            If actor.TMDbIdSpecified AndAlso Not String.IsNullOrEmpty(tmdbId) AndAlso Not actor.TMDbId = tmdbId Then Continue For 'someone else
+            If Not actor.TMDbIdSpecified Then actor.TMDbId = tmdbId
+            If Not actor.IMDbIdSpecified Then actor.IMDbId = getValue(same(0), "imdbid")
+            If Not actor.TVDbIdSpecified Then actor.TVDbId = getValue(same(0), "tvdbid")
+        Next
+    End Sub
+
     Private Shared Function ToText(ByVal element As XElement) As String
         Return element.ToString(SaveOptions.DisableFormatting).Replace(vbCrLf, vbLf).Replace(vbLf, Environment.NewLine)
     End Function
