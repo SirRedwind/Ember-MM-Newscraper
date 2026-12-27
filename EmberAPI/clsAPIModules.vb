@@ -200,6 +200,13 @@ Public Class ModulesManager
         Return TMDbCollectionId
     End Function
 
+    Public Function GetMovieCollectionLookup() As Interfaces.MovieCollectionLookup
+        While Not ModulesLoaded
+            Application.DoEvents()
+        End While
+        Return externalScrapersModules_Data_MovieSet.Select(Function(f) TryCast(f.ProcessorModule, Interfaces.MovieCollectionLookup)).FirstOrDefault(Function(f) f IsNot Nothing)
+    End Function
+
     Function GetMovieStudio(ByRef DBMovie As Database.DBElement) As List(Of String)
         Dim ret As Interfaces.ModuleResult
         Dim sStudio As New List(Of String)

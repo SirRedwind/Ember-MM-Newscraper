@@ -4,6 +4,17 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Movie sets compared with the collections of TMDB (1.19.0, 2026-12-27, test build)
+
+- Locked movies are never scraped again, so their sets never followed TMDB. In the production library 303 movies belonged to a collection of TMDB but were in no set, and 271 of 381 sets did not know their TMDB ID.
+- New command *Tools > Update Movie Collections*. It asks TMDB for the collection of each movie that has a TMDB or IMDb ID, eight at a time, and shows a list with boxes to tick. Nothing is changed before *Update Collections*.
+- Four groups: movies missing from their collection, collections with another name on TMDB, movies that TMDB has in another collection, and collections of which the user has only one movie. The first two are ticked. Not ticked are movies that share their ID with another one (extras, second versions) and sets that already have the ID but another name, because that can be on purpose.
+- A missing movie goes to the set where the other movies of its collection are, also if the user has put several collections into one set. If those movies are moved to their own collection in the same run, it goes there too.
+- The changes are written to the database after a copy of it (`BeforeCollections`), to the NFO files of the movies, and sent to Kodi as after any other save. Locked movies stay locked. Images of a renamed set get the new name. Sets that are right but do not know their ID get it.
+- Movies that cannot be reached and NFO files that cannot be written are listed at the end. A second run finds what is left. New sets can get their description and images at once.
+- The names are asked in the language of most movies of the library.
+- Tests: MovieCollections (new, 41 checks), the other fixtures as before; a private copy with 4,213 movies on a hidden desktop: the comparison took less than 25 seconds, 169 movies were added, 22 sets renamed and 52 created without a failure. No lock, rating, image, actor or genre of a movie was changed.
+
 ## A running scan of Kodi is not stopped any more (1.18.3, 2026-12-27, test build)
 
 - Kodi stops a running library scan when it gets a request for another one, and does not say so (`UpdateLibrary` in its `LibraryBuiltins.cpp`). Ember sent such a request for an item that Kodi did not have yet. In production this ended a scan after 48 of 189 TV shows; the logs of both programs show the request and the end of the scan at the same moment.

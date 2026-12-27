@@ -283,6 +283,11 @@ Public Class Interfaces
                                     cancellationPending As Func(Of Boolean)) As ModuleResult
     End Interface
 
+    Public Interface MovieCollectionLookup
+        ''' <param name="language">Language of the name</param>
+        Function GetMovieCollection(imdbIdOrTmdbId As String, language As String, cancellationPending As Func(Of Boolean)) As MovieCollections.Answer
+    End Interface
+
     Public Interface ScraperModule_Image_Movie
 
 #Region "Events"

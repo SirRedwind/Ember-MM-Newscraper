@@ -528,6 +528,21 @@ Public Class Scraper
             Return -1
         End If
     End Function
+
+    ''' <returns>Nothing if the movie belongs to no collection or TMDB does not answer</returns>
+    Friend Function GetMovieCollection(imdbIdOrTmdbId As String, language As String) As MovieCollections.Collection
+        Dim client = _client
+        'the default of two connections for a website would make the check of a whole library slow
+        Dim address = Net.ServicePointManager.FindServicePoint(New Uri("https://api.themoviedb.org"))
+        If address.ConnectionLimit < 8 Then address.ConnectionLimit = 8
+        Dim tmdbId As Integer
+        Dim movie = If(Integer.TryParse(imdbIdOrTmdbId, tmdbId),
+                       ResolveRequest(Function(token) client.GetMovieAsync(tmdbId, language, Nothing, TMDbLib.Objects.Movies.MovieMethods.Undefined, token), "GetMovie (collection)"),
+                       ResolveRequest(Function(token) client.GetMovieAsync(imdbIdOrTmdbId, language, Nothing, TMDbLib.Objects.Movies.MovieMethods.Undefined, token), "GetMovie (collection)"))
+        Dim found = movie?.BelongsToCollection
+        If found Is Nothing OrElse found.Id <= 0 OrElse String.IsNullOrWhiteSpace(found.Name) Then Return Nothing
+        Return New MovieCollections.Collection With {.ID = found.Id, .Name = found.Name.Trim}
+    End Function
     ''' <summary>
     '''  Scrape MovieDetails from TMDB
     ''' </summary>

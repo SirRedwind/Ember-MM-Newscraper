@@ -178,6 +178,7 @@
     <Compile Include="clsAPIIMDbRatings.vb" />
     <Compile Include="clsAPILongPaths.vb" />
     <Compile Include="clsAPIMissingFiles.vb" />
+    <Compile Include="clsAPIMovieCollections.vb" />
     <Compile Include="clsAPIMovieIdList.vb" />
     <Compile Include="clsAPIDVD.vb" />
     <Compile Include="clsAPIFileUtils.vb" />

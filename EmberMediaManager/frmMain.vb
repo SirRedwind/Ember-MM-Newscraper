@@ -36,6 +36,7 @@ Public Class frmMain
     Friend WithEvents bwCleanDB As New ComponentModel.BackgroundWorker
     Private mnuMainToolsRestoreDB As ToolStripMenuItem
     Private mnuMainToolsIMDbRatings As ToolStripMenuItem
+    Private mnuMainToolsMovieCollections As ToolStripMenuItem
     Private mnuMainToolsMovieIdList As ToolStripMenuItem
     Private _reloadMissing As Integer
     Private _reloadWithSync As Boolean
@@ -417,12 +418,18 @@ Public Class frmMain
         }
         AddHandler mnuMainToolsIMDbRatings.Click, AddressOf IMDbRatings_Update
         mnuMainTools.DropDownItems.Insert(mnuMainTools.DropDownItems.IndexOf(mnuMainToolsRestoreDB) + 1, mnuMainToolsIMDbRatings)
+        mnuMainToolsMovieCollections = New ToolStripMenuItem(String.Concat(Master.eLang.GetString(99999, "Update Movie Collections"), "...")) With {
+            .Name = "mnuMainToolsMovieCollections",
+            .Tag = New Structures.ModulesMenus With {.ForMovies = True, .IfTabMovies = True, .IfTabMovieSets = True, .IfNoMovieSets = True, .IfNoTVShows = True, .IfTabTVShows = True}
+        }
+        AddHandler mnuMainToolsMovieCollections.Click, AddressOf MovieCollections_Update
+        mnuMainTools.DropDownItems.Insert(mnuMainTools.DropDownItems.IndexOf(mnuMainToolsIMDbRatings) + 1, mnuMainToolsMovieCollections)
         mnuMainToolsMovieIdList = New ToolStripMenuItem(String.Concat(Master.eLang.GetString(99999, "Add Movie IDs from List"), "...")) With {
             .Name = "mnuMainToolsMovieIdList",
             .Tag = New Structures.ModulesMenus With {.ForMovies = True, .IfTabMovies = True, .IfTabMovieSets = True, .IfNoMovieSets = True, .IfNoTVShows = True, .IfTabTVShows = True}
         }
         AddHandler mnuMainToolsMovieIdList.Click, AddressOf MovieIdList_Add
-        mnuMainTools.DropDownItems.Insert(mnuMainTools.DropDownItems.IndexOf(mnuMainToolsIMDbRatings) + 1, mnuMainToolsMovieIdList)
+        mnuMainTools.DropDownItems.Insert(mnuMainTools.DropDownItems.IndexOf(mnuMainToolsMovieCollections) + 1, mnuMainToolsMovieIdList)
         UpdatemnuVersion(Master.Version, Color.DarkBlue)
         bwCheckVersion.RunWorkerAsync()
 
@@ -4388,6 +4395,25 @@ Public Class frmMain
             ElseIf dlg.HasChanged Then
                 DataGridView_FillList_Main(True, False, True)
             End If
+        End Using
+    End Sub
+
+    ''' <summary>
+    ''' Shows what is different between the movie sets and the collections of TMDB, and changes what the user ticks
+    ''' </summary>
+    Private Sub MovieCollections_Update(ByVal sender As Object, ByVal e As EventArgs)
+        If OtherMainProgressActive() OrElse bwMovieScraper.IsBusy OrElse bwMovieSetScraper.IsBusy OrElse bwTVScraper.IsBusy OrElse _tvShowSaveOperation IsNot Nothing Then
+            MessageBox.Show(Master.eLang.GetString(99999, "Ember is still busy. Wait until it has finished, then try again."),
+                            Master.eLang.GetString(99999, "Update Movie Collections"), MessageBoxButtons.OK, MessageBoxIcon.Information)
+            Return
+        End If
+        Using dlg As New dlgMovieCollections
+            dlg.ShowDialog(Me)
+            If dlg.ChosenItems Is Nothing Then Return
+            RewriteContent_Prepare(dlg.ChosenItems.Sum(Function(f) If(f.Kind = MovieCollections.Kind.Renamed, f.MovieCount, 1)))
+            CancelPanel_Show(Master.eLang.GetString(99999, "Updating Collections"), Master.eLang.GetString(99999, "Cancel Updating"), Master.eLang.GetString(99999, "Canceling..."))
+            tslLoading.Text = Master.eLang.GetString(99999, "Updating Collections:")
+            bwRewriteContent.RunWorkerAsync(New Arguments With {.Collections = dlg.Comparison, .CollectionItems = dlg.ChosenItems})
         End Using
     End Sub
 
@@ -15115,6 +15141,11 @@ Public Class frmMain
         Dim offline As New List(Of String)
         e.Result = offline
 
+        If Args.Collections IsNot Nothing Then
+            e.Result = Master.DB.MovieCollections_Apply(Args.Collections, Args.CollectionItems, Sub(done, title) bwRewriteContent.ReportProgress(done, title), Function() bwRewriteContent.CancellationPending)
+            Return
+        End If
+
         If Args.Ratings IsNot Nothing Then
             Dim result As New RatingsNfoResult With {.Total = Args.Ratings.Count}
             e.Result = result
@@ -15219,7 +15250,16 @@ Public Class frmMain
         If episodeNfos IsNot Nothing Then RewriteContent_ShowEpisodeNfoResult(episodeNfos)
         Dim ratings = If(e.Error Is Nothing, TryCast(e.Result, RatingsNfoResult), Nothing)
         If ratings IsNot Nothing Then RewriteContent_ShowRatingsResult(ratings)
+        Dim collections = If(e.Error Is Nothing, TryCast(e.Result, MovieCollections.Result), Nothing)
+        If collections IsNot Nothing Then MovieCollections_ShowResult(collections)
 
+        If TypeOf e.Error Is DatabaseBackupException Then
+            logger.Error(e.Error, "RewriteContent")
+            MessageBox.Show(String.Concat(Master.eLang.GetString(99999, "Ember could not make a backup of its database first, so nothing was changed. Check that the drive with the Ember folder has free space, then try again."),
+                                          Environment.NewLine, Environment.NewLine, e.Error.Message),
+                            Master.eLang.GetString(99999, "Update Movie Collections"), MessageBoxButtons.OK, MessageBoxIcon.Warning)
+            Return
+        End If
         If e.Error IsNot Nothing Then
             logger.Error(e.Error, "RewriteContent")
             ShowActionFailed(e.Error, Master.eLang.GetString(99999, "Rewriting stopped before the end, because of an error:"))
@@ -15270,6 +15310,39 @@ Public Class frmMain
         MessageBox.Show(String.Concat(message, Environment.NewLine, Environment.NewLine,
                                       Master.eLang.GetString(99999, "To write the rest later, use Tools > Rewrite Movie Content > NFO only and Tools > Rewrite TV Show Content > NFO only.")),
                         Master.eLang.GetString(99999, "Update IMDb Ratings"), MessageBoxButtons.OK, MessageBoxIcon.Warning)
+    End Sub
+
+    Private Sub MovieCollections_ShowResult(ByVal result As MovieCollections.Result)
+        Dim title = Master.eLang.GetString(99999, "Update Movie Collections")
+        Dim parts As New List(Of String)
+        If result.Added > 0 Then parts.Add(String.Format(Master.eLang.GetString(99999, "{0} movies were added to their collection."), result.Added.ToString("N0")))
+        If result.Renamed > 0 Then parts.Add(String.Format(Master.eLang.GetString(99999, "{0} collections have a new name."), result.Renamed.ToString("N0")))
+        If result.Moved > 0 Then parts.Add(String.Format(Master.eLang.GetString(99999, "{0} movies are in another collection now."), result.Moved.ToString("N0")))
+        If parts.Count = 0 Then parts.Add(Master.eLang.GetString(99999, "No collection was changed."))
+        Dim summary = String.Join(" ", parts)
+        SetStatus(summary)
+
+        If result.Failed.Count > 0 OrElse result.Checked < result.Total Then
+            Dim message = summary
+            If result.Checked < result.Total Then
+                message = String.Concat(message, Environment.NewLine, Environment.NewLine,
+                                        String.Format(Master.eLang.GetString(99999, "You canceled it, so {0} movies were not changed. Run this again to change them."), (result.Total - result.Checked).ToString("N0")))
+            End If
+            If result.Failed.Count > 0 Then
+                message = String.Concat(message, Environment.NewLine, Environment.NewLine,
+                                        Master.eLang.GetString(99999, "These could not be reached, or their NFO file could not be written:"), Environment.NewLine, JoinForMessage(result.Failed), Environment.NewLine, Environment.NewLine,
+                                        Master.eLang.GetString(99999, "Check that the drive is connected, then run this again. If they are not in the list any more, only their NFO file is missing: use Tools > Rewrite Movie Content > NFO only."))
+            End If
+            MessageBox.Show(message, title, MessageBoxButtons.OK, MessageBoxIcon.Warning)
+        End If
+
+        If result.NewSets.Count = 0 Then Return
+        If MessageBox.Show(String.Concat(If(result.Failed.Count > 0 OrElse result.Checked < result.Total, String.Empty, String.Concat(summary, Environment.NewLine, Environment.NewLine)),
+                                         String.Format(Master.eLang.GetString(99999, "{0} collections are new and have no description or images yet. Do you want Ember to get them now?"), result.NewSets.Count.ToString("N0"))),
+                           title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) <> DialogResult.Yes Then Return
+        Dim modifiers As New Structures.ScrapeModifiers
+        Functions.SetScrapeModifiers(modifiers, Enums.ModifierType.All, True)
+        Scraper_CreateList_Movieset(Enums.ScrapeType.SelectedAuto, Master.DefaultOptions_MovieSet, modifiers, result.NewSets)
     End Sub
 
     Private NotInheritable Class RatingsNfoResult
@@ -15630,7 +15703,8 @@ Public Class frmMain
         Return False
     End Function
 
-    Private Sub Scraper_CreateList_Movieset(ByVal sType As Enums.ScrapeType, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal ScrapeModifiers As Structures.ScrapeModifiers)
+    Private Sub Scraper_CreateList_Movieset(ByVal sType As Enums.ScrapeType, ByVal ScrapeOptions As Structures.ScrapeOptions, ByVal ScrapeModifiers As Structures.ScrapeModifiers,
+                                            Optional ByVal moviesets As HashSet(Of Long) = Nothing)
         If Not TryBeginPrimaryScrape() Then Return
 
         Try
@@ -15639,7 +15713,10 @@ Public Class frmMain
         Dim ScrapeList As New List(Of ScrapeItem)
         Dim report As New ScrapeReport(Enums.ContentType.MovieSet, sType)
 
-        Select Case sType
+        If moviesets IsNot Nothing Then DataRowList.AddRange(dtMovieSets.Rows.Cast(Of DataRow).Where(Function(f) moviesets.Contains(Convert.ToInt64(f.Item("idSet")))))
+
+        Select Case If(moviesets Is Nothing, sType, Enums.ScrapeType.None)
+            Case Enums.ScrapeType.None
             Case Enums.ScrapeType.SelectedAsk, Enums.ScrapeType.SelectedAuto, Enums.ScrapeType.SelectedSkip,
                 Enums.ScrapeType.SingleAuto, Enums.ScrapeType.SingleField, Enums.ScrapeType.SingleScrape
                 'create snapshoot list of selected moviesets
@@ -20473,6 +20550,8 @@ Public Class frmMain
         Dim ContentType As Enums.ContentType
         Dim ArtworkOnly As Boolean
         Dim Ratings As List(Of IMDbRatingsComparison.Item)
+        Dim Collections As MovieCollections.Comparison
+        Dim CollectionItems As List(Of MovieCollections.Item)
         Dim ID As Long
         Dim IsTV As Boolean
         Dim DBElement As Database.DBElement

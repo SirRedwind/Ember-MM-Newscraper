@@ -30,6 +30,7 @@ Public Class TMDB_Data
     Implements Interfaces.CancellableMovieMetadataProvider
     Implements Interfaces.MovieMetadataByTMDbId
     Implements Interfaces.CancellableMovieIdLookup
+    Implements Interfaces.MovieCollectionLookup
     Implements Interfaces.CancellableTVMetadataProvider
     Implements Interfaces.InteractiveTVSeasonMetadataProvider
     Implements Interfaces.ScraperModule_Data_MovieSet
@@ -643,6 +644,14 @@ Public Class TMDB_Data
         End If
         logger.Trace("[TMDB_Data] [GetCollectionID] [Done]")
         Return New Interfaces.ModuleResult With {.breakChain = False}
+    End Function
+
+    Private Function GetMovieCollection(imdbIdOrTmdbId As String, language As String, cancellationPending As Func(Of Boolean)) As MovieCollections.Answer Implements Interfaces.MovieCollectionLookup.GetMovieCollection
+        Using _TMDBAPI_MovieSet.BeginRequests(cancellationPending)
+            If Not _TMDBAPI_MovieSet.EnsureAPI(_SpecialSettings_MovieSet) Then Return New MovieCollections.Answer With {.Failed = True}
+            Dim collection = _TMDBAPI_MovieSet.GetMovieCollection(imdbIdOrTmdbId, language)
+            Return New MovieCollections.Answer With {.Collection = collection, .Failed = collection Is Nothing AndAlso _TMDBAPI_MovieSet.RequestFailed}
+        End Using
     End Function
     ''' <summary>
     '''  Scrape MovieDetails from TMDB
