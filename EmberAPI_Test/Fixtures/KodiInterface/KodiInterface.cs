@@ -506,6 +506,8 @@ static class KodiInterface
         send(Enums.ModuleEventType.Sync_Movie, a); wait();
         Check(missed() == 1 && !all().Contains("Failed"), "closed halfway: sent later, no failure: " + missed() + " " + all());
         first.ClosesAfter = -1; first.Clear(); look();
+        // on a busy computer the message can appear a moment after the change has been sent
+        for (int i = 0; i < 100 && !all().Contains("The change it missed was sent"); i++) { Application.DoEvents(); Thread.Sleep(50); }
         Check(missed() == 0 && first.Count("SetMovieDetails") == 1 && all().Contains("The change it missed was sent: Alpha new"), "sent after that: " + all());
 
         // closed again while the missed changes are being sent

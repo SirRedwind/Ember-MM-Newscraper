@@ -4,7 +4,7 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
-## Kodi file names, clearer messages, second language, long paths, ratings in NFO files (1.18.0, in development, not released)
+## Kodi file names, clearer messages, second language, long paths, ratings in NFO files (1.18.0, 2026-12-26, test build)
 
 - Kodi: a movie with a comma in its file name was never found. Kodi doubles commas inside a `stack://` path; the search now does the same there and compares plain names exactly.
 - Kodi joins files like `Film Part 1` and `Film Part 2` to one movie by default. Ember tried to update each of them and failed without a reason. It now recognizes the joined entry, names the files and explains that names like `Part One` keep them apart. Ember does not change any setting of Kodi.
