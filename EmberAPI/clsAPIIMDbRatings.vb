@@ -23,8 +23,10 @@ Imports System.Globalization
 Imports System.IO
 Imports System.IO.Compression
 Imports System.Net.Http
+Imports System.Text.RegularExpressions
 Imports System.Threading
 Imports System.Threading.Tasks
+Imports System.Xml.Linq
 Imports NLog
 
 ''' <summary>
@@ -173,6 +175,184 @@ Public Class IMDbRatingsComparison
 
     Public Function GetChanges(ByVal includeLocked As Boolean) As List(Of Item)
         Return Changes.Where(Function(f) includeLocked OrElse Not f.Locked).ToList
+    End Function
+
+End Class
+
+''' <summary>
+''' Writes the ratings of the database to NFO files that exist already. Everything else in these files stays as it is.
+''' </summary>
+Public NotInheritable Class RatingsNfo
+
+    Public Enum Result
+        Written
+        NoNfo
+        NotReachable
+        Failed
+    End Enum
+
+    Shared ReadOnly logger As Logger = LogManager.GetCurrentClassLogger()
+    Private Shared ReadOnly RatingTags As String() = {"rating", "votes", "ratings"}
+
+    Private Sub New()
+    End Sub
+
+    ''' <param name="withSync">True to send the item to other programs, like Kodi, as well</param>
+    ''' <param name="name">Name of the item, for messages</param>
+    Public Shared Function Write(ByVal item As IMDbRatingsComparison.Item, ByVal withSync As Boolean, ByRef name As String) As Result
+        Dim dbElement As Database.DBElement
+        Dim sync As Enums.ModuleEventType
+        Dim nfoPaths As List(Of String)
+        Dim details As Object
+        Dim rootName As String
+        Dim isWanted As Func(Of XElement, Boolean) = Function(f) True
+        Select Case item.ContentType
+            Case Enums.ContentType.Movie
+                dbElement = Master.DB.Load_Movie(item.ID)
+                name = dbElement.Movie.Title
+                details = dbElement.Movie
+                rootName = "movie"
+                sync = Enums.ModuleEventType.Sync_Movie
+                nfoPaths = FileUtils.GetFilenameList.Movie(dbElement, Enums.ModifierType.MainNFO)
+            Case Enums.ContentType.TVShow
+                dbElement = Master.DB.Load_TVShow(item.ID, False, False)
+                name = dbElement.TVShow.Title
+                details = dbElement.TVShow
+                rootName = "tvshow"
+                sync = Enums.ModuleEventType.Sync_TVShow
+                nfoPaths = FileUtils.GetFilenameList.TVShow(dbElement, Enums.ModifierType.MainNFO)
+            Case Enums.ContentType.TVEpisode
+                dbElement = Master.DB.Load_TVEpisode(item.ID, True)
+                Dim episode = dbElement.TVEpisode
+                name = If(dbElement.FilenameSpecified, Path.GetFileName(dbElement.Filename), episode.Title)
+                details = episode
+                rootName = "episodedetails"
+                sync = Enums.ModuleEventType.Sync_TVEpisode
+                nfoPaths = FileUtils.GetFilenameList.TVEpisode(dbElement, Enums.ModifierType.EpisodeNFO)
+                nfoPaths.Add(NfoExtras.GetEpisodeNfoPath(dbElement.Filename, episode.Season, episode.Episode))
+                'a file can hold several episodes
+                isWanted = Function(f) f.Element("season")?.Value.Trim = episode.Season.ToString(CultureInfo.InvariantCulture) AndAlso
+                    f.Element("episode")?.Value.Trim = episode.Episode.ToString(CultureInfo.InvariantCulture)
+            Case Else
+                Throw New ArgumentException("item")
+        End Select
+        If Not dbElement.IsOnline Then Return Result.NotReachable
+        nfoPaths = nfoPaths.Distinct(StringComparer.OrdinalIgnoreCase).Where(Function(f) File.Exists(f)).ToList
+        If nfoPaths.Count = 0 Then Return Result.NoNfo
+
+        Dim ratings = GetRatingElements(details)
+        For Each nfoPath In nfoPaths
+            Try
+                ReplaceInFile(nfoPath, rootName, isWanted, ratings)
+            Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is Xml.XmlException OrElse
+                TypeOf ex Is InvalidDataException OrElse TypeOf ex Is Text.DecoderFallbackException
+                logger.Error(ex, String.Format("[IMDbRatings] The ratings could not be written to ""{0}""", nfoPath))
+                Return Result.Failed
+            End Try
+        Next
+        If withSync Then ModulesManager.Instance.RunGeneric(sync, Nothing, Nothing, False, dbElement)
+        Return Result.Written
+    End Function
+
+    ''' <summary>
+    ''' The ratings in the form in which Ember writes them to a new NFO
+    ''' </summary>
+    Private Shared Function GetRatingElements(ByVal details As Object) As List(Of XElement)
+        Dim document As New XDocument
+        Using writer = document.CreateWriter
+            Dim serializer As New Xml.Serialization.XmlSerializer(details.GetType)
+            serializer.Serialize(writer, details)
+        End Using
+        Return RatingTags.Select(Function(f) document.Root.Element(f)).Where(Function(f) f IsNot Nothing).ToList
+    End Function
+
+    Private Shared Sub ReplaceInFile(ByVal nfoPath As String, ByVal rootName As String, ByVal isWanted As Func(Of XElement, Boolean), ByVal ratings As List(Of XElement))
+        Dim bytes = File.ReadAllBytes(nfoPath)
+        Dim hasMark = bytes.Take(3).SequenceEqual(New Byte() {&HEF, &HBB, &HBF})
+        Dim utf8 As New Text.UTF8Encoding(hasMark, True)
+        Dim text = utf8.GetString(bytes, If(hasMark, 3, 0), bytes.Length - If(hasMark, 3, 0))
+        Dim changed = Replace(text, rootName, isWanted, ratings)
+        If changed = text Then Return
+
+        Dim attributes = File.GetAttributes(nfoPath)
+        If attributes.HasFlag(FileAttributes.ReadOnly) Then Throw New UnauthorizedAccessException("The file is read-only.")
+        'hidden files cannot be overwritten
+        If attributes.HasFlag(FileAttributes.Hidden) Then File.SetAttributes(nfoPath, FileAttributes.Normal)
+        File.WriteAllText(nfoPath, changed, utf8)
+        If attributes.HasFlag(FileAttributes.Hidden) Then File.SetAttributes(nfoPath, attributes)
+    End Sub
+
+    ''' <exception cref="InvalidDataException">The ratings cannot be replaced without changing something else</exception>
+    Friend Shared Function Replace(ByVal text As String, ByVal rootName As String, ByVal isWanted As Func(Of XElement, Boolean), ByVal ratings As List(Of XElement)) As String
+        Dim found = False
+        Dim result = Regex.Replace(text, String.Format("<{0}(\s[^>]*)?>.*?</{0}\s*>", rootName),
+                                   Function(match)
+                                       Dim before = XElement.Parse(match.Value, LoadOptions.PreserveWhitespace)
+                                       If Not isWanted(before) Then Return match.Value
+                                       found = True
+                                       Dim block = ReplaceInBlock(match.Value, rootName, ratings)
+                                       'nothing but the ratings may be different
+                                       If Not XNode.DeepEquals(WithoutRatings(before), WithoutRatings(XElement.Parse(block, LoadOptions.PreserveWhitespace))) Then
+                                           Throw New InvalidDataException("The ratings of this file could not be replaced without changing something else.")
+                                       End If
+                                       Return block
+                                   End Function, RegexOptions.Singleline)
+        If Not found Then Throw New InvalidDataException(String.Format("The file has no matching <{0}>.", rootName))
+        Return result
+    End Function
+
+    Private Shared Function ReplaceInBlock(ByVal block As String, ByVal rootName As String, ByVal ratings As List(Of XElement)) As String
+        Dim newLine = If(block.Contains(vbCrLf), vbCrLf, vbLf)
+        Dim root = XElement.Parse(block, LoadOptions.PreserveWhitespace Or LoadOptions.SetLineInfo)
+        Dim lineStarts As New List(Of Integer) From {0}
+        For i = 0 To block.Length - 1
+            If block(i) = vbLf OrElse (block(i) = vbCr AndAlso (i = block.Length - 1 OrElse block(i + 1) <> vbLf)) Then lineStarts.Add(i + 1)
+        Next
+
+        Dim edits As New List(Of Tuple(Of Integer, Integer, String))
+        Dim added = String.Empty
+        For Each rating In ratings
+            Dim name = rating.Name.LocalName
+            Dim replacement = Regex.Replace(If(name = "ratings", WithOtherRatings(rating, root), rating).ToString, "\r?\n", String.Concat(newLine, "  "))
+            Dim existing = root.Elements(name).ToList
+            If existing.Count = 0 Then added = String.Concat(added, "  ", replacement, newLine)
+            For Each element In existing
+                Dim info = DirectCast(element, Xml.IXmlLineInfo)
+                'the position is that of the name, one character after the bracket
+                Dim start = lineStarts(info.LineNumber - 1) + info.LinePosition - 2
+                Dim tag = Regex.Match(block.Substring(start), String.Format("^<{0}(?:\s[^>]*)?(?:/>|>.*?</{0}\s*>)", name), RegexOptions.Singleline)
+                If Not tag.Success Then Throw New InvalidDataException(String.Format("<{0}> could not be found.", name))
+                edits.Add(Tuple.Create(start, tag.Length, If(element Is existing(0), replacement, String.Empty)))
+            Next
+        Next
+        If added.Length > 0 Then edits.Add(Tuple.Create(block.LastIndexOf(String.Concat("</", rootName), StringComparison.Ordinal), 0, added))
+        For Each edit In edits.OrderByDescending(Function(f) f.Item1)
+            block = String.Concat(block.Substring(0, edit.Item1), edit.Item3, block.Substring(edit.Item1 + edit.Item2))
+        Next
+        Return block
+    End Function
+
+    ''' <summary>
+    ''' Adds the ratings of other websites that are only in the file. "default" is an old rating without a source.
+    ''' </summary>
+    Private Shared Function WithOtherRatings(ByVal ratings As XElement, ByVal root As XElement) As XElement
+        Dim result As New XElement(ratings)
+        For Each other In root.Elements("ratings").Elements("rating")
+            Dim type = other.Attribute("name")?.Value
+            If String.IsNullOrEmpty(type) OrElse type = "default" OrElse result.Elements("rating").Any(Function(f) f.Attribute("name")?.Value = type) Then Continue For
+            Dim copy = XElement.Parse(other.ToString)
+            copy.SetAttributeValue("default", "false")
+            result.Add(copy)
+        Next
+        Return result
+    End Function
+
+    Private Shared Function WithoutRatings(ByVal root As XElement) As XElement
+        Dim copy As New XElement(root)
+        copy.Elements.Where(Function(f) RatingTags.Contains(f.Name.LocalName)).Remove()
+        'spaces and line breaks between the tags do not matter
+        copy.Nodes.OfType(Of XText).Where(Function(f) String.IsNullOrWhiteSpace(f.Value)).ToList.ForEach(Sub(f) f.Remove())
+        Return copy
     End Function
 
 End Class

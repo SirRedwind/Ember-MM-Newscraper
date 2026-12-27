@@ -252,17 +252,29 @@ Public Class KodiInterface
         End If
         Return success
     End Function
+    Private Shared ReadOnly Property ReasonNotScraped As String
+        Get
+            Return Master.eLang.GetString(99999, "It has no NFO file yet. Scrape it in Ember first.")
+        End Get
+    End Property
+
+    Private Shared ReadOnly Property ReasonNotReachable As String
+        Get
+            Return Master.eLang.GetString(99999, "Its file or folder could not be reached. Check that the drive is connected.")
+        End Get
+    End Property
     ''' <summary>
     ''' Collects the result of a task. The user gets one message after all tasks, not one for each season and episode.
     ''' </summary>
-    ''' <param name="problems">Parts that could not be updated, although the rest of the task was successful</param>
-    Private Sub Report(ByVal task As KodiTask, ByVal success As Boolean, Optional ByVal problems As IEnumerable(Of String) = Nothing)
+    ''' <param name="problems">Parts that could not be updated and why, although the rest of the task was successful</param>
+    ''' <param name="reason">Why the task failed, in words for the user</param>
+    Private Sub Report(ByVal task As KodiTask, ByVal success As Boolean, Optional ByVal problems As IEnumerable(Of KeyValuePair(Of String, String)) = Nothing, Optional ByVal reason As String = Nothing)
         SyncLock _results
             If success Then
                 _results.Add(New TaskResult With {.Name = Kodi.APIKodi.Describe(task.mDBElement), .Success = True, .Missed = _catchingUp, .Task = task})
-                If problems IsNot Nothing Then _results.AddRange(problems.Select(Function(f) New TaskResult With {.Name = f, .Task = task}))
+                If problems IsNot Nothing Then _results.AddRange(problems.Select(Function(f) New TaskResult With {.Name = f.Key, .Reason = f.Value, .Task = task}))
             Else
-                _results.Add(New TaskResult With {.Name = Kodi.APIKodi.Describe(task.mDBElement), .Task = task})
+                _results.Add(New TaskResult With {.Name = Kodi.APIKodi.Describe(task.mDBElement), .Reason = reason, .Task = task})
             End If
         End SyncLock
     End Sub
@@ -337,7 +349,7 @@ Public Class KodiInterface
                             End Sub
                     End If
                     For Each nFailure In failures
-                        _failureWindow.AddFailure(If(nFailure.Task.mHost Is Nothing, String.Empty, nFailure.Task.mHost.Label), nFailure.Name, nFailure.Task)
+                        _failureWindow.AddFailure(If(nFailure.Task.mHost Is Nothing, String.Empty, nFailure.Task.mHost.Label), nFailure.Name, nFailure.Reason, nFailure.Task)
                     Next
                     If Not _failureWindow.Visible Then _failureWindow.Show(If(main.Visible, main, Nothing))
                 End Sub))
@@ -709,7 +721,7 @@ Public Class KodiInterface
                                     getError = True
                                 Else
                                     logger.Warn(String.Concat("[KodiInterface] [", mHost.Label, "] [GenericRunCallBack] | Removal failed:  ", mDBElement.Movie.Title))
-                                    Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, False)
+                                    Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, False, reason:=_APIKodi.FailureReason)
                                     getError = True
                                 End If
                             Else
@@ -729,7 +741,7 @@ Public Class KodiInterface
                                         getError = True
                                     Else
                                         logger.Warn(String.Concat("[KodiInterface] [", tHost.Label, "] [GenericRunCallBack] | Removal failed:  ", mDBElement.Movie.Title))
-                                        Report(New KodiTask With {.mDBElement = mDBElement, .mHost = tHost, .mInternalType = mInternalType, .mType = mType}, False)
+                                        Report(New KodiTask With {.mDBElement = mDBElement, .mHost = tHost, .mInternalType = mInternalType, .mType = mType}, False, reason:=_APIKodi.FailureReason)
                                         getError = True
                                     End If
                                 Else
@@ -758,7 +770,7 @@ Public Class KodiInterface
                                     getError = True
                                 Else
                                     logger.Warn(String.Concat("[KodiInterface] [", mHost.Label, "] [GenericRunCallBack] | Removal failed:  ", mDBElement.TVEpisode.Title))
-                                    Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, False)
+                                    Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, False, reason:=_APIKodi.FailureReason)
                                     getError = True
                                 End If
                             Else
@@ -778,7 +790,7 @@ Public Class KodiInterface
                                         getError = True
                                     Else
                                         logger.Warn(String.Concat("[KodiInterface] [", tHost.Label, "] [GenericRunCallBack] | Removal failed:  ", mDBElement.TVEpisode.Title))
-                                        Report(New KodiTask With {.mDBElement = mDBElement, .mHost = tHost, .mInternalType = mInternalType, .mType = mType}, False)
+                                        Report(New KodiTask With {.mDBElement = mDBElement, .mHost = tHost, .mInternalType = mInternalType, .mType = mType}, False, reason:=_APIKodi.FailureReason)
                                         getError = True
                                     End If
                                 Else
@@ -806,7 +818,7 @@ Public Class KodiInterface
                                     getError = True
                                 Else
                                     logger.Warn(String.Concat("[KodiInterface] [", mHost.Label, "] [GenericRunCallBack] | Removal failed:  ", mDBElement.TVShow.Title))
-                                    Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, False)
+                                    Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, False, reason:=_APIKodi.FailureReason)
                                     getError = True
                                 End If
                             Else
@@ -826,7 +838,7 @@ Public Class KodiInterface
                                         getError = True
                                     Else
                                         logger.Warn(String.Concat("[KodiInterface] [", tHost.Label, "] [GenericRunCallBack] | Removal failed:  ", mDBElement.TVShow.Title))
-                                        Report(New KodiTask With {.mDBElement = mDBElement, .mHost = tHost, .mInternalType = mInternalType, .mType = mType}, False)
+                                        Report(New KodiTask With {.mDBElement = mDBElement, .mHost = tHost, .mInternalType = mInternalType, .mType = mType}, False, reason:=_APIKodi.FailureReason)
                                         getError = True
                                     End If
                                 Else
@@ -855,7 +867,7 @@ Public Class KodiInterface
                                         getError = True
                                     Else
                                         logger.Warn(String.Concat("[KodiInterface] [", mHost.Label, "] [GenericRunCallBack] | Sync Failed:  ", mDBElement.Movie.Title))
-                                        Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, False)
+                                        Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, False, reason:=_APIKodi.FailureReason)
                                         getError = True
                                     End If
                                 Else
@@ -875,7 +887,7 @@ Public Class KodiInterface
                                             getError = True
                                         Else
                                             logger.Warn(String.Concat("[KodiInterface] [", tHost.Label, "] [GenericRunCallBack] | Sync Failed:  ", mDBElement.Movie.Title))
-                                            Report(New KodiTask With {.mDBElement = mDBElement, .mHost = tHost, .mInternalType = mInternalType, .mType = mType}, False)
+                                            Report(New KodiTask With {.mDBElement = mDBElement, .mHost = tHost, .mInternalType = mInternalType, .mType = mType}, False, reason:=_APIKodi.FailureReason)
                                             getError = True
                                         End If
                                     Else
@@ -886,13 +898,13 @@ Public Class KodiInterface
                             End If
                         Else
                             logger.Warn("[KodiInterface] [GenericRunCallBack]: Please Scrape In Ember First!")
-                            Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, False)
+                            Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, False, reason:=ReasonNotScraped)
                             'ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.Notification, New List(Of Object)(New Object() {"error", 1, "Kodi Interface", Master.eLang.GetString(1442, "Please Scrape In Ember First!"), Nothing}))
                             getError = True
                         End If
                     Else
                         logger.Warn("[KodiInterface] [GenericRunCallBack]: Not online!")
-                        Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, False)
+                        Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, False, reason:=ReasonNotReachable)
                         getError = True
                     End If
 
@@ -911,7 +923,7 @@ Public Class KodiInterface
                                     getError = True
                                 Else
                                     logger.Warn(String.Concat("[KodiInterface] [", mHost.Label, "] [GenericRunCallBack] | Sync Failed:  ", mDBElement.MovieSet.Title))
-                                    Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, False)
+                                    Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, False, reason:=_APIKodi.FailureReason)
                                     getError = True
                                 End If
                             Else
@@ -931,7 +943,7 @@ Public Class KodiInterface
                                         getError = True
                                     Else
                                         logger.Warn(String.Concat("[KodiInterface] [", tHost.Label, "] [GenericRunCallBack] | Sync Failed:  ", mDBElement.MovieSet.Title))
-                                        Report(New KodiTask With {.mDBElement = mDBElement, .mHost = tHost, .mInternalType = mInternalType, .mType = mType}, False)
+                                        Report(New KodiTask With {.mDBElement = mDBElement, .mHost = tHost, .mInternalType = mInternalType, .mType = mType}, False, reason:=_APIKodi.FailureReason)
                                         getError = True
                                     End If
                                 Else
@@ -961,7 +973,7 @@ Public Class KodiInterface
                                         getError = True
                                     Else
                                         logger.Warn(String.Concat("[KodiInterface] [", mHost.Label, "] [GenericRunCallBack] | Sync Failed:  ", mDBElement.TVEpisode.Title))
-                                        Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, False)
+                                        Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, False, reason:=_APIKodi.FailureReason)
                                         getError = True
                                     End If
                                 Else
@@ -981,7 +993,7 @@ Public Class KodiInterface
                                             getError = True
                                         Else
                                             logger.Warn(String.Concat("[KodiInterface] [", tHost.Label, "] [GenericRunCallBack] | Sync Failed:  ", mDBElement.TVEpisode.Title))
-                                            Report(New KodiTask With {.mDBElement = mDBElement, .mHost = tHost, .mInternalType = mInternalType, .mType = mType}, False)
+                                            Report(New KodiTask With {.mDBElement = mDBElement, .mHost = tHost, .mInternalType = mInternalType, .mType = mType}, False, reason:=_APIKodi.FailureReason)
                                             getError = True
                                         End If
                                     Else
@@ -992,13 +1004,13 @@ Public Class KodiInterface
                             End If
                         Else
                             logger.Warn("[KodiInterface] [GenericRunCallBack]: Please Scrape In Ember First!")
-                            Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, False)
+                            Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, False, reason:=ReasonNotScraped)
                             'ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.Notification, New List(Of Object)(New Object() {"error", 1, Master.eLang.GetString(1422, "Kodi Interface"), Master.eLang.GetString(1442, "Please Scrape In Ember First!"), Nothing}))
                             getError = True
                         End If
                     Else
                         logger.Warn("[KodiInterface] [GenericRunCallBack]: Not online!")
-                        Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, False)
+                        Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, False, reason:=ReasonNotReachable)
                         getError = True
                     End If
 
@@ -1022,7 +1034,7 @@ Public Class KodiInterface
                                         getError = True
                                     Else
                                         logger.Warn(String.Concat("[KodiInterface] [", mHost.Label, "] [GenericRunCallBack] | Sync Failed:  ", mDBElement.TVSeason.Title))
-                                        Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, False)
+                                        Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, False, reason:=_APIKodi.FailureReason)
                                         getError = True
                                     End If
                                 Else
@@ -1046,7 +1058,7 @@ Public Class KodiInterface
                                             getError = True
                                         Else
                                             logger.Warn(String.Concat("[KodiInterface] [", tHost.Label, "] [GenericRunCallBack] | Sync Failed:  ", mDBElement.TVSeason.Title))
-                                            Report(New KodiTask With {.mDBElement = mDBElement, .mHost = tHost, .mInternalType = mInternalType, .mType = mType}, False)
+                                            Report(New KodiTask With {.mDBElement = mDBElement, .mHost = tHost, .mInternalType = mInternalType, .mType = mType}, False, reason:=_APIKodi.FailureReason)
                                             getError = True
                                         End If
                                     Else
@@ -1057,13 +1069,13 @@ Public Class KodiInterface
                             End If
                         Else
                             logger.Warn("[KodiInterface] [GenericRunCallBack]: Please Scrape In Ember First!")
-                            Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, False)
+                            Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, False, reason:=ReasonNotScraped)
                             'ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.Notification, New List(Of Object)(New Object() {"error", 1, Master.eLang.GetString(1422, "Kodi Interface"), Master.eLang.GetString(1442, "Please Scrape In Ember First!"), Nothing}))
                             getError = True
                         End If
                     Else
                         logger.Warn("[KodiInterface] [GenericRunCallBack]: Not online!")
-                        Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, False)
+                        Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, False, reason:=ReasonNotReachable)
                         getError = True
                     End If
 
@@ -1087,7 +1099,7 @@ Public Class KodiInterface
                                         getError = True
                                     Else
                                         logger.Warn(String.Concat("[KodiInterface] [", mHost.Label, "] [GenericRunCallBack] | Sync Failed:  ", mDBElement.TVShow.Title))
-                                        Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, False)
+                                        Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, False, reason:=_APIKodi.FailureReason)
                                         getError = True
                                     End If
                                 Else
@@ -1111,7 +1123,7 @@ Public Class KodiInterface
                                             getError = True
                                         Else
                                             logger.Warn(String.Concat("[KodiInterface] [", tHost.Label, "] [GenericRunCallBack] | Sync Failed:  ", mDBElement.TVShow.Title))
-                                            Report(New KodiTask With {.mDBElement = mDBElement, .mHost = tHost, .mInternalType = mInternalType, .mType = mType}, False)
+                                            Report(New KodiTask With {.mDBElement = mDBElement, .mHost = tHost, .mInternalType = mInternalType, .mType = mType}, False, reason:=_APIKodi.FailureReason)
                                             getError = True
                                         End If
                                     Else
@@ -1122,13 +1134,13 @@ Public Class KodiInterface
                             End If
                         Else
                             logger.Warn("[KodiInterface] [GenericRunCallBack]: Please Scrape In Ember First!")
-                            Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, False)
+                            Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, False, reason:=ReasonNotScraped)
                             'ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.Notification, New List(Of Object)(New Object() {"error", 1, Master.eLang.GetString(1422, "Kodi Interface"), Master.eLang.GetString(1442, "Please Scrape In Ember First!"), Nothing}))
                             getError = True
                         End If
                     Else
                         logger.Warn("[KodiInterface] [GenericRunCallBack]: Not online!")
-                        Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, False)
+                        Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, False, reason:=ReasonNotReachable)
                         getError = True
                     End If
 
@@ -2581,6 +2593,10 @@ Public Class KodiInterface
     Private Class TaskResult
 
         Public Property Name As String
+        ''' <summary>
+        ''' Why it failed, in words for the user
+        ''' </summary>
+        Public Property Reason As String
         Public Property Success As Boolean
         ''' <summary>
         ''' Sent later, because the Kodi was switched off

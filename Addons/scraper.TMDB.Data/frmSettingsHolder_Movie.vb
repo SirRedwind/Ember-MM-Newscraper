@@ -154,6 +154,31 @@ Public Class frmSettingsHolder_Movie
         RaiseEvent ModuleSettingsChanged()
     End Sub
 
+    Private Sub cbSecondLanguage_SelectedIndexChanged(sender As Object, e As EventArgs) Handles cbSecondLanguage.SelectedIndexChanged
+        RaiseEvent ModuleSettingsChanged()
+    End Sub
+    ''' <summary>
+    ''' Language code like "pt-BR", String.Empty for none
+    ''' </summary>
+    <System.ComponentModel.Browsable(False), System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)>
+    Friend Property SecondLanguage As String
+        Get
+            Return If(TryCast(cbSecondLanguage.SelectedValue, String), String.Empty)
+        End Get
+        Set(value As String)
+            cbSecondLanguage.SelectedValue = If(value, String.Empty)
+            If cbSecondLanguage.SelectedIndex < 0 Then cbSecondLanguage.SelectedIndex = 0
+        End Set
+    End Property
+
+    Private Sub FillSecondLanguages()
+        Dim languages As New List(Of KeyValuePair(Of String, String)) From {New KeyValuePair(Of String, String)(String.Empty, Master.eLang.GetString(99999, "None"))}
+        languages.AddRange(APIXML.ScraperLanguages.Languages.Select(Function(f) New KeyValuePair(Of String, String)(f.Abbreviation, f.Description)))
+        cbSecondLanguage.DisplayMember = "Value"
+        cbSecondLanguage.ValueMember = "Key"
+        cbSecondLanguage.DataSource = languages
+    End Sub
+
     Private Sub txtTMDBApiKey_TextChanged(ByVal sender As Object, ByVal e As EventArgs) Handles txtApiKey.TextChanged
         RaiseEvent ModuleSettingsChanged()
     End Sub
@@ -197,6 +222,9 @@ Public Class frmSettingsHolder_Movie
         lblEMMAPI.Text = Master.eLang.GetString(1189, "Ember Media Manager Embedded API Key")
         lblInfoBottom.Text = String.Format(Master.eLang.GetString(790, "These settings are specific to this module.{0}Please refer to the global settings for more options."), Environment.NewLine)
         lblScraperOrder.Text = Master.eLang.GetString(168, "Scrape Order")
+        lblSecondLanguage.Text = Master.eLang.GetString(99999, "If there is no plot, use:")
+        ttSecondLanguage.SetToolTip(cbSecondLanguage, Master.eLang.GetString(99999, "Only for movies without a plot in their own language from any of your scrapers. The plot is then taken from TMDB in this language."))
+        FillSecondLanguages()
     End Sub
 
 #End Region 'Methods

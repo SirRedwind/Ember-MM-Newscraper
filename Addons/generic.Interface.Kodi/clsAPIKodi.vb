@@ -980,7 +980,41 @@ Namespace Kodi
             Return Nothing
         End Function
 
+        Private Async Function FindMovies(ByVal folder As String, ByVal nameOperator As List.Filter.Operators, ByVal name As String) As Task(Of VideoLibrary.GetMoviesResponse)
+            Dim filter As New List.Filter.MoviesAnd With {.and = New List(Of Object)}
+            filter.and.Add(New List.Filter.Rule.Movies With {
+                           .field = List.Filter.Fields.Movies.path,
+                           .Operator = List.Filter.Operators.Is,
+                           .value = folder
+                           })
+            filter.and.Add(New List.Filter.Rule.Movies With {
+                           .field = List.Filter.Fields.Movies.filename,
+                           .Operator = nameOperator,
+                           .value = name
+                           })
+            Return Await _kodi.VideoLibrary.GetMovies(filter:=filter).ConfigureAwait(False)
+        End Function
+        ''' <summary>
+        ''' A movie in several files has one name in Kodi: "stack://file1 , file2". A comma that belongs to a file is doubled.
+        ''' </summary>
+        Private Function GetNameInStack(ByVal strLocalPath As String) As String
+            Return GetRemotePath(strLocalPath).Replace(",", ",,")
+        End Function
+        ''' <returns>File names without their folder, Nothing if it is not a movie in several files</returns>
+        Friend Shared Function GetStackedFiles(ByVal strKodiFile As String) As List(Of String)
+            Const prefix As String = "stack://"
+            If String.IsNullOrEmpty(strKodiFile) OrElse Not strKodiFile.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) Then Return Nothing
+            Return strKodiFile.Substring(prefix.Length).Split({" , "}, StringSplitOptions.RemoveEmptyEntries).
+                Select(Function(f) f.Replace(",,", ",").Split("/"c, "\"c).Last).ToList
+        End Function
+
+        ''' <summary>
+        ''' The files that Kodi has joined into one movie, Nothing if the last movie was not joined
+        ''' </summary>
+        Private _joinedFiles As List(Of String)
+
         Private Async Function Search_Movie(ByVal tDBElement As Database.DBElement) As Task(Of Video.Details.Movie)
+            _joinedFiles = Nothing
             If _kodi Is Nothing Then
                 logger.Error("[APIKodi] [SearchMovie] No host initialized! Abort!")
                 Return Nothing
@@ -989,32 +1023,33 @@ Namespace Kodi
             Dim kMovies As VideoLibrary.GetMoviesResponse
 
             Dim tPathAndFilename As PathAndFilename = GetPathAndFilename(tDBElement)
-            Dim strFilename As String = If(tPathAndFilename.bSpecialHandling, GetRemotePath(tPathAndFilename.strFilename), tPathAndFilename.strFilename)
             Dim strRemotePath As String = GetRemotePath(tPathAndFilename.strPath)
 
             If Not String.IsNullOrEmpty(strRemotePath) Then
                 Try
-                    Dim filter As New List.Filter.MoviesAnd With {.and = New List(Of Object)}
-                    Dim filterRule_Path As New List.Filter.Rule.Movies With {
-                        .field = List.Filter.Fields.Movies.path,
-                        .Operator = List.Filter.Operators.Is,
-                        .value = strRemotePath
-                    }
-                    filter.and.Add(filterRule_Path)
-                    Dim filterRule_Filename As New List.Filter.Rule.Movies With {
-                        .field = List.Filter.Fields.Movies.filename,
-                        .Operator = If(tPathAndFilename.bSpecialHandling, List.Filter.Operators.contains, List.Filter.Operators.Is),
-                        .value = strFilename
-                    }
-                    filter.and.Add(filterRule_Filename)
-
-                    kMovies = Await _kodi.VideoLibrary.GetMovies(filter:=filter).ConfigureAwait(False)
+                    If Not tPathAndFilename.bSpecialHandling Then
+                        kMovies = Await FindMovies(strRemotePath, List.Filter.Operators.Is, tPathAndFilename.strFilename).ConfigureAwait(False)
+                        If If(kMovies?.movies?.Count, 0) = 0 AndAlso Not FileUtils.Common.isVideoTS(tDBElement.Filename) AndAlso Not FileUtils.Common.isBDRip(tDBElement.Filename) Then
+                            Dim joined = Await FindMovies(strRemotePath, List.Filter.Operators.contains, GetNameInStack(tDBElement.Filename)).ConfigureAwait(False)
+                            If If(joined?.movies?.Count, 0) = 1 Then
+                                _joinedFiles = GetStackedFiles((Await GetFullDetailsByID_Movie(joined.movies(0).movieid).ConfigureAwait(False))?.file)
+                                If _joinedFiles IsNot Nothing Then logger.Warn(String.Format("[APIKodi] [{0}] [SearchMovie] ""{1}"" | Joined by Kodi: {2}", _currenthost.Label, tDBElement.Filename, String.Join(" | ", _joinedFiles)))
+                            End If
+                        End If
+                    ElseIf FileUtils.Common.isStacked(tDBElement.Filename) Then
+                        kMovies = Await FindMovies(strRemotePath, List.Filter.Operators.contains, GetNameInStack(tDBElement.Filename)).ConfigureAwait(False)
+                        'the only part of a movie is a normal file for Kodi
+                        If If(kMovies?.movies?.Count, 0) = 0 Then kMovies = Await FindMovies(strRemotePath, List.Filter.Operators.Is, Path.GetFileName(tDBElement.Filename)).ConfigureAwait(False)
+                    Else
+                        kMovies = Await FindMovies(strRemotePath, List.Filter.Operators.contains, GetRemotePath(tPathAndFilename.strFilename)).ConfigureAwait(False)
+                    End If
                 Catch ex As Exception
                     logger.Error(ex, New StackFrame().GetMethod().Name)
                     Return Nothing
                 End Try
             Else
                 logger.Error(String.Format("[APIKodi] [{0}] [SearchMovie] ""{1}"" | Source not mapped!", _currenthost.Label, tDBElement.Source.Path))
+                Fail(ReasonNotMapped(tDBElement))
                 Return Nothing
             End If
 
@@ -1025,6 +1060,7 @@ Namespace Kodi
                         Return kMovies.movies.Item(0)
                     ElseIf kMovies.movies.Count > 1 Then
                         logger.Warn(String.Format("[APIKodi] [{0}] [SearchMovie] ""{1}"" | MORE THAN ONE movie found in host database!", _currenthost.Label, tDBElement.Filename))
+                        Fail(ReasonDuplicate())
                         Return Nothing
                     Else
                         logger.Warn(String.Format("[APIKodi] [{0}] [SearchMovie] ""{1}"" | NOT found in host database!", _currenthost.Label, tDBElement.Filename))
@@ -1123,6 +1159,7 @@ Namespace Kodi
                 End Try
             Else
                 logger.Error(String.Format("[APIKodi] [{0}] SearchTVEpisode: ""{1}"" | Source not mapped!", _currenthost.Label, tDBElement.Source.Path))
+                Fail(ReasonNotMapped(tDBElement))
                 Return Nothing
             End If
 
@@ -1138,6 +1175,7 @@ Namespace Kodi
                             Return sEpisode(0)
                         ElseIf sEpisode.Count > 1 Then
                             logger.Warn(String.Format("[APIKodi] [{0}] SearchTVEpisode: ""{1}"" | MORE THAN ONE episode found in host database!", _currenthost.Label, tDBElement.Filename))
+                            Fail(ReasonDuplicate())
                             Return Nothing
                         Else
                             logger.Warn(String.Format("[APIKodi] [{0}] SearchTVEpisode: ""{1}"" | NOT found in host database!", _currenthost.Label, tDBElement.Filename))
@@ -1225,6 +1263,7 @@ Namespace Kodi
                 End Try
             Else
                 logger.Error(String.Format("[APIKodi] [{0}] SearchTVShow: ""{1}"" | Source not mapped!", _currenthost.Label, tDBElement.Source.Path))
+                Fail(ReasonNotMapped(tDBElement))
                 Return Nothing
             End If
 
@@ -1235,6 +1274,7 @@ Namespace Kodi
                         Return kTVShows.tvshows.Item(0)
                     ElseIf kTVShows.tvshows.Count > 1 Then
                         logger.Warn(String.Format("[APIKodi] [{0}] SearchTVShow: ""{1}"" | MORE THAN ONE tv show found in host database!", _currenthost.Label, tDBElement.ShowPath))
+                        Fail(ReasonDuplicate())
                         Return Nothing
                     Else
                         logger.Warn(String.Format("[APIKodi] [{0}] SearchTVShow: ""{1}"" | NOT found in host database!", _currenthost.Label, tDBElement.ShowPath))
@@ -1251,9 +1291,47 @@ Namespace Kodi
         End Function
 
         ''' <summary>
-        ''' Seasons and episodes of a show that could not be updated
+        ''' Seasons and episodes of a show that could not be updated, and why
         ''' </summary>
-        Friend ReadOnly Property Problems As New List(Of String)
+        Friend ReadOnly Property Problems As New List(Of KeyValuePair(Of String, String))
+        ''' <summary>
+        ''' Why the last update failed, in words for the user
+        ''' </summary>
+        Friend ReadOnly Property FailureReason As String
+            Get
+                Return If(String.IsNullOrEmpty(_failureReason), Master.eLang.GetString(99999, "Kodi did not accept the change. The log contains the details."), _failureReason)
+            End Get
+        End Property
+
+        Private _failureReason As String = String.Empty
+        ''' <summary>
+        ''' Keeps the first reason, the others are its consequences
+        ''' </summary>
+        ''' <returns>Always False</returns>
+        Private Function Fail(ByVal reason As String) As Boolean
+            If String.IsNullOrEmpty(_failureReason) Then _failureReason = reason
+            Return False
+        End Function
+
+        Private Shared Function ReasonAnswer(ByVal answer As String) As String
+            Return String.Format(Master.eLang.GetString(99999, "Kodi answered with an error: {0}"), answer)
+        End Function
+
+        Private Shared Function ReasonDuplicate() As String
+            Return Master.eLang.GetString(99999, "Kodi has this file more than once in its library, so Ember cannot tell which one to update.")
+        End Function
+
+        Private Shared Function ReasonNotMapped(ByVal tDBElement As Database.DBElement) As String
+            Return String.Format(Master.eLang.GetString(99999, "The folder ""{0}"" has no matching Kodi folder in the settings of the Kodi Interface."), If(tDBElement.Source?.Path, tDBElement.ShowPath))
+        End Function
+
+        Private Shared Function ReasonNotFound() As String
+            Return Master.eLang.GetString(99999, "Kodi searched the folder again, but this is still not in its library.")
+        End Function
+
+        Private Shared Function ReasonJoined(ByVal files As IEnumerable(Of String)) As String
+            Return String.Format(Master.eLang.GetString(99999, "Kodi has joined these files into one movie: {0}. It does that with names that differ only in the number of the part. To keep them apart, write the number as a word, for example ""Part One"" (video, NFO file and images). Then update Ember, and clean and update the library of Kodi."), String.Join(", ", files))
+        End Function
 
         Friend Shared Function HasUnreachableHosts() As Boolean
             SyncLock _unreachable
@@ -1424,6 +1502,7 @@ Namespace Kodi
         ''' at the moment the movie to update on host is identified by searching and comparing filename of movie(special handling for DVDs/Blurays), meaning there might be problems when filename is appearing more than once in movie library
         ''' </remarks>
         Public Async Function UpdateInfo_Movie(ByVal mDBElement As Database.DBElement, ByVal blnSendHostNotification As Boolean, ByVal GenericSubEvent As IProgress(Of GenericSubEventCallBackAsync), ByVal GenericMainEvent As IProgress(Of GenericEventCallBackAsync)) As Task(Of Boolean)
+            _failureReason = String.Empty
             If _kodi Is Nothing Then
                 logger.Error("[APIKodi] UpdateInfo_Movie: No host initialized! Abort!")
                 Return False
@@ -1437,6 +1516,11 @@ Namespace Kodi
                 'search Movie ID in Kodi DB
                 Dim KodiElement As Video.Details.Movie = Await GetFullDetailsByID_Movie(Await GetMediaID(mDBElement))
 
+                If KodiElement Is Nothing AndAlso _joinedFiles IsNot Nothing Then
+                    'a scan does not separate them
+                    Return Fail(ReasonJoined(_joinedFiles))
+                End If
+
                 'scan movie path
                 If KodiElement Is Nothing Then
                     logger.Trace(String.Format("[APIKodi] [{0}] UpdateMovieInfo: ""{1}"" | NOT found in database, scan directory on host...", _currenthost.Label, mDBElement.Movie.Title))
@@ -1446,6 +1530,7 @@ Namespace Kodi
                         If KodiElement IsNot Nothing Then bIsNew = True
                     Else
                         logger.Error(String.Format("[APIKodi] [{0}] UpdateMovieInfo: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.Movie.Title))
+                        Fail(ReasonNotFound())
                         Return False
                     End If
                 End If
@@ -1604,6 +1689,7 @@ Namespace Kodi
 
                     If response.Contains("error") Then
                         logger.Error(String.Format("[APIKodi] [{0}] UpdateInfo_Movie: {1}", _currenthost.Label, response))
+                        Fail(ReasonAnswer(response))
                         Return False
                     Else
                         'Remove old textures (cache)
@@ -1620,11 +1706,13 @@ Namespace Kodi
                     End If
                 Else
                     logger.Error(String.Format("[APIKodi] [{0}] UpdateInfo_Movie: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.Movie.Title))
+                    Fail(ReasonNotFound())
                     Return False
                 End If
 
             Catch ex As Exception
                 logger.Error(ex, New StackFrame().GetMethod().Name)
+                Fail(ReasonAnswer(ex.GetBaseException.Message))
                 Return False
             End Try
         End Function
@@ -1639,6 +1727,7 @@ Namespace Kodi
         ''' updates all movieset fields which are filled/set in Ember (also paths of images)
         ''' </remarks>
         Public Async Function UpdateInfo_MovieSet(ByVal mDBElement As Database.DBElement, ByVal blnSendHostNotification As Boolean) As Task(Of Boolean)
+            _failureReason = String.Empty
             If _kodi Is Nothing Then
                 logger.Error("[APIKodi] UpdateInfo_MovieSet: No host initialized! Abort!")
                 Return False
@@ -1654,6 +1743,7 @@ Namespace Kodi
 
                 If KodiElement Is Nothing Then
                     logger.Error(String.Format("[APIKodi] [{0}] UpdateInfo_MovieSet: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.MovieSet.Title))
+                    Fail(Master.eLang.GetString(99999, "Kodi has no movie set with this name."))
                     Return False
                     'what to do in this case?
                     'Await VideoLibrary_ScanPath(uMovieset).ConfigureAwait(False)
@@ -1708,6 +1798,7 @@ Namespace Kodi
 
                     If response.Contains("error") Then
                         logger.Error(String.Format("[APIKodi] [{0}] UpdateInfo_MovieSet: {1}", _currenthost.Label, response))
+                        Fail(ReasonAnswer(response))
                         Return False
                     Else
                         'Remove old textures (cache)
@@ -1723,11 +1814,13 @@ Namespace Kodi
                     End If
                 Else
                     logger.Error(String.Format("[APIKodi] [{0}] UpdateInfo_MovieSet: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.MovieSet.Title))
+                    Fail(Master.eLang.GetString(99999, "Kodi has no movie set with this name."))
                     Return False
                 End If
 
             Catch ex As Exception
                 logger.Error(ex, New StackFrame().GetMethod().Name)
+                Fail(ReasonAnswer(ex.GetBaseException.Message))
                 Return False
             End Try
         End Function
@@ -1743,6 +1836,7 @@ Namespace Kodi
         ''' at the moment episode on host is identified by searching and comparing filename of episode
         ''' </remarks>
         Public Async Function UpdateInfo_TVEpisode(ByVal mDBElement As Database.DBElement, ByVal blnSendHostNotification As Boolean, ByVal GenericSubEvent As IProgress(Of GenericSubEventCallBackAsync), ByVal GenericMainEvent As IProgress(Of GenericEventCallBackAsync)) As Task(Of Boolean)
+            _failureReason = String.Empty
             If _kodi Is Nothing Then
                 logger.Error("[APIKodi] UpdateInfo_TVEpisode: No host initialized! Abort!")
                 Return False
@@ -1765,6 +1859,7 @@ Namespace Kodi
                         If KodiElement IsNot Nothing Then bIsNew = True
                     Else
                         logger.Error(String.Format("[APIKodi] [{0}] UpdateTVEpisodeInfo: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.TVEpisode.Title))
+                        Fail(ReasonNotFound())
                         Return False
                     End If
                 End If
@@ -1865,6 +1960,7 @@ Namespace Kodi
 
                     If response.Contains("error") Then
                         logger.Error(String.Format("[APIKodi] [{0}] UpdateInfo_TVEpisode: {1}", _currenthost.Label, response))
+                        Fail(ReasonAnswer(response))
                         Return False
                     Else
                         'Remove old textures (cache)
@@ -1881,10 +1977,12 @@ Namespace Kodi
                     End If
                 Else
                     logger.Error(String.Format("[APIKodi] [{0}] UpdateInfo_TVEpisode: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.TVEpisode.Title))
+                    Fail(ReasonNotFound())
                     Return False
                 End If
             Catch ex As Exception
                 logger.Error(ex, New StackFrame().GetMethod().Name)
+                Fail(ReasonAnswer(ex.GetBaseException.Message))
                 Return False
             End Try
         End Function
@@ -1899,6 +1997,7 @@ Namespace Kodi
         ''' updates all movieset fields which are filled/set in Ember (also paths of images)
         ''' </remarks>
         Public Async Function UpdateInfo_TVSeason(ByVal mDBElement As Database.DBElement, ByVal blnSendHostNotification As Boolean, ByVal GenericSubEvent As IProgress(Of GenericSubEventCallBackAsync), ByVal GenericMainEvent As IProgress(Of GenericEventCallBackAsync)) As Task(Of Boolean)
+            _failureReason = String.Empty
             If _kodi Is Nothing Then
                 logger.Warn("[APIKodi] UpdateInfo_TVSeason: No host initialized! Abort!")
                 Return False
@@ -1930,6 +2029,7 @@ Namespace Kodi
                         If KodiElement IsNot Nothing Then bIsNew = True
                     Else
                         logger.Error(String.Format("[APIKodi] [{0}] UpdateTVSeasonInfo: ""{1}: Season {2}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.ShowPath, mDBElement.TVSeason.Season))
+                        Fail(ReasonNotFound())
                         Return False
                     End If
                 End If
@@ -1965,6 +2065,7 @@ Namespace Kodi
 
                     If response.Contains("error") Then
                         logger.Error(String.Format("[APIKodi] [{0}] UpdateInfo_TVSeason: {1}", _currenthost.Label, response))
+                        Fail(ReasonAnswer(response))
                         Return False
                     Else
                         'Remove old textures (cache)
@@ -1979,7 +2080,7 @@ Namespace Kodi
                         If mDBElement.EpisodesSpecified Then
                             For Each tEpisode As Database.DBElement In mDBElement.Episodes.Where(Function(f) f.FilenameSpecified)
                                 If tEpisode.TVShow Is Nothing Then Master.DB.Load_TVShowInfoIntoDBElement(tEpisode, mDBElement)
-                                If Not Await Task.Run(Function() UpdateInfo_TVEpisode(tEpisode, blnSendHostNotification, GenericSubEvent, GenericMainEvent)) Then Problems.Add(Describe(tEpisode))
+                                If Not Await Task.Run(Function() UpdateInfo_TVEpisode(tEpisode, blnSendHostNotification, GenericSubEvent, GenericMainEvent)) Then Problems.Add(New KeyValuePair(Of String, String)(Describe(tEpisode), FailureReason))
                             Next
                         End If
 
@@ -1989,11 +2090,13 @@ Namespace Kodi
                     End If
                 Else
                     logger.Error(String.Format("[APIKodi] [{0}] UpdateInfo_TVSeason: ""{1}: Season {2}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.ShowPath, mDBElement.TVSeason.Season))
+                    Fail(ReasonNotFound())
                     Return False
                 End If
 
             Catch ex As Exception
                 logger.Error(ex, New StackFrame().GetMethod().Name)
+                Fail(ReasonAnswer(ex.GetBaseException.Message))
                 Return False
             End Try
         End Function
@@ -2009,6 +2112,7 @@ Namespace Kodi
         ''' at the moment TVShow on host is identified by searching and comparing path of TVShow
         ''' </remarks>
         Public Async Function UpdateInfo_TVShow(ByVal mDBElement As Database.DBElement, ByVal blnSendHostNotification As Boolean, ByVal GenericSubEvent As IProgress(Of GenericSubEventCallBackAsync), ByVal GenericMainEvent As IProgress(Of GenericEventCallBackAsync)) As Task(Of Boolean)
+            _failureReason = String.Empty
             If _kodi Is Nothing Then
                 logger.Error("[APIKodi] UpdateInfo_TVShow: No host initialized! Abort!")
                 Return False
@@ -2031,6 +2135,7 @@ Namespace Kodi
                         If KodiElement IsNot Nothing Then bIsNew = True
                     Else
                         logger.Error(String.Format("[APIKodi] [{0}] UpdateTVShowInfo: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.TVShow.Title))
+                        Fail(ReasonNotFound())
                         Return False
                     End If
                 End If
@@ -2161,6 +2266,7 @@ Namespace Kodi
 
                     If response.Contains("error") Then
                         logger.Error(String.Format("[APIKodi] [{0}] UpdateInfo_TVShow: {1}", _currenthost.Label, response))
+                        Fail(ReasonAnswer(response))
                         Return False
                     Else
                         'Remove old textures (cache)
@@ -2175,7 +2281,7 @@ Namespace Kodi
                         If mDBElement.EpisodesSpecified Then
                             For Each tEpisode As Database.DBElement In mDBElement.Episodes.Where(Function(f) f.FilenameSpecified)
                                 If tEpisode.TVShow Is Nothing Then Master.DB.Load_TVShowInfoIntoDBElement(tEpisode, mDBElement)
-                                If Not Await Task.Run(Function() UpdateInfo_TVEpisode(tEpisode, blnSendHostNotification, GenericSubEvent, GenericMainEvent)) Then Problems.Add(Describe(tEpisode))
+                                If Not Await Task.Run(Function() UpdateInfo_TVEpisode(tEpisode, blnSendHostNotification, GenericSubEvent, GenericMainEvent)) Then Problems.Add(New KeyValuePair(Of String, String)(Describe(tEpisode), FailureReason))
                             Next
                         End If
 
@@ -2183,7 +2289,7 @@ Namespace Kodi
                         If mDBElement.SeasonsSpecified Then
                             For Each tSeason As Database.DBElement In mDBElement.Seasons
                                 If tSeason.TVShow Is Nothing Then Master.DB.Load_TVShowInfoIntoDBElement(tSeason, mDBElement)
-                                If Not Await Task.Run(Function() UpdateInfo_TVSeason(tSeason, blnSendHostNotification, GenericSubEvent, GenericMainEvent)) Then Problems.Add(Describe(tSeason))
+                                If Not Await Task.Run(Function() UpdateInfo_TVSeason(tSeason, blnSendHostNotification, GenericSubEvent, GenericMainEvent)) Then Problems.Add(New KeyValuePair(Of String, String)(Describe(tSeason), FailureReason))
                             Next
                         End If
 
@@ -2193,10 +2299,12 @@ Namespace Kodi
                     End If
                 Else
                     logger.Error(String.Format("[APIKodi] [{0}] UpdateInfo_TVShow: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.TVShow.Title))
+                    Fail(ReasonNotFound())
                     Return False
                 End If
             Catch ex As Exception
                 logger.Error(ex, New StackFrame().GetMethod().Name)
+                Fail(ReasonAnswer(ex.GetBaseException.Message))
                 Return False
             End Try
         End Function
@@ -2368,6 +2476,7 @@ Namespace Kodi
         ''' <remarks>
         ''' </remarks>
         Public Async Function Remove_Movie(ByVal mDBElement As Database.DBElement, ByVal blnSendHostNotification As Boolean, ByVal GenericSubEvent As IProgress(Of GenericSubEventCallBackAsync), ByVal GenericMainEvent As IProgress(Of GenericEventCallBackAsync)) As Task(Of Boolean)
+            _failureReason = String.Empty
             If _kodi Is Nothing Then
                 logger.Error("[APIKodi] [Remove_Movie]: No host initialized! Abort!")
                 Return False
@@ -2384,6 +2493,7 @@ Namespace Kodi
 
                     If response.Contains("error") Then
                         logger.Error(String.Format("[APIKodi] [{0}] [Remove_Movie]: {1}", _currenthost.Label, response))
+                        Fail(ReasonAnswer(response))
                         Return False
                     Else
                         'Send message to Kodi?
@@ -2395,11 +2505,13 @@ Namespace Kodi
                     End If
                 Else
                     logger.Error(String.Format("[APIKodi] [{0}] [Remove_Movie]: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.Movie.Title))
+                    Fail(Master.eLang.GetString(99999, "This is not in the library of Kodi."))
                     Return False
                 End If
 
             Catch ex As Exception
                 logger.Error(ex, New StackFrame().GetMethod().Name)
+                Fail(ReasonAnswer(ex.GetBaseException.Message))
                 Return False
             End Try
         End Function
@@ -2412,6 +2524,7 @@ Namespace Kodi
         ''' <remarks>
         ''' </remarks>
         Public Async Function Remove_TVEpisode(ByVal mDBElement As Database.DBElement, ByVal blnSendHostNotification As Boolean, ByVal GenericSubEvent As IProgress(Of GenericSubEventCallBackAsync), ByVal GenericMainEvent As IProgress(Of GenericEventCallBackAsync)) As Task(Of Boolean)
+            _failureReason = String.Empty
             If _kodi Is Nothing Then
                 logger.Error("[APIKodi] [Remove_TVEpisode]: No host initialized! Abort!")
                 Return False
@@ -2428,6 +2541,7 @@ Namespace Kodi
 
                     If response.Contains("error") Then
                         logger.Error(String.Format("[APIKodi] [{0}] [Remove_TVEpisode]: {1}", _currenthost.Label, response))
+                        Fail(ReasonAnswer(response))
                         Return False
                     Else
                         'Send message to Kodi?
@@ -2439,11 +2553,13 @@ Namespace Kodi
                     End If
                 Else
                     logger.Error(String.Format("[APIKodi] [{0}] [Remove_TVEpisode]: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.TVEpisode.Title))
+                    Fail(Master.eLang.GetString(99999, "This is not in the library of Kodi."))
                     Return False
                 End If
 
             Catch ex As Exception
                 logger.Error(ex, New StackFrame().GetMethod().Name)
+                Fail(ReasonAnswer(ex.GetBaseException.Message))
                 Return False
             End Try
         End Function
@@ -2456,6 +2572,7 @@ Namespace Kodi
         ''' <remarks>
         ''' </remarks>
         Public Async Function Remove_TVShow(ByVal mDBElement As Database.DBElement, ByVal blnSendHostNotification As Boolean, ByVal GenericSubEvent As IProgress(Of GenericSubEventCallBackAsync), ByVal GenericMainEvent As IProgress(Of GenericEventCallBackAsync)) As Task(Of Boolean)
+            _failureReason = String.Empty
             If _kodi Is Nothing Then
                 logger.Error("[APIKodi] [Remove_TVShow]: No host initialized! Abort!")
                 Return False
@@ -2472,6 +2589,7 @@ Namespace Kodi
 
                     If response.Contains("error") Then
                         logger.Error(String.Format("[APIKodi] [{0}] [Remove_TVShow]: {1}", _currenthost.Label, response))
+                        Fail(ReasonAnswer(response))
                         Return False
                     Else
                         'Remove old textures (cache)
@@ -2487,10 +2605,12 @@ Namespace Kodi
                     End If
                 Else
                     logger.Error(String.Format("[APIKodi] [{0}] [Remove_TVShow]: ""{1}"" | NOT found on host! Abort!", _currenthost.Label, mDBElement.TVShow.Title))
+                    Fail(Master.eLang.GetString(99999, "This is not in the library of Kodi."))
                     Return False
                 End If
             Catch ex As Exception
                 logger.Error(ex, New StackFrame().GetMethod().Name)
+                Fail(ReasonAnswer(ex.GetBaseException.Message))
                 Return False
             End Try
         End Function

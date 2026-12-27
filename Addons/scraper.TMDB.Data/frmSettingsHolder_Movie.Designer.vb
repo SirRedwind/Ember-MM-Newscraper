@@ -30,6 +30,9 @@ Partial Class frmSettingsHolder_Movie
         Me.btnUnlockAPI = New System.Windows.Forms.Button()
         Me.chkGetAdultItems = New System.Windows.Forms.CheckBox()
         Me.chkFallBackEng = New System.Windows.Forms.CheckBox()
+        Me.lblSecondLanguage = New System.Windows.Forms.Label()
+        Me.cbSecondLanguage = New System.Windows.Forms.ComboBox()
+        Me.ttSecondLanguage = New System.Windows.Forms.ToolTip()
         Me.txtApiKey = New System.Windows.Forms.TextBox()
         Me.lblEMMAPI = New System.Windows.Forms.Label()
         Me.chkSearchDeviant = New System.Windows.Forms.CheckBox()
@@ -109,11 +112,14 @@ Partial Class frmSettingsHolder_Movie
         Me.tblScraperOpts.Controls.Add(Me.txtApiKey, 1, 1)
         Me.tblScraperOpts.Controls.Add(Me.lblEMMAPI, 1, 0)
         Me.tblScraperOpts.Controls.Add(Me.chkSearchDeviant, 0, 4)
+        Me.tblScraperOpts.Controls.Add(Me.lblSecondLanguage, 0, 5)
+        Me.tblScraperOpts.Controls.Add(Me.cbSecondLanguage, 1, 5)
         Me.tblScraperOpts.Dock = System.Windows.Forms.DockStyle.Fill
         Me.tblScraperOpts.Location = New System.Drawing.Point(3, 18)
         Me.tblScraperOpts.Name = "tblScraperOpts"
-        Me.tblScraperOpts.RowCount = 6
-        Me.tblScraperOpts.RowStyles.Add(New System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 20.0!))
+        Me.tblScraperOpts.RowCount = 7
+        Me.tblScraperOpts.RowStyles.Add(New System.Windows.Forms.RowStyle())
+        Me.tblScraperOpts.RowStyles.Add(New System.Windows.Forms.RowStyle())
         Me.tblScraperOpts.RowStyles.Add(New System.Windows.Forms.RowStyle())
         Me.tblScraperOpts.RowStyles.Add(New System.Windows.Forms.RowStyle())
         Me.tblScraperOpts.RowStyles.Add(New System.Windows.Forms.RowStyle())
@@ -178,6 +184,25 @@ Partial Class frmSettingsHolder_Movie
         Me.chkFallBackEng.TabIndex = 4
         Me.chkFallBackEng.Text = "Fallback to english"
         Me.chkFallBackEng.UseVisualStyleBackColor = True
+        '
+        'lblSecondLanguage
+        '
+        Me.lblSecondLanguage.Anchor = System.Windows.Forms.AnchorStyles.Left
+        Me.lblSecondLanguage.AutoSize = True
+        Me.lblSecondLanguage.Font = New System.Drawing.Font("Segoe UI", 8.25!)
+        Me.lblSecondLanguage.Name = "lblSecondLanguage"
+        Me.lblSecondLanguage.TabIndex = 7
+        Me.lblSecondLanguage.Text = "If there is no plot, use:"
+        '
+        'cbSecondLanguage
+        '
+        Me.cbSecondLanguage.Anchor = System.Windows.Forms.AnchorStyles.Left
+        Me.cbSecondLanguage.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList
+        Me.cbSecondLanguage.Font = New System.Drawing.Font("Segoe UI", 8.25!)
+        Me.cbSecondLanguage.FormattingEnabled = True
+        Me.cbSecondLanguage.Name = "cbSecondLanguage"
+        Me.cbSecondLanguage.Size = New System.Drawing.Size(230, 21)
+        Me.cbSecondLanguage.TabIndex = 8
         '
         'txtApiKey
         '
@@ -682,6 +707,9 @@ Partial Class frmSettingsHolder_Movie
     Friend WithEvents chkCertifications As System.Windows.Forms.CheckBox
     Friend WithEvents chkTitle As System.Windows.Forms.CheckBox
     Friend WithEvents chkFallBackEng As System.Windows.Forms.CheckBox
+    Friend WithEvents lblSecondLanguage As System.Windows.Forms.Label
+    Friend WithEvents cbSecondLanguage As System.Windows.Forms.ComboBox
+    Friend WithEvents ttSecondLanguage As System.Windows.Forms.ToolTip
     Friend WithEvents chkDirectors As System.Windows.Forms.CheckBox
     Friend WithEvents pbTMDBApiKeyInfo As System.Windows.Forms.PictureBox
     Friend WithEvents chkGetAdultItems As System.Windows.Forms.CheckBox

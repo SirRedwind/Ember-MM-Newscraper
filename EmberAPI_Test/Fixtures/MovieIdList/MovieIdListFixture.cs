@@ -124,6 +124,23 @@ static class MovieIdListFixture
         Master.eSettings.MovieLockTitle = false; Master.eSettings.MovieScraperOriginalTitleAsTitle = false;
     }
 
+    static string Plot(string known, string first, string second, bool asked = true)
+    {
+        var movie = new Database.DBElement(Enums.ContentType.Movie) { Movie = new EmberAPI.MediaContainers.Movie { Plot = known }, Source = new Database.DBSource(), Filename = "x.avi", Language = "en-US" };
+        // the scraper with the second language goes first
+        var scraped = new List<EmberAPI.MediaContainers.Movie> { new EmberAPI.MediaContainers.Movie { PlotInSecondLanguage = second }, new EmberAPI.MediaContainers.Movie { Plot = first } };
+        return NFO.MergeDataScraperResults_Movie(movie, scraped, Enums.ScrapeType.SelectedSkip, new Structures.ScrapeOptions { bMainPlot = asked, bMainTitle = true }).Movie.Plot;
+    }
+
+    static void SecondLanguage()
+    {
+        Check(Plot("", "", "Segunda") == "Segunda", "an empty plot gets the second language");
+        Check(Plot("", "First", "Segunda") == "First", "the plot of any scraper in the first language wins");
+        Check(Plot("Mine", "", "Segunda") == "Mine", "an existing plot stays");
+        Check(Plot("", "", "Segunda", false) == "", "nothing happens if the plot is not scraped");
+        Check(Plot("", "", "") == "", "no second language, no plot");
+    }
+
     static void Source()
     {
         Check(!Master.DB.LoadAll_Sources_Movie().Single().UseOriginalTitle && !Master.DB.Load_Source_Movie(1).UseOriginalTitle, "it is off by default");
@@ -165,7 +182,7 @@ static class MovieIdListFixture
             Execute("INSERT INTO moviesource (idSource, strName, strPath, bRecursive, bFoldername, bSingle, strLastScan, strLanguage) VALUES (1,'m','gone',1,0,0,'','en-US');");
             var items = Library();
             Storing(items);
-            OriginalTitles();
+            OriginalTitles(); SecondLanguage();
             Windows(items);
             Source();
         }

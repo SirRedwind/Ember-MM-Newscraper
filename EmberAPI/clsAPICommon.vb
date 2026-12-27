@@ -717,6 +717,7 @@ Public Class Enums
         DatabaseNotCleaned
         EpisodesNotRecognized
         FoldersUnreachable
+        PathsTooLong
         MediaInfoWarning
         MediaInfoWarningSummary
         PreliminaryTasks

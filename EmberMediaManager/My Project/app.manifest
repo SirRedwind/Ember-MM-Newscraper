@@ -38,6 +38,13 @@
     </application>
   </compatibility>
 
+  <!-- Paths of more than 260 characters, if Windows is set to allow them -->
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
+    </windowsSettings>
+  </application>
+
   <!-- Designs für allgemeine Windows-Steuerelemente und -Dialogfelder (Windows XP und höher) aktivieren -->
   <!-- <dependency>
     <dependentAssembly>

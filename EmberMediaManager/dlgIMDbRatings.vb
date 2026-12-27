@@ -44,11 +44,20 @@ Public Class dlgIMDbRatings
     Private ReadOnly _cancellation As New CancellationTokenSource
     Private _comparison As IMDbRatingsComparison
     Private _isSaving As Boolean
+    Private _saved As List(Of IMDbRatingsComparison.Item)
 
     ''' <summary>
     ''' True if ratings have been changed and the lists have to be loaded again
     ''' </summary>
     Public Property HasChanged As Boolean
+    ''' <summary>
+    ''' The changed items, if the user wants their NFO files to be written
+    ''' </summary>
+    Public Property ItemsForNfo As List(Of IMDbRatingsComparison.Item)
+    ''' <summary>
+    ''' True if these items have to be sent to Kodi as well
+    ''' </summary>
+    Public Property WithSync As Boolean
 
     Public Sub New()
         SuspendLayout()
@@ -145,7 +154,7 @@ Public Class dlgIMDbRatings
     End Sub
 
     Private Sub ShowSummary()
-        If _comparison Is Nothing Then Return
+        If _comparison Is Nothing OrElse _saved IsNot Nothing Then Return
         Dim changes = _comparison.GetChanges(chkLocked.Checked)
         lvSummary.Items.Clear()
         For Each summary In _comparison.Summaries
@@ -170,6 +179,12 @@ Public Class dlgIMDbRatings
     End Sub
 
     Private Async Sub Save(ByVal sender As Object, ByVal e As EventArgs)
+        If _saved IsNot Nothing Then
+            ItemsForNfo = _saved
+            WithSync = chkLocked.Checked
+            Close()
+            Return
+        End If
         Dim changes = _comparison.GetChanges(chkLocked.Checked)
         _isSaving = True
         btnUpdate.Enabled = False
@@ -181,7 +196,8 @@ Public Class dlgIMDbRatings
         Try
             Await Task.Run(Sub() Master.DB.IMDbRatings_Apply(changes))
             HasChanged = True
-            lblInfo.Text = String.Format(Master.eLang.GetString(99999, "{0} IMDb ratings have been updated in Ember's database.{1}{1}The NFO files, which Kodi reads, still have the old ratings. To write the new ones, use Tools > Rewrite Movie Content or Rewrite TV Show Content > NFO only. Reloading movies or TV shows before that brings the old ratings back."),
+            _saved = changes
+            lblInfo.Text = String.Format(Master.eLang.GetString(99999, "{0} IMDb ratings have been updated in Ember's database.{1}{1}The NFO files, which Kodi reads, still have the old ratings. Do you want Ember to write the new ones? This changes the NFO files of these items in your movie and TV show folders, nothing else. You can cancel it at any time.{1}{1}If you close this window instead, the NFO files stay as they are. Reloading movies or TV shows then brings the old ratings back."),
                                          changes.Count.ToString("N0"), Environment.NewLine)
         Catch ex As Exception
             logger.Error(ex, "[IMDbRatings] The ratings could not be saved")
@@ -192,10 +208,18 @@ Public Class dlgIMDbRatings
         Finally
             _isSaving = False
             pbProgress.Visible = False
-            chkLocked.Visible = False
             lvSummary.Visible = False
-            btnUpdate.Visible = False
+            chkLocked.Visible = _saved IsNot Nothing AndAlso ModulesManager.Instance.AnySyncEnabled
+            chkLocked.Enabled = True
+            btnUpdate.Visible = _saved IsNot Nothing
+            btnUpdate.Enabled = True
             btnClose.Enabled = True
+            If _saved IsNot Nothing Then
+                btnUpdate.Text = Master.eLang.GetString(99999, "Write NFO Files")
+                chkLocked.Text = Master.eLang.GetString(99999, "Also send them to Kodi (this can take hours if there are many)")
+                chkLocked.Checked = False
+                btnClose.Focus()
+            End If
             btnClose.Text = Master.eLang.GetString(19, "Close")
         End Try
     End Sub

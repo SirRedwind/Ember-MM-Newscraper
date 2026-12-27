@@ -125,7 +125,7 @@ Friend NotInheritable Class MediaInfoProcessRunner
             End If
 
             Dim startInfo As New ProcessStartInfo With {
-                .Arguments = String.Format("--Output=JSON --ParseSpeed=0 ""{0}""", filePath),
+                .Arguments = String.Format("--Output=JSON --ParseSpeed=0 ""{0}""", LongPaths.ForTool(filePath)),
                 .CreateNoWindow = True,
                 .FileName = ExecutablePath,
                 .RedirectStandardError = True,

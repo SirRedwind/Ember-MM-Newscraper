@@ -373,6 +373,12 @@ Public Class NFO
             DBMovie.Movie.Title = DBMovie.Movie.OriginalTitle
         End If
 
+        'Plot in the second language, only if no scraper has one in the language of the movie
+        If Not DBMovie.Movie.PlotSpecified AndAlso ScrapeOptions.bMainPlot AndAlso Master.eSettings.MovieScraperPlot Then
+            Dim second = ScrapedList.FirstOrDefault(Function(f) Not String.IsNullOrEmpty(f.PlotInSecondLanguage))
+            If second IsNot Nothing Then DBMovie.Movie.Plot = If(Master.eSettings.MovieScraperCleanPlotOutline, StringUtils.RemoveBrackets(second.PlotInSecondLanguage), second.PlotInSecondLanguage)
+        End If
+
         'Plot for Outline
         If ((Not DBMovie.Movie.OutlineSpecified OrElse Not Master.eSettings.MovieLockOutline) AndAlso Master.eSettings.MovieScraperPlotForOutline AndAlso Not Master.eSettings.MovieScraperPlotForOutlineIfEmpty) OrElse
             (Not DBMovie.Movie.OutlineSpecified AndAlso Master.eSettings.MovieScraperPlotForOutline AndAlso Master.eSettings.MovieScraperPlotForOutlineIfEmpty) Then

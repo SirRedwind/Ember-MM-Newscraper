@@ -69,6 +69,7 @@ The current release line is **1.17.1 x64 and x86 / .NET Framework 4.8**. The [de
 
 ## Open issues
 
+- The TMDB ID of an actor is stored in the database, but not read again for movies, and an item without the ID clears it (`Add_Actor`). An NFO that is written from the database, for example by *Rewrite Movie Content*, therefore loses the `tmdbid` of the actors. The ratings update of 1.18.0 changes only the ratings and keeps them.
 - IMDb can return an empty HTTP 202 AWS WAF challenge. Ember reports terminal retrieval failures and continues when another provider is enabled. Successful live IMDb extraction and production IMDb TV workflows remain unverified, including the earlier KISStory and Get Smart S01E08/S01E09 cases.
 - Artwork download errors, including TVDB actor-image HTTP 403, remain open. NAS permissions were corrected in production. Standalone movie primary artwork writes were accepted in production at checkpoint 53. Failed destinations, existing-file preservation and database reference consistency remain fixture-tested. Primary TV artwork and ordinary movie primary artwork were subsequently protected. Review auxiliary movie artwork and movie-set artwork next.
 - Review the remaining build warnings and dormant Kodi listener concerns in focused changes. x64 is the primary acceptance platform. Keep x86 supported and validate shared changes on both architectures.

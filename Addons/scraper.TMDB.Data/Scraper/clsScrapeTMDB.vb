@@ -561,11 +561,13 @@ Public Class Scraper
         Dim englishClient As TMDbLib.Client.TMDbClient
         Dim apiKey As String
         Dim englishFallback As Boolean
+        Dim secondLanguage As String
         SyncLock _initializationLock
             client = _client
             englishClient = _clientE
             apiKey = _addonSettings.APIKey
             englishFallback = _addonSettings.FallBackEng
+            secondLanguage = _addonSettings.SecondLanguage
         End SyncLock
         Dim language = If(requestLanguage, client.DefaultLanguage)
         Dim useEnglish = englishFallback AndAlso Not String.Equals(language, "en-US", StringComparison.OrdinalIgnoreCase)
@@ -709,6 +711,9 @@ Public Class Scraper
             ElseIf fallback.Value IsNot Nothing AndAlso fallback.Value.Overview IsNot Nothing AndAlso Not String.IsNullOrEmpty(fallback.Value.Overview) Then
                 nMovie.Plot = fallback.Value.Overview
                 If fieldLanguages IsNot Nothing Then fieldLanguages("Plot") = ReturnedLanguage(fallback.Value, nMovie.Plot, Function(d) d.Overview)
+            ElseIf Not String.IsNullOrEmpty(secondLanguage) Then
+                Dim translated = ResolveRequest(Function(token) client.GetMovieAsync(result.Id, language, requestCountry, TMDbLib.Objects.Movies.MovieMethods.Translations, token), "GetMovie (translations)")
+                nMovie.PlotInSecondLanguage = PickOverview(translated?.Translations?.Translations, language, secondLanguage)
             End If
         End If
 
@@ -837,6 +842,22 @@ Public Class Scraper
     Private Shared Function GetOriginalLanguage(value As String) As String
         If String.IsNullOrWhiteSpace(value) OrElse value = "xx" Then Return String.Empty
         Return If(value = "cn", "zh", value)
+    End Function
+
+    ''' <summary>
+    ''' Finds a description if there is none in the language of the movie: first in the same language of another country, then in the second language
+    ''' </summary>
+    Friend Shared Function PickOverview(translations As IEnumerable(Of TMDbLib.Objects.General.Translation), language As String, secondLanguage As String) As String
+        If translations Is Nothing Then Return String.Empty
+        Dim available = translations.Where(Function(f) Not String.IsNullOrWhiteSpace(f?.Data?.Overview)).ToList
+        For Each wanted In {language, secondLanguage}
+            If String.IsNullOrEmpty(wanted) Then Continue For
+            Dim code = wanted.Split("-"c)(0)
+            Dim matches = available.Where(Function(f) String.Equals(f.Iso_639_1, code, StringComparison.OrdinalIgnoreCase)).ToList
+            Dim best = If(matches.FirstOrDefault(Function(f) String.Equals(String.Concat(f.Iso_639_1, "-", f.Iso_3166_1), wanted, StringComparison.OrdinalIgnoreCase)), matches.FirstOrDefault)
+            If best IsNot Nothing Then Return best.Data.Overview.Trim
+        Next
+        Return String.Empty
     End Function
 
     Private Shared Function ReturnedLanguage(movie As TMDbLib.Objects.Movies.Movie, value As String,

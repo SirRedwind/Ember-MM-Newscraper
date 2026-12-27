@@ -39,6 +39,7 @@ Public Class Scanner
     Private ReadOnly _unreachablePaths As New List(Of String)
     Private _cleaningProblem As String = String.Empty
     Private ReadOnly _unrecognizedEpisodes As New List(Of String)
+    Private ReadOnly _tooLongPaths As New List(Of String)
 
 #End Region 'Fields
 
@@ -597,6 +598,7 @@ Public Class Scanner
     ''' <returns>True if directory is valid, false if not.</returns>
     Public Function IsValidDir(ByVal dInfo As DirectoryInfo, ByVal bIsTV As Boolean) As Boolean
         Try
+            If IsTooLong(dInfo.FullName, True) Then Return False
             For Each s As String In Master.DB.GetAll_ExcludedDirectories
                 If dInfo.FullName.ToLower = s.ToLower Then
                     logger.Info(String.Format("[Sanner] [IsValidDir] [ExcludeDirs] Path ""{0}"" has been skipped (path is in ""exclude directory"" list)", dInfo.FullName, s))
@@ -1329,6 +1331,7 @@ Public Class Scanner
             Catch ex As Exception
                 logger.Error(ex, New StackFrame().GetMethod().Name)
             End Try
+            lFi.RemoveAll(Function(f) IsTooLong(f.FullName, False))
 
             If lFi.Count > 0 Then
 
@@ -1443,7 +1446,7 @@ Public Class Scanner
     Private Sub ScanForFiles_TV(ByRef tShow As Database.DBElement, ByVal sPath As String, knownPaths As HashSet(Of String))
         Dim di As New DirectoryInfo(sPath)
 
-        For Each lFile As FileInfo In di.GetFiles.OrderBy(Function(s) s.Name)
+        For Each lFile As FileInfo In di.GetFiles.Where(Function(f) Not IsTooLong(f.FullName, False)).OrderBy(Function(s) s.Name)
             Try
                 If Not knownPaths.Contains(lFile.FullName.ToLower) AndAlso Master.eSettings.FileSystemValidExts.Contains(lFile.Extension.ToLower) AndAlso
                     Not Regex.IsMatch(lFile.Name, AdvancedSettings.GetSetting("NotValidFileContains", "[^\w\s]\s?trailer|[^\w\s]\s?sample"), RegexOptions.IgnoreCase) AndAlso
@@ -1533,6 +1536,17 @@ Public Class Scanner
         Return newFiles.GroupBy(Function(f) Path.GetDirectoryName(f), StringComparer.OrdinalIgnoreCase).Select(Function(g) String.Format("{0} ({1})", g.Key, g.Count)).ToList
     End Function
 
+    ''' <summary>
+    ''' Windows does not open a path that is too long. Folders and videos are remembered and shown to the user after the scan.
+    ''' </summary>
+    Private Function IsTooLong(ByVal path As String, ByVal isFolder As Boolean) As Boolean
+        If Not LongPaths.IsBlocked(path, isFolder) Then Return False
+        If (isFolder OrElse Master.eSettings.FileSystemValidExts.Contains(IO.Path.GetExtension(path).ToLower)) AndAlso Not _tooLongPaths.Contains(path, StringComparer.OrdinalIgnoreCase) Then
+            logger.Warn(String.Format("[Scanner] The path is too long for Windows: {0}", path))
+            _tooLongPaths.Add(path)
+        End If
+        Return True
+    End Function
     ''' <summary>
     ''' Remember a path that could not be read, it is shown to the user after the scan
     ''' </summary>
@@ -1685,6 +1699,7 @@ Public Class Scanner
         _unreachablePaths.Clear()
         _cleaningProblem = String.Empty
         _unrecognizedEpisodes.Clear()
+        _tooLongPaths.Clear()
         bwPrelim = New System.ComponentModel.BackgroundWorker With {
             .WorkerReportsProgress = True,
             .WorkerSupportsCancellation = True
@@ -1998,6 +2013,9 @@ Public Class Scanner
             End If
             If _unreachablePaths.Count > 0 Then
                 RaiseEvent ProgressUpdate(New ProgressValue With {.EventType = Enums.ScannerEventType.FoldersUnreachable, .Message = String.Join(Environment.NewLine, _unreachablePaths)})
+            End If
+            If _tooLongPaths.Count > 0 Then
+                RaiseEvent ProgressUpdate(New ProgressValue With {.EventType = Enums.ScannerEventType.PathsTooLong, .Message = String.Join(Environment.NewLine, _tooLongPaths)})
             End If
             _mediaInfoOperationContext = Nothing
         End Try

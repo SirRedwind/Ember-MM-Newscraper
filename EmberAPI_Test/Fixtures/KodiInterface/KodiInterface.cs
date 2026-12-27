@@ -48,6 +48,7 @@ static class KodiInterface
         public readonly Dictionary<string, string[]> Folders = new Dictionary<string, string[]>();
         public JObject MovieArt = new JObject();
         public JObject ShowArt = new JObject();
+        public string StoredFile; // the only movie in the library, with the path that Kodi uses
         public bool Scanning, Empty, Stale; // Empty: a library without movies, Stale: only the answer about videos is old
         public int FailingEpisode, Delay, ClosesAfter = -1; // number of answers until this Kodi is closed
 
@@ -84,7 +85,7 @@ static class KodiInterface
 
         JToken Answer(string method, JObject p)
         {
-            var movie = new JObject { ["movieid"] = 1, ["title"] = "Film", ["playcount"] = 1, ["lastplayed"] = "2026-11-01 20:00:00", ["userrating"] = 8, ["art"] = MovieArt, ["uniqueid"] = new JObject { ["tmdb"] = "1", ["old"] = "x" } };
+            var movie = new JObject { ["movieid"] = 1, ["title"] = "Film", ["file"] = StoredFile, ["playcount"] = 1, ["lastplayed"] = "2026-11-01 20:00:00", ["userrating"] = 8, ["art"] = MovieArt, ["uniqueid"] = new JObject { ["tmdb"] = "1", ["old"] = "x" } };
             var show = new JObject { ["tvshowid"] = 2, ["title"] = "Show", ["art"] = ShowArt, ["uniqueid"] = new JObject() };
             var episode = new JObject { ["episodeid"] = 3, ["title"] = "Episode", ["episode"] = 1, ["season"] = 1, ["playcount"] = 1, ["lastplayed"] = "2026-11-02 20:00:00", ["art"] = new JObject { ["thumb"] = "image://video@x/" } };
             var set = new JObject { ["setid"] = 4, ["title"] = "Set", ["art"] = new JObject { ["fanart"] = "image://http%3a%2f%2fexample.invalid%2ff.jpg/" } };
@@ -92,7 +93,15 @@ static class KodiInterface
             {
                 case "JSONRPC.Ping": return "pong";
                 case "JSONRPC.Version": return new JObject { ["version"] = new JObject { ["major"] = 13, ["minor"] = 2000, ["patch"] = 0 } };
-                case "VideoLibrary.GetMovies": return new JObject { ["movies"] = Empty ? new JArray() : new JArray(movie) };
+                case "VideoLibrary.GetMovies":
+                    if (StoredFile != null)
+                    {
+                        // like Kodi: the whole name of the entry, or a part of it
+                        var rule = p["filter"]["and"][1]; string wanted = (string)rule["value"], stored = StoredFile.StartsWith("stack://") ? StoredFile : StoredFile.Split('/').Last();
+                        bool match = (string)rule["operator"] == "contains" ? stored.IndexOf(wanted, StringComparison.OrdinalIgnoreCase) >= 0 : string.Equals(stored, wanted, StringComparison.OrdinalIgnoreCase);
+                        return new JObject { ["movies"] = match ? new JArray(movie) : new JArray() };
+                    }
+                    return new JObject { ["movies"] = Empty ? new JArray() : new JArray(movie) };
                 case "VideoLibrary.GetMovieDetails": return new JObject { ["moviedetails"] = movie };
                 case "VideoLibrary.GetTVShows": return new JObject { ["tvshows"] = new JArray(show) };
                 case "VideoLibrary.GetTVShowDetails": return new JObject { ["tvshowdetails"] = show };
@@ -228,6 +237,44 @@ static class KodiInterface
         Check(art.Count == 1 && (string)art["poster"] == "/storage/Movies/MovieSets/Set/poster.jpg", "movie set images: " + art);
     }
 
+    // Kodi joins "CD1" and "CD2", but also "Part 1" and "Part 2" of different movies
+    static void Stacks(FakeKodi kodi, object host)
+    {
+        const string folder = "/storage/Movies/Action/";
+        string reason = null;
+        Func<string, bool> update = name =>
+        {
+            kodi.Clear();
+            var movie = Movie(); movie.Filename = Touch(root + @"\Movies\Action\" + name);
+            var api = Api(host);
+            bool done = Task.Run(() => (Task<bool>)tApi.GetMethod("UpdateInfo_Movie").Invoke(api, new object[] { movie, false, null, null })).Result;
+            reason = (string)tApi.GetProperty("FailureReason", Any).GetValue(api);
+            return done;
+        };
+        kodi.StoredFile = "stack://" + folder + "Girl,, Interrupted - CD01.avi , " + folder + "Girl,, Interrupted - CD02.avi";
+        Check(update("Girl, Interrupted - CD01.avi"), "a movie in two files with a comma in its name: " + reason);
+        kodi.StoredFile = "stack://" + folder + "Film - CD01.avi , " + folder + "Film - CD02.avi";
+        Check(update("Film - CD01.avi"), "a movie in two files: " + reason);
+        kodi.StoredFile = folder + "Lonely CD1.avi";
+        Check(update("Lonely CD1.avi"), "the only part of a movie: " + reason);
+        kodi.StoredFile = folder + "One, Two.mkv";
+        Check(update("One, Two.mkv"), "a comma in the name of one file: " + reason);
+        kodi.StoredFile = "stack://" + folder + "Bat,, Man Part 1.mkv , " + folder + "Bat,, Man Part 2.mkv";
+        foreach (string name in new[] { "Bat, Man Part 1.mkv", "Bat, Man Part 2.mkv" })
+        {
+            Check(!update(name) && kodi.Count("SetMovieDetails") == 0, "a joined movie does not get the details of one part");
+            Check(kodi.Count("VideoLibrary.Scan") == 0, "Kodi does not search for it, that would change nothing");
+            Check(reason.Contains("one movie: Bat, Man Part 1.mkv, Bat, Man Part 2.mkv.") && reason.Contains("Part One"), "the reason names the files and the way out: " + reason);
+        }
+        Check(!update("Another Part 3.mkv") && reason.Contains("not in its library") && kodi.Count("VideoLibrary.Scan") == 1, "a movie that Kodi does not have: " + reason);
+        kodi.StoredFile = null;
+        var elsewhere = Movie(); elsewhere.Filename = Touch(root + @"\Elsewhere\Film.mkv"); elsewhere.Source.Path = root + @"\Elsewhere";
+        var other = Api(host);
+        Check(!Task.Run(() => (Task<bool>)tApi.GetMethod("UpdateInfo_Movie").Invoke(other, new object[] { elsewhere, false, null, null })).Result, "a folder without a Kodi folder");
+        reason = (string)tApi.GetProperty("FailureReason", Any).GetValue(other);
+        Check(reason.Contains(@"\Elsewhere") && reason.Contains("settings of the Kodi Interface"), "it is named: " + reason);
+    }
+
     // a Kodi that reported a running scan forever stopped all updates (found in 1.17.0)
     static void EndlessScan(FakeKodi kodi, object host)
     {
@@ -361,8 +408,15 @@ static class KodiInterface
             Check(failures != null && failures.Visible, "a failure opens a window");
             var list = failures.Controls.OfType<ListView>().Single();
             Check(list.Items.Count == 1 && list.Items[0].SubItems[1].Text == "Show S01E03 Episode 3" && list.Items[0].Text == "One", "it names the episode: " + string.Join("; ", list.Items.Cast<ListViewItem>().Select(i => i.Text + " " + i.SubItems[1].Text)));
+            Check(list.Items[0].SubItems[2].Text.StartsWith("Kodi ") && failures.Controls.OfType<TextBox>().Single().Text == list.Items[0].SubItems[2].Text, "and the reason: " + list.Items[0].SubItems[2].Text);
+            var unscraped = Movie(); unscraped.NfoPath = ""; unscraped.Movie.Title = "Never scraped";
+            tModule.GetMethod("RunGeneric").Invoke(instance, new object[] { Enums.ModuleEventType.Sync_Movie, null, null, unscraped }); pump(100);
+            var row = list.Items.Cast<ListViewItem>().SingleOrDefault(i => i.SubItems[1].Text == "Never scraped");
+            Check(row != null && row.SubItems[2].Text.Contains("Scrape it in Ember first"), "a movie that was never scraped says so");
+            if (shot) { kodi.StoredFile = "stack:///storage/Movies/Action/Batman Knightfall Part 1.mkv , /storage/Movies/Action/Batman Knightfall Part 2.mkv"; var joined = Movie(); joined.Filename = Touch(root + @"\Movies\Action\Batman Knightfall Part 2.mkv"); joined.Movie.Title = "Batman: Knightfall Part 2"; tModule.GetMethod("RunGeneric").Invoke(instance, new object[] { Enums.ModuleEventType.Sync_Movie, null, null, joined }); pump(100); kodi.StoredFile = null; list.Items[0].Selected = false; list.Items[2].Selected = true; pump(50); }
             Check(!messages.Any(m => m.Contains("failed")), "no second message about the failure: " + string.Join("; ", messages));
             if (shot) using (var picture = new Bitmap(failures.Width, failures.Height)) { failures.DrawToBitmap(picture, new Rectangle(Point.Empty, picture.Size)); picture.Save("dlgFailures.png"); }
+            foreach (ListViewItem extra in list.Items.Cast<ListViewItem>().Where(i => !i.SubItems[1].Text.StartsWith("Show")).ToList()) extra.Remove();
             Master.DB.Save_TVShow(ref show, false, true, true, true);
             pump(100);
             Check(window() == failures && list.Items.Count == 1, "the same failure is listed once: " + list.Items.Count);
@@ -591,7 +645,7 @@ static class KodiInterface
         Step("Paths"); Paths();
         Step("Artwork"); Artwork();
         Step("Updates"); Updates(first, firstHost);
-        Step("EndlessScan"); EndlessScan(first, firstHost);
+        Step("EndlessScan"); Stacks(first, firstHost); EndlessScan(first, firstHost);
         Step("TwoKodis"); TwoKodis(first, second, firstHost, secondHost);
         Step("Messages"); Messages(first, firstHost, args.Contains("--shot"));
         Step("CatchUp"); CatchUp(first, second, firstHost, secondHost);

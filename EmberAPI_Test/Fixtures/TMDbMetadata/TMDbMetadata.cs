@@ -1161,6 +1161,29 @@ static class TMDbMetadata
             Check("movie remains usable without collection details", movie.Title, "Localized");
             Check("base movie retains collection ID", movie.UniqueIDs.TMDbCollectionId, 90);
 
+            // a movie without a plot in its own language
+            string translations = null;
+            server.ArtworkBody = path => !path.Contains("/movie/43?") ? null : "{\"id\":43,\"title\":\"No plot\"" + (path.Contains("translations") ? ",\"translations\":{\"translations\":[" + translations + "]}" : "") + "}";
+            Func<string, string, string, string> text = (language, country, value) => "{\"iso_639_1\":\"" + language + "\",\"iso_3166_1\":\"" + country + "\",\"data\":{\"overview\":\"" + value + "\"}}";
+            Func<string, string, EmberAPI.MediaContainers.Movie> plot = (language, second) =>
+            {
+                scraper.CreateAPI(new TMDB_Data.SpecialSettings { APIKey = "fixture", SecondLanguage = second }).GetAwaiter().GetResult();
+                scraper.DefaultLanguage = language; server.Clear();
+                return scraper.GetInfo_Movie("43", new Structures.ScrapeOptions { bMainPlot = true }, false);
+            };
+            translations = text("es", "MX", "Mexico") + "," + text("es", "ES", "Espana") + "," + text("en", "US", "") + "," + text("fr", "FR", "France");
+            Check("no second language, no extra request", plot("en-US", "").PlotInSecondLanguage + server.Targets.Count, "1");
+            var noPlot = plot("en-US", "es-ES");
+            Check("plot in the second language", noPlot.PlotInSecondLanguage, "Espana");
+            Check("it is kept apart from the plot in the first language", noPlot.Plot, "");
+            Check("one more request", server.Targets.Count, 2);
+            Check("another country of the second language", plot("en-US", "es-AR").PlotInSecondLanguage, "Mexico");
+            Check("a language without a plot", plot("en-US", "pt-BR").PlotInSecondLanguage, "");
+            translations += "," + text("pt", "PT", "Portugal");
+            Check("the same language of another country goes first", plot("pt-BR", "es-ES").PlotInSecondLanguage, "Portugal");
+            server.ArtworkBody = null;
+            scraper.CreateAPI(Settings()).GetAwaiter().GetResult();
+
             scraper.DefaultLanguage = "en-US";
             server.Clear();
             var tvOptions = new Structures.ScrapeOptions { bEpisodePlot = true, bEpisodeTitle = true, bSeasonTitle = true };

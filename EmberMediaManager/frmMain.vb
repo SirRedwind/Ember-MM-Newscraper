@@ -4356,7 +4356,12 @@ Public Class frmMain
         End If
         Using dlg As New dlgIMDbRatings
             dlg.ShowDialog(Me)
-            If dlg.HasChanged Then DataGridView_FillList_Main(True, False, True)
+            If dlg.ItemsForNfo IsNot Nothing Then
+                RewriteContent_Prepare(dlg.ItemsForNfo.Count)
+                bwRewriteContent.RunWorkerAsync(New Arguments With {.Ratings = dlg.ItemsForNfo, .Trigger = dlg.WithSync})
+            ElseIf dlg.HasChanged Then
+                DataGridView_FillList_Main(True, False, True)
+            End If
         End Using
     End Sub
 
@@ -15084,6 +15089,31 @@ Public Class frmMain
         Dim offline As New List(Of String)
         e.Result = offline
 
+        If Args.Ratings IsNot Nothing Then
+            Dim result As New RatingsNfoResult With {.Total = Args.Ratings.Count}
+            e.Result = result
+            Dim name = String.Empty
+            For Each item In Args.Ratings
+                If bwRewriteContent.CancellationPending Then Return
+                bwRewriteContent.ReportProgress(result.Checked, name)
+                Try
+                    Select Case RatingsNfo.Write(item, Args.Trigger, name)
+                        Case RatingsNfo.Result.Written
+                            result.Written += 1
+                        Case RatingsNfo.Result.NoNfo
+                            result.NoNfo += 1
+                        Case Else
+                            result.Failed.Add(name)
+                    End Select
+                Catch ex As Exception
+                    logger.Error(ex, String.Format("[IMDbRatings] The NFO of {0} {1} could not be written", item.ContentType, item.ID))
+                    result.Failed.Add(name)
+                End Try
+                result.Checked += 1
+            Next
+            Return
+        End If
+
         Select Case Args.ContentType
             Case Enums.ContentType.Movie
                 For Each sRow As DataRow In dtMovies.Rows
@@ -15161,6 +15191,8 @@ Public Class frmMain
 
         Dim episodeNfos = If(e.Error Is Nothing, TryCast(e.Result, EpisodeNfoResult), Nothing)
         If episodeNfos IsNot Nothing Then RewriteContent_ShowEpisodeNfoResult(episodeNfos)
+        Dim ratings = If(e.Error Is Nothing, TryCast(e.Result, RatingsNfoResult), Nothing)
+        If ratings IsNot Nothing Then RewriteContent_ShowRatingsResult(ratings)
 
         If e.Error IsNot Nothing Then
             logger.Error(e.Error, "RewriteContent")
@@ -15192,6 +15224,35 @@ Public Class frmMain
                                       Master.eLang.GetString(99999, "Check that the drive is connected, then run this again. Details are in the log.")),
                         mnuMainToolsRewriteContentTVShowEpisodeNFOs.Text, MessageBoxButtons.OK, MessageBoxIcon.Warning)
     End Sub
+
+    Private Sub RewriteContent_ShowRatingsResult(ByVal result As RatingsNfoResult)
+        Dim summary = String.Format(Master.eLang.GetString(99999, "The new ratings are in the NFO files of {0} items."), result.Written.ToString("N0"))
+        If result.NoNfo > 0 Then summary = String.Concat(summary, " ", String.Format(Master.eLang.GetString(99999, "{0} have no NFO file."), result.NoNfo.ToString("N0")))
+        logger.Info(String.Format("[IMDbRatings] {0} {1} of {2} checked. Failed: {3}", summary, result.Checked, result.Total, String.Join(" | ", result.Failed)))
+        SetStatus(summary)
+        If result.Failed.Count = 0 AndAlso result.Checked = result.Total Then Return
+
+        Dim message = summary
+        If result.Checked < result.Total Then
+            message = String.Concat(message, Environment.NewLine, Environment.NewLine,
+                                    String.Format(Master.eLang.GetString(99999, "You canceled it, so {0} NFO files may still have the old ratings."), (result.Total - result.Checked).ToString("N0")))
+        End If
+        If result.Failed.Count > 0 Then
+            message = String.Concat(message, Environment.NewLine, Environment.NewLine,
+                                    Master.eLang.GetString(99999, "These could not be reached, or their NFO file could not be written:"), Environment.NewLine, JoinForMessage(result.Failed))
+        End If
+        MessageBox.Show(String.Concat(message, Environment.NewLine, Environment.NewLine,
+                                      Master.eLang.GetString(99999, "To write the rest later, use Tools > Rewrite Movie Content > NFO only and Tools > Rewrite TV Show Content > NFO only.")),
+                        Master.eLang.GetString(99999, "Update IMDb Ratings"), MessageBoxButtons.OK, MessageBoxIcon.Warning)
+    End Sub
+
+    Private NotInheritable Class RatingsNfoResult
+        Public Property Total As Integer
+        Public Property Checked As Integer
+        Public Property Written As Integer
+        Public Property NoNfo As Integer
+        Public ReadOnly Property Failed As New List(Of String)
+    End Class
 
     Private NotInheritable Class EpisodeNfoResult
         Public Property Total As Integer
@@ -15310,6 +15371,13 @@ Public Class frmMain
                     MessageBox.Show(String.Concat(Master.eLang.GetString(99999, "These folders could not be read. Nothing from them has been changed or removed in Ember."), Environment.NewLine, Environment.NewLine,
                                                   eProgressValue.Message, Environment.NewLine, Environment.NewLine,
                                                   Master.eLang.GetString(99999, "Check that the drive or network computer is on, then update the library again.")),
+                                    Master.eLang.GetString(99999, "Library Update Incomplete"), MessageBoxButtons.OK, MessageBoxIcon.Warning)
+                End If
+            Case Enums.ScannerEventType.PathsTooLong
+                If Not Master.isCL Then
+                    MessageBox.Show(String.Concat(Master.eLang.GetString(99999, "These were not added, because their folder and file names together are longer than Windows allows (about 260 characters):"), Environment.NewLine, Environment.NewLine,
+                                                  JoinForMessage(eProgressValue.Message.Split({Environment.NewLine}, StringSplitOptions.None).ToList), Environment.NewLine, Environment.NewLine,
+                                                  Master.eLang.GetString(99999, "Use shorter names, or turn on the Windows setting ""Enable Win32 long paths"" and start Ember again. Then update the library again.")),
                                     Master.eLang.GetString(99999, "Library Update Incomplete"), MessageBoxButtons.OK, MessageBoxIcon.Warning)
                 End If
             Case Enums.ScannerEventType.MediaInfoWarning
@@ -20376,6 +20444,7 @@ Public Class frmMain
 
         Dim ContentType As Enums.ContentType
         Dim ArtworkOnly As Boolean
+        Dim Ratings As List(Of IMDbRatingsComparison.Item)
         Dim ID As Long
         Dim IsTV As Boolean
         Dim DBElement As Database.DBElement

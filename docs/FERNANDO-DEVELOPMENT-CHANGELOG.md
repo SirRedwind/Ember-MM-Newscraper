@@ -4,6 +4,17 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Kodi file names, clearer messages, second language, long paths, ratings in NFO files (1.18.0, in development, not released)
+
+- Kodi: a movie with a comma in its file name was never found. Kodi doubles commas inside a `stack://` path; the search now does the same there and compares plain names exactly.
+- Kodi joins files like `Film Part 1` and `Film Part 2` to one movie by default. Ember tried to update each of them and failed without a reason. It now recognizes the joined entry, names the files and explains that names like `Part One` keep them apart. Ember does not change any setting of Kodi.
+- The list of failed updates has a reason for every entry, shows it completely for the selected one, and can be copied.
+- TMDB scraper for movies: new option *If there is no plot, use* with a second language. One more request is sent, only for a movie without a plot. The second language is used only if no scraper has a plot in the first one.
+- Paths of more than 260 characters: Ember is marked `longPathAware`, so .NET 4.8 and Windows accept them if the Windows setting *Enable Win32 long paths* is on. MediaInfo gets them with the prefix `\\?\`; the bundled FFmpeg accepts them as they are. If Windows does not allow long paths, videos and folders that are too long are listed after the library update instead of being skipped silently.
+- *Update IMDb Ratings* offers to write the new ratings to the NFO files of the changed items. Closing the window leaves the files alone. Only the elements `ratings`, `rating` and `votes` are replaced in the existing text, and ratings of other websites that only the file has are kept; the result is parsed and refused if anything else is different. Missing NFO files are not created. Read-only, damaged and unreachable files are listed at the end. Kodi gets the items only if a second box is ticked.
+- The button *Use my own API key* in the TMDB settings was cut off.
+- Tests: KodiInterface (151 checks), MovieIdList (42), TMDbMetadata (64), LibraryScan (45), IMDbRatings (83); the ratings update in a private copy on a hidden desktop, with reachable and unreachable files.
+
 ## No surprise reload, no endless wait for Kodi (1.17.1, 2026-12-26, test build)
 
 - Any change of a source in the settings loaded all movies or TV shows again. That replaced new IMDb ratings with the old ones of the NFO files and sent the whole library to Kodi. Now only options that matter for existing entries do this: default language, folder name and year for movies, default language for TV shows.

@@ -199,10 +199,110 @@ static class IMDbRatingsFixture
         Check(Ratings("movie", 4) == "imdb:8:2147483647:1" && Text("SELECT CAST(Lock AS integer) FROM movie WHERE idMovie=4;") == "1", "on request a locked movie gets it and stays locked");
     }
 
+    static IMDbRatingsComparison.Item Changed(Enums.ContentType type, long id) { return new IMDbRatingsComparison.Item { ContentType = type, ID = id }; }
+
+    static void NfoFiles()
+    {
+        string folder = Directory.CreateDirectory("films").FullName, video = Path.Combine(folder, "Film.mkv"), nfo = Path.Combine(folder, "Film.nfo"), name = null;
+        File.WriteAllText(video, "video");
+        var element = new Database.DBElement(Enums.ContentType.Movie) { Filename = video, IsSingle = false, Movie = new EmberAPI.MediaContainers.Movie { Title = "Film" }, Source = Master.DB.Load_Source_Movie(1) };
+        element.Movie.UniqueIDs.IMDbId = "tt0000001";
+        element = Master.DB.Save_Movie(element, false, true, false, false, false);
+        Check(File.Exists(nfo) && !File.ReadAllText(nfo).Contains("7.9"), "an NFO without the rating");
+        Master.DB.IMDbRatings_Apply(new[] { new IMDbRatingsComparison.Item { ContentType = Enums.ContentType.Movie, ID = element.ID, IsNew = true, Value = 7.9, Votes = 11897 } });
+        const string own = "<actor>\r\n    <name>A &amp; B</name>\r\n    <rating>not mine</rating>\r\n    <tmdbid>87335</tmdbid>\r\n  </actor>\r\n  <!-- votes --><shelf>Attic</shelf>";
+        File.WriteAllText(nfo, File.ReadAllText(nfo).Replace("</movie>", own + "</movie>") + "\r\nhttps://www.themoviedb.org/movie/1");
+        string start = File.ReadAllText(nfo);
+        string other = Path.Combine(folder, "Film-poster.jpg"); File.WriteAllText(other, "poster");
+        string database = Text("SELECT * FROM movie;");
+        Check(RatingsNfo.Write(Changed(Enums.ContentType.Movie, element.ID), false, ref name) == RatingsNfo.Result.Written && name == "Film", "the NFO is written");
+        string text = File.ReadAllText(nfo);
+        Check(text.Contains("7.9") && text.Contains("11897") && text.Contains("<title>Film</title>") && text.Contains(own) && text.EndsWith("movie/1"), "it has the new rating and keeps the rest: " + text);
+        Check(database == Text("SELECT * FROM movie;") && Directory.GetFiles(folder).Length == 3 && File.ReadAllText(other) == "poster", "nothing else is changed");
+
+        Func<string, string> bare = value => System.Text.RegularExpressions.Regex.Replace(value, @"\s*<ratings />|\s*<ratings>.*?</ratings>|\s*<rating>[\d.]*</rating>|\s*<votes>\d*</votes>", "", System.Text.RegularExpressions.RegexOptions.Singleline).Replace("\r\n", "");
+        Check(bare(text) == bare(start), "only the ratings are different");
+        RatingsNfo.Write(Changed(Enums.ContentType.Movie, element.ID), false, ref name);
+        Check(File.ReadAllText(nfo) == text, "a second run changes nothing");
+        const string site = "<rating name=\"trakt\" max=\"10\" default=\"true\"><value>6.7</value><votes>84</votes></rating>", unnamed = "<rating name=\"default\" max=\"10\" default=\"false\"><value>2.2</value><votes>3</votes></rating>";
+        File.WriteAllText(nfo, text.Replace("<ratings>", "<ratings>" + site + unnamed));
+        RatingsNfo.Write(Changed(Enums.ContentType.Movie, element.ID), false, ref name);
+        string merged = File.ReadAllText(nfo);
+        Check(merged.Contains("6.7") && merged.Contains("7.9") && !merged.Contains("2.2") && merged.Split(new[] { "default=\"true\"" }, StringSplitOptions.None).Length == 3, "ratings of other websites stay, only one is the shown one: " + merged);
+        RatingsNfo.Write(Changed(Enums.ContentType.Movie, element.ID), false, ref name);
+        Check(File.ReadAllText(nfo) == merged, "a second run changes nothing here either");
+        File.WriteAllText(nfo, text.Replace("<shelf>", "<shelf>&bad;"));
+        Check(RatingsNfo.Write(Changed(Enums.ContentType.Movie, element.ID), false, ref name) == RatingsNfo.Result.Failed && File.ReadAllText(nfo).Contains("&bad;"), "a damaged NFO is reported and left alone");
+        File.WriteAllText(nfo, text, new UTF8Encoding(true));
+
+        Execute("UPDATE rating SET rating=8.1 WHERE media_type='movie' AND media_id=" + element.ID);
+        File.SetAttributes(nfo, FileAttributes.ReadOnly);
+        Check(RatingsNfo.Write(Changed(Enums.ContentType.Movie, element.ID), false, ref name) == RatingsNfo.Result.Failed && File.ReadAllText(nfo) == text, "a read-only NFO is reported");
+        File.SetAttributes(nfo, FileAttributes.Normal);
+        using (File.Open(nfo, FileMode.Open, FileAccess.Read, FileShare.None))
+            Check(RatingsNfo.Write(Changed(Enums.ContentType.Movie, element.ID), false, ref name) == RatingsNfo.Result.Failed, "an NFO in use is reported");
+        Master.eSettings.MovieNFOFrodo = false;
+        Check(RatingsNfo.Write(Changed(Enums.ContentType.Movie, element.ID), false, ref name) == RatingsNfo.Result.NoNfo, "no NFO files in the settings");
+        Master.eSettings.MovieNFOFrodo = true;
+        File.Delete(nfo);
+        Check(RatingsNfo.Write(Changed(Enums.ContentType.Movie, element.ID), false, ref name) == RatingsNfo.Result.NoNfo && !File.Exists(nfo), "a missing NFO is not created");
+        File.Delete(video);
+        Check(RatingsNfo.Write(Changed(Enums.ContentType.Movie, element.ID), false, ref name) == RatingsNfo.Result.NotReachable, "a missing video is reported");
+
+        string series = Directory.CreateDirectory("series").FullName, episodeFile = Path.Combine(series, "Series S01E01.mkv"), episodeNfo = Path.ChangeExtension(episodeFile, ".nfo"), showNfo = Path.Combine(series, "tvshow.nfo");
+        File.WriteAllText(episodeFile, "video");
+        Execute("INSERT INTO tvshowsource (idSource, strName, strPath, strLastScan) VALUES (1,'s',?,'');", Path.GetDirectoryName(series));
+        var show = new Database.DBElement(Enums.ContentType.TVShow) { ShowPath = series, TVShow = new EmberAPI.MediaContainers.TVShow { Title = "Series" }, Source = Master.DB.Load_Source_TVShow(1) };
+        show = Master.DB.Save_TVShow(ref show, false, true, false, false);
+        var episode = Master.DB.Save_TVEpisode(new Database.DBElement(Enums.ContentType.TVEpisode) { Filename = episodeFile, ShowID = show.ID, ShowPath = series, Source = show.Source, TVEpisode = new EmberAPI.MediaContainers.EpisodeDetails { Title = "One", Season = 1, Episode = 1 } }, false, true, false, false, false, false);
+        Check(File.Exists(showNfo) && File.Exists(episodeNfo), "NFOs of a show and an episode");
+        AddRating("tvshow", (int)show.ID, "imdb", 8.3, 1234, true); AddRating("episode", (int)episode.ID, "imdb", 9.2, 4321, true);
+        Check(RatingsNfo.Write(Changed(Enums.ContentType.TVShow, show.ID), false, ref name) == RatingsNfo.Result.Written && name == "Series" && File.ReadAllText(showNfo).Contains("8.3"), "TV show");
+        Check(RatingsNfo.Write(Changed(Enums.ContentType.TVEpisode, episode.ID), false, ref name) == RatingsNfo.Result.Written && name == "Series S01E01.mkv" && File.ReadAllText(episodeNfo).Contains("9.2"), "episode");
+        // two episodes in one file: only the changed one gets the new rating
+        var second = Master.DB.Save_TVEpisode(new Database.DBElement(Enums.ContentType.TVEpisode) { Filename = episodeFile, ShowID = show.ID, ShowPath = series, Source = show.Source, TVEpisode = new EmberAPI.MediaContainers.EpisodeDetails { Title = "Two", Season = 1, Episode = 2 } }, false, true, false, false, false, false);
+        AddRating("episode", (int)second.ID, "imdb", 7.4, 777, true);
+        string own2 = Path.Combine(series, "Series S01E01-S01E02.nfo"), own1 = Path.Combine(series, "Series S01E01-S01E01.nfo"), untouched = File.ReadAllText(own1);
+        Check(RatingsNfo.Write(Changed(Enums.ContentType.TVEpisode, second.ID), false, ref name) == RatingsNfo.Result.Written, "second episode of a file");
+        string both = File.ReadAllText(episodeNfo);
+        Check(both.IndexOf("9.2") > 0 && both.IndexOf("9.2") < both.IndexOf("<title>Two") && both.IndexOf("7.4") > both.IndexOf("9.2") && both.Split(new[] { "<ratings>" }, StringSplitOptions.None).Length == 4, "each episode keeps its own rating");
+        Check(File.ReadAllText(own2).Contains("7.4") && File.ReadAllText(own1) == untouched, "the NFO of the single episode is written too");
+    }
+
+    static void Picture(Control control, string file)
+    {
+        using (var image = new System.Drawing.Bitmap(control.Width, control.Height)) { control.DrawToBitmap(image, new System.Drawing.Rectangle(System.Drawing.Point.Empty, control.Size)); image.Save(file); }
+    }
+
     static void Window()
     {
         var type = Assembly.LoadFrom(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Ember Media Manager.exe")).GetTypes().Single(t => t.Name == "dlgIMDbRatings");
         using (var window = (Form)Activator.CreateInstance(type)) Check(window.Controls.Count == 1 && window.Text == "Update IMDb Ratings", "the window opens");
+
+        // after saving, the window offers the NFO files; closing it writes none
+        const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+        foreach (bool agree in new[] { false, true })
+            using (var window = (Form)Activator.CreateInstance(type))
+            {
+                Func<string, object> field = name => type.GetFields(hidden).Single(f => f.Name.TrimStart('_') == name).GetValue(window);
+                var comparison = new IMDbRatingsComparison(); comparison.Changes.Add(Changed(Enums.ContentType.Movie, 1));
+                type.GetField("_comparison", hidden).SetValue(window, comparison);
+                var shown = typeof(Form).GetField("EVENT_SHOWN", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+                var events = (System.ComponentModel.EventHandlerList)typeof(System.ComponentModel.Component).GetProperty("Events", hidden).GetValue(window);
+                events.RemoveHandler(shown, events[shown]);
+                window.StartPosition = FormStartPosition.Manual; window.Location = new System.Drawing.Point(-5000, -5000);
+                window.Show();
+                type.GetMethod("Save", hidden).Invoke(window, new object[] { window, EventArgs.Empty });
+                var limit = DateTime.Now.AddSeconds(20);
+                while ((bool)field("isSaving") && DateTime.Now < limit) { Application.DoEvents(); Thread.Sleep(10); }
+                var button = (Button)field("btnUpdate");
+                Check((bool)type.GetProperty("HasChanged").GetValue(window) && button.Visible && button.Enabled && button.Text == "Write NFO Files", "the NFO files are offered");
+                ((CheckBox)field("chkLocked")).Visible = true;
+                if (agree) { Picture(window, "ratings.png"); button.PerformClick(); } else window.Close();
+                var items = (List<IMDbRatingsComparison.Item>)type.GetProperty("ItemsForNfo").GetValue(window);
+                Check(agree ? items != null && items.Count == 1 : items == null, "NFO files only if the user wants it: " + agree);
+                Check(!(bool)type.GetProperty("WithSync").GetValue(window), "Kodi only if the user wants it");
+            }
     }
 
     [STAThread]
@@ -212,7 +312,7 @@ static class IMDbRatingsFixture
         profile = Directory.CreateDirectory("profile").FullName;
         database = Path.Combine(profile, "MyVideos48.emm");
         Master.SettingsPath = profile;
-        Master.eSettings = new Settings();
+        Master.eSettings = new Settings { MovieUseFrodo = true, MovieNFOFrodo = true, TVUseFrodo = true, TVShowNFOFrodo = true, TVEpisodeNFOFrodo = true };
         AdvancedSettings.Start();
         Check(Master.eSettings.MovieScraperRatingDefaultType == "imdb" && Master.eSettings.TVScraperRatingDefaultType == "themoviedb", "settings this test relies on");
         try
@@ -222,6 +322,7 @@ static class IMDbRatingsFixture
             Reading(file);
             Check(Master.DB.Connect_MyVideos(), "new database");
             Library(file);
+            NfoFiles();
             Window();
         }
         finally { Master.DB.Close_MyVideos(); }

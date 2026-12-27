@@ -1181,6 +1181,12 @@ Namespace MediaContainers
         <NonSerialized>
         Private _scrapedFieldLanguages As Dictionary(Of String, String)
 
+        ''' <summary>
+        ''' Description in the second language of the user, for a movie without a description from any scraper
+        ''' </summary>
+        <XmlIgnore()>
+        Public Property PlotInSecondLanguage As String = String.Empty
+
         <XmlIgnore>
         Public Property ScrapedFieldLanguages As Dictionary(Of String, String)
             Get

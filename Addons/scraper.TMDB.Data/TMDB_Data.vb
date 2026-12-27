@@ -217,6 +217,7 @@ Public Class TMDB_Data
         _setup_Movie.chkRating.Checked = ConfigScrapeOptions_Movie.bMainRating
         _setup_Movie.chkRuntime.Checked = ConfigScrapeOptions_Movie.bMainRuntime
         _setup_Movie.chkSearchDeviant.Checked = _SpecialSettings_Movie.SearchDeviant
+        _setup_Movie.SecondLanguage = _SpecialSettings_Movie.SecondLanguage
         _setup_Movie.chkStudios.Checked = ConfigScrapeOptions_Movie.bMainStudios
         _setup_Movie.chkTagline.Checked = ConfigScrapeOptions_Movie.bMainTagline
         _setup_Movie.chkTitle.Checked = ConfigScrapeOptions_Movie.bMainTitle
@@ -364,6 +365,7 @@ Public Class TMDB_Data
         _SpecialSettings_Movie.FallBackEng = AdvancedSettings.GetBooleanSetting("FallBackEn", False, , Enums.ContentType.Movie)
         _SpecialSettings_Movie.GetAdultItems = AdvancedSettings.GetBooleanSetting("GetAdultItems", False, , Enums.ContentType.Movie)
         _SpecialSettings_Movie.SearchDeviant = AdvancedSettings.GetBooleanSetting("SearchDeviant", False, , Enums.ContentType.Movie)
+        _SpecialSettings_Movie.SecondLanguage = AdvancedSettings.GetSetting("SecondLanguage", String.Empty, , Enums.ContentType.Movie)
     End Sub
 
     Sub LoadSettings_MovieSet()
@@ -436,6 +438,7 @@ Public Class TMDB_Data
             settings.SetBooleanSetting("FallBackEn", _SpecialSettings_Movie.FallBackEng, , , Enums.ContentType.Movie)
             settings.SetBooleanSetting("GetAdultItems", _SpecialSettings_Movie.GetAdultItems, , , Enums.ContentType.Movie)
             settings.SetBooleanSetting("SearchDeviant", _SpecialSettings_Movie.SearchDeviant, , , Enums.ContentType.Movie)
+            settings.SetSetting("SecondLanguage", _SpecialSettings_Movie.SecondLanguage, , , Enums.ContentType.Movie)
             settings.SetSetting("APIKey", _setup_Movie.txtApiKey.Text.Trim, , , Enums.ContentType.Movie)
         End Using
     End Sub
@@ -509,6 +512,7 @@ Public Class TMDB_Data
         _SpecialSettings_Movie.FallBackEng = _setup_Movie.chkFallBackEng.Checked
         _SpecialSettings_Movie.GetAdultItems = _setup_Movie.chkGetAdultItems.Checked
         _SpecialSettings_Movie.SearchDeviant = _setup_Movie.chkSearchDeviant.Checked
+        _SpecialSettings_Movie.SecondLanguage = _setup_Movie.SecondLanguage
         _SpecialSettings_Movie.APIKey = If(String.IsNullOrEmpty(strPrivateAPIKey), _strAPIKey, strPrivateAPIKey)
 
         SaveSettings_Movie()
@@ -1195,6 +1199,7 @@ Public Class TMDB_Data
         Dim FallBackEng As Boolean
         Dim GetAdultItems As Boolean
         Dim SearchDeviant As Boolean
+        Dim SecondLanguage As String
 
 #End Region 'Fields
 

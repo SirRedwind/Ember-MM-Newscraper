@@ -87,11 +87,43 @@ static class LibraryScan
             Check(show.Episodes.Count == 1 && show.Episodes[0].Filename == fresh, "TV membership and ignore results");
             Check(scanner.TVEpisodePaths.Count >= 600, "TV known keys preserved");
             Console.WriteLine("TV discovery: 603 directory files in {0} ms.", watch.ElapsedMilliseconds);
+            VerifyLongPaths(root);
             VerifyPersistence(root);
             Console.WriteLine("Passed {0} scan assertions.", checks);
         }
         finally { Master.DB.Close_MyVideos(); }
     }
+
+    // This program does not ask Windows for long paths, so they stay blocked here. Ember itself asks for them in its manifest.
+    static void VerifyLongPaths(string root)
+    {
+        var type = typeof(LongPaths);
+        var allowed = type.GetField("_allowed", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+        Func<string, string> tool = path => (string)type.GetMethod("ForTool", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).Invoke(null, new object[] { path });
+        string name = new string('n', 300);
+        Check(tool(@"G:\a.mkv") == @"G:\a.mkv" && tool(@"G:\" + name) == @"\\?\G:\" + name && tool(@"\\nas\" + name) == @"\\?\UNC\nas\" + name, "notation for MediaInfo");
+        allowed.SetValue(null, true);
+        Check(!LongPaths.IsBlocked(name, false), "nothing is blocked if Windows allows it");
+        allowed.SetValue(null, false);
+        Check(LongPaths.IsBlocked(name, false) && !LongPaths.IsBlocked(new string('n', 259), false) && LongPaths.IsBlocked(new string('n', 248), true) && !LongPaths.IsBlocked(new string('n', 247), true), "limits of files and folders");
+
+        string folder = Path.Combine(root, "long", new string('m', 240 - root.Length - 6));
+        Directory.CreateDirectory(folder);
+        string video = Path.Combine(folder, "A very long name of a movie.mkv"), shortVideo = Path.Combine(folder, "S.mkv");
+        foreach (string path in new[] { video, Path.ChangeExtension(video, ".nfo"), shortVideo })
+            using (var handle = CreateFile(@"\\?\" + path, 0x40000000, 0, IntPtr.Zero, 2, 0, IntPtr.Zero)) Check(!handle.IsInvalid, "test file");
+        var scanner = new Scanner();
+        var show = new Database.DBElement(Enums.ContentType.TVShow);
+        scanner.ScanForFiles_TV(ref show, folder); scanner.ScanForFiles_TV(ref show, folder);
+        var reported = (System.Collections.Generic.List<string>)typeof(Scanner).GetField("_tooLongPaths", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(scanner);
+        Check(show.Episodes.All(e => e.Filename == shortVideo) && show.Episodes.Count == 2, "a video with a short path beside it is added");
+        Check(reported.SequenceEqual(new[] { video }), "the long one is reported once, its NFO file is not: " + string.Join("|", reported));
+        Check(!scanner.IsValidDir(new DirectoryInfo(Path.Combine(folder, "folder with a name")), false) && reported.Count == 2, "a folder that is too long is reported");
+        allowed.SetValue(null, null);
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint mode, uint flags, IntPtr template);
 
     // The date added and the watched state belong to the file, a corrected match must not lose them.
     static void VerifyRematch()
