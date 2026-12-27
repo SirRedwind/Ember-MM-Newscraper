@@ -48,6 +48,8 @@ Namespace Kodi
         Private Shared ReadOnly _changedHosts As New Dictionary(Of String, Host)
         'hosts the user has already been told about
         Private Shared ReadOnly _announced As New HashSet(Of String)
+        'hosts whose running scan the user has already been told about
+        Private Shared ReadOnly _announcedScans As New HashSet(Of String)
         ''' <summary>
         ''' Addresses of the Kodis that reported a running scan for longer than the time limit
         ''' </summary>
@@ -1316,6 +1318,10 @@ Namespace Kodi
         ''' </summary>
         Private _isAbsent As Boolean
         ''' <summary>
+        ''' Kodi does not have the item, and could not search for it because it was scanning its library already
+        ''' </summary>
+        Friend Property IsBusy As Boolean
+        ''' <summary>
         ''' Keeps the first reason, the others are its consequences
         ''' </summary>
         ''' <returns>Always False</returns>
@@ -1338,6 +1344,10 @@ Namespace Kodi
 
         Friend Shared Function ReasonNotFound() As String
             Return Master.eLang.GetString(99999, "Kodi searched the folder again, but this is still not in its library.")
+        End Function
+
+        Private Shared Function ReasonBusy() As String
+            Return Master.eLang.GetString(99999, "Kodi is scanning its library and does not have this item yet. Send it again when the scan has finished.")
         End Function
 
         Private Shared Function ReasonNoEpisodes() As String
@@ -1445,7 +1455,7 @@ Namespace Kodi
             Dim api As New APIKodi(host, True)
             Try
                 Await api.Ping().ConfigureAwait(False)
-                If Await api.IsScanningVideo.ConfigureAwait(False) Then Return False
+                If Await api.IsScanRunning.ConfigureAwait(False) Then Return False
             Catch ex As Exception
                 logger.Trace(String.Format("[APIKodi] [{0}] IsBack | Not yet: {1}", host.Label, ex.Message))
                 Return False
@@ -1454,9 +1464,20 @@ Namespace Kodi
             SyncLock _unreachable
                 _unreachable.Remove(address)
                 _announced.Remove(address)
+                _announcedScans.Remove(address)
             End SyncLock
             Return True
         End Function
+        ''' <summary>
+        ''' Tells the user once for each scan that the changes have to wait
+        ''' </summary>
+        Friend Shared Sub AnnounceScan(ByVal host As KodiInterface.Host)
+            SyncLock _unreachable
+                If Not _announcedScans.Add(String.Concat(host.Address, ":", host.Port)) Then Return
+            End SyncLock
+            Notifications.NewNotification(Notifications.Type.Information, Master.eLang.GetString(1422, "Kodi Interface"),
+                                          String.Format(Master.eLang.GetString(99999, "The Kodi ""{0}"" is scanning its library. Ember sends the changes for new items when it has finished."), host.Label))
+        End Sub
         ''' <summary>
         ''' True if the Kodi answers and does not have this item
         ''' </summary>
@@ -2461,6 +2482,11 @@ Namespace Kodi
             If String.IsNullOrEmpty(strRemotePath) Then
                 Return False
             End If
+            If Await IsScanRunning().ConfigureAwait(False) Then
+                logger.Info(String.Format("[APIKodi] [{0}] VideoLibrary_ScanPath: ""{1}"" | Not scanned, Kodi is scanning already", _currenthost.Label, strRemotePath))
+                IsBusy = True
+                Return Fail(ReasonBusy())
+            End If
             logger.Trace(String.Format("[APIKodi] [{0}] VideoLibrary_ScanPaths: ""{1}"" | Start scanning process...", _currenthost.Label, strRemotePath))
             Dim strResponse = Await _kodi.VideoLibrary.Scan(strRemotePath).ConfigureAwait(False)
             If strResponse.ToLower.Contains("error") Then
@@ -2757,6 +2783,14 @@ Namespace Kodi
                 _endlessScans.Remove(address)
             End SyncLock
             Return True
+        End Function
+
+        ''' <summary>
+        ''' Has to be asked before each scan: Kodi stops a running scan when it gets a request for another one, and does not say so
+        ''' </summary>
+        Friend Async Function IsScanRunning() As Task(Of Boolean)
+            'a Kodi that does not draw its window may repeat an old answer to one of the questions
+            Return Await IsScanningVideo().ConfigureAwait(False) AndAlso Await IsScanningAnything().ConfigureAwait(False)
         End Function
 
         ''' <summary>

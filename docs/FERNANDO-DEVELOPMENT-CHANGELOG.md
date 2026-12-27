@@ -4,6 +4,15 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## A running scan of Kodi is not stopped any more (1.18.3, 2026-12-27, test build)
+
+- Kodi stops a running library scan when it gets a request for another one, and does not say so (`UpdateLibrary` in its `LibraryBuiltins.cpp`). Ember sent such a request for an item that Kodi did not have yet. In production this ended a scan after 48 of 189 TV shows; the logs of both programs show the request and the end of the scan at the same moment.
+- Ember now asks Kodi before each request for a scan. If Kodi is scanning, the change is kept in the list of missed changes and sent when the scan has finished, also after a restart of Ember. One note for each scan tells the user. Items that Kodi already has are updated at once, as before.
+- *Update library* and *Clean library* in the Kodi menu do nothing but tell the user if Kodi is already scanning or cleaning.
+- The note after the missed changes have been sent no longer says that Kodi "is running again".
+- Remaining risk: a scan that starts in the moment between the question and the request can still be stopped.
+- Tests: KodiInterface (175 checks), the other fixtures as before; the Kodi of the fixture now stops a scan in the same way as the real one.
+
 ## Messages only when something is wrong (1.18.2, 2026-12-27, test build)
 
 - Kodi: a library update sends each new movie to Kodi, which has nothing to receive before the movie has an NFO file. This opened the window *These items were not updated in Kodi*. Now nothing is said, unless the user sends such an item from the Kodi menu.

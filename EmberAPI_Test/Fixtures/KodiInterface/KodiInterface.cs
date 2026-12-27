@@ -49,7 +49,7 @@ static class KodiInterface
         public JObject MovieArt = new JObject();
         public JObject ShowArt = new JObject();
         public string StoredFile; // the only movie in the library, with the path that Kodi uses
-        public bool Scanning, Empty, Stale; // Empty: a library without movies, Stale: only the answer about videos is old
+        public bool Scanning, Empty, Stale, ScanStarts; public int Stopped; // Stopped: how often a scan was stopped by another request, as Kodi does;  Empty: a library without movies, Stale: only the answer about videos is old
         public int FailingEpisode, Delay, ClosesAfter = -1; // number of answers until this Kodi is closed
 
         public FakeKodi()
@@ -119,6 +119,9 @@ static class KodiInterface
                 case "Files.GetDirectory":
                     var folder = (string)p["directory"];
                     return Folders.ContainsKey(folder) ? new JObject { ["files"] = new JArray(Folders[folder].Select(n => new JObject { ["file"] = folder + n + "/", ["label"] = n, ["filetype"] = "directory" })) } : null;
+                case "VideoLibrary.Scan":
+                    if (Scanning && !Stale) { Scanning = false; Stopped++; } else if (ScanStarts) Scanning = true;
+                    return "OK";
                 default: return "OK";
             }
         }
@@ -287,7 +290,7 @@ static class KodiInterface
     static void EndlessScan(FakeKodi kodi, object host)
     {
         var limit = tApi.GetField("ScanWaitItem", Any); var normal = limit.GetValue(null);
-        kodi.Clear(); kodi.Empty = true; kodi.Scanning = true;
+        kodi.Clear(); kodi.Empty = true; kodi.ScanStarts = true;
         limit.SetValue(null, TimeSpan.FromSeconds(1.5));
         var clock = Stopwatch.StartNew();
         Check(!Update(host, "UpdateInfo_Movie", Movie()), "a movie that Kodi does not find is not updated");
@@ -295,16 +298,19 @@ static class KodiInterface
         limit.SetValue(null, TimeSpan.FromSeconds(30));
         clock.Restart(); Update(host, "UpdateInfo_Movie", Movie());
         Check(clock.ElapsedMilliseconds < 12000, "the next movie does not wait for the whole time again: " + clock.ElapsedMilliseconds + " ms");
-        kodi.Scanning = false; Update(host, "UpdateInfo_Movie", Movie());
-        kodi.Clear(); kodi.Scanning = true;
+        Check(kodi.Stopped == 0 && kodi.Count("VideoLibrary.Scan") == 1, "a running scan is not stopped by the next movie: " + kodi.Stopped + ", " + kodi.Count("VideoLibrary.Scan"));
+        string reason = Why(host, "UpdateInfo_Movie", Movie());
+        Check(reason.Contains("is scanning its library") && kodi.Stopped == 0, "the reason names the scan: " + reason);
+        kodi.Scanning = false; kodi.ScanStarts = false; Update(host, "UpdateInfo_Movie", Movie());
+        kodi.Clear(); kodi.ScanStarts = true;
         Task.Delay(6500).ContinueWith(t => { kodi.Empty = false; kodi.Scanning = false; });
         Check(Update(host, "UpdateInfo_Movie", Movie()) && kodi.Count("SetMovieDetails") == 1, "after a finished scan the full time counts again and the new movie is updated");
         // a minimized Kodi repeats an old answer, found by asking the other way
         var cross = tApi.GetField("ScanWaitCrossCheck", Any); var minute = cross.GetValue(null); cross.SetValue(null, TimeSpan.FromSeconds(1.5));
-        kodi.Empty = true; kodi.Scanning = true; kodi.Stale = true;
+        kodi.Empty = true; kodi.Scanning = false; kodi.Stale = true;
         clock.Restart(); Update(host, "UpdateInfo_Movie", Movie());
         Check(clock.ElapsedMilliseconds >= 1400 && clock.ElapsedMilliseconds < 8000, "an old answer is noticed before the time limit: " + clock.ElapsedMilliseconds + " ms");
-        kodi.Stale = false; cross.SetValue(null, minute);
+        kodi.Stale = false; kodi.ScanStarts = false; cross.SetValue(null, minute);
         kodi.Empty = false; kodi.Scanning = false; limit.SetValue(null, normal); Update(host, "UpdateInfo_Movie", Movie());
     }
 
@@ -542,7 +548,23 @@ static class KodiInterface
         Check(second.Count("") == 0, "the Kodi that missed nothing is left alone");
         Check(first.Count("VideoLibrary.Scan") == 1, "the home screen is reloaded once: " + first.Count("VideoLibrary.Scan"));
         Check(missed() == 0 && !File.Exists(file), "the list is empty and its file is gone");
-        Check(messages.Count == 1 && messages[0] == "The Kodi \"One\" is running again. The 2 changes it missed were sent.", "one message: " + all());
+        Check(messages.Count == 1 && messages[0] == "The 2 changes that had to wait for the Kodi \"One\" were sent.", "one message: " + all());
+
+        // a request for a scan would stop the scan of the user without a word (found in 1.18.2)
+        lock (messages) messages.Clear(); first.Clear(); second.Clear();
+        first.Empty = true; first.Scanning = true; first.Stopped = 0;
+        send(Enums.ModuleEventType.Sync_Movie, a); send(Enums.ModuleEventType.Sync_Movie, b); wait();
+        Check(first.Scanning && first.Stopped == 0 && first.Count("VideoLibrary.Scan") == 0, "new movies do not stop the scan of Kodi: " + first.Count("VideoLibrary.Scan"));
+        Check(missed() == 2 && second.Count("SetMovieDetails") == 2, "they are kept for this Kodi, the other one gets them: " + missed() + ", " + second.Count("SetMovieDetails"));
+        Check(messages.Count(m => m.Contains("is scanning its library. Ember sends")) == 1 && !all().ToLower().Contains("failed"), "one notice, no error: " + all());
+        look(); Check(missed() == 2 && first.Stopped == 0, "they wait for the end of the scan");
+        lock (messages) messages.Clear();
+        foreach (string menu in new[] { "mnuHostScanVideoLibrary_Click", "mnuHostCleanVideoLibrary_Click" })
+        { tModule.GetMethod(menu, Any).Invoke(instance, new object[] { new ToolStripMenuItem { Tag = firstHost }, EventArgs.Empty }); wait(); }
+        Check(first.Scanning && first.Stopped == 0 && first.Count("VideoLibrary.Clean") == 0 && messages.Count(m => m.Contains("already scanning or cleaning")) == 2, "nor does the menu: " + all());
+        first.Scanning = false; first.Empty = false; first.Clear(); lock (messages) messages.Clear(); look();
+        for (int i = 0; i < 100 && !all().Contains("had to wait"); i++) { Application.DoEvents(); Thread.Sleep(50); }
+        Check(missed() == 0 && first.Count("SetMovieDetails") == 2 && all().Contains("The 2 changes that had to wait"), "and are sent then: " + missed() + ", " + all());
 
         // a Kodi that is closed during an update
         lock (messages) messages.Clear(); first.Clear();
@@ -551,8 +573,8 @@ static class KodiInterface
         Check(missed() == 1 && !all().Contains("Failed"), "closed halfway: sent later, no failure: " + missed() + " " + all());
         first.ClosesAfter = -1; first.Clear(); look();
         // on a busy computer the message can appear a moment after the change has been sent
-        for (int i = 0; i < 100 && !all().Contains("The change it missed was sent"); i++) { Application.DoEvents(); Thread.Sleep(50); }
-        Check(missed() == 0 && first.Count("SetMovieDetails") == 1 && all().Contains("The change it missed was sent: Alpha new"), "sent after that: " + all());
+        for (int i = 0; i < 100 && !all().Contains("The change that had to wait"); i++) { Application.DoEvents(); Thread.Sleep(50); }
+        Check(missed() == 0 && first.Count("SetMovieDetails") == 1 && all().Contains("The change that had to wait for the Kodi \"One\" was sent: Alpha new"), "sent after that: " + all());
 
         // closed again while the missed changes are being sent
         first.ClosesAfter = 0;
@@ -591,7 +613,7 @@ static class KodiInterface
         Check(missed() == 1, "one entry for the show: " + missed());
         Set(firstHost, "Label", "Living room"); first.ClosesAfter = -1; first.Clear(); lock (messages) messages.Clear(); look();
         Check(first.Count("SetTVShowDetails") == 1 && first.Count("SetEpisodeDetails") == 2 && missed() == 0, "the show is sent with its episodes: " + first.Count("SetTVShowDetails") + ", " + first.Count("SetEpisodeDetails") + ", " + missed());
-        Check(all().Contains("\"Living room\" is running again"), "its new name is used: " + all());
+        Check(all().Contains("had to wait for the Kodi \"Living room\""), "its new name is used: " + all());
 
         // closing Ember or opening its settings does not wait for missed changes
         first.ClosesAfter = 0; send(Enums.ModuleEventType.Sync_Movie, a); wait();
