@@ -18,7 +18,7 @@ static class TVChildIdentity
     {
         var root = Directory.GetCurrentDirectory();
         Master.SettingsPath = Path.Combine(root, "Profiles", "Default");
-        Check(!Environment.Is64BitProcess && File.Exists(Path.Combine(Master.SettingsPath, "MyVideos48.emm")), "isolated x86 database");
+        Check(File.Exists(Path.Combine(Master.SettingsPath, "MyVideos48.emm")), "isolated database");
         Check(File.Exists(Path.Combine(root, "media", "fixture.mkv")), "disposable media fixture");
         Master.eSettings = new Settings { TVUseFrodo = true, TVEpisodeNFOFrodo = true, TVScraperEpisodePlot = true, TVScraperSeasonPlot = true };
         var logs = new NLog.Targets.MemoryTarget();
@@ -35,7 +35,7 @@ static class TVChildIdentity
             VerifyCountryPreview();
             Check(logs.Logs.Any(line => line.Contains("[TV Child Identity]") && line.Contains("dvd=1/2.5")), "fractional DVD evidence is logged without rounding");
             Check(logs.Logs.Any(line => line.Contains("[TV Child Identity]") && line.Contains("result=ambiguous-date")), "ambiguous date reported");
-            Console.WriteLine("{0}: {1} focused x86 checks passed.", mode, checks);
+            Console.WriteLine("{0}: {1} focused checks passed.", mode, checks);
         }
         finally
         {

@@ -877,7 +877,6 @@ static class TraktReliability
     [STAThread]
     static void Main(string[] args)
     {
-        Check("x86 fixture", !Environment.Is64BitProcess);
         var live = args.FirstOrDefault(arg => arg == "--live" || arg == "--live-access" || arg == "--live-episode");
         if (live != null) { Live(live); return; }
         if (args.Contains("--performance-baseline")) { ComparePerformance(true); return; }

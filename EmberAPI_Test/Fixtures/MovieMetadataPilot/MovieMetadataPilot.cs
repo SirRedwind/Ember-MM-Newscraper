@@ -27,7 +27,7 @@ using Movie = EmberAPI.MediaContainers.Movie;
 using Rating = EmberAPI.MediaContainers.RatingDetails;
 using Outcome = EmberAPI.ModulesManager.MetadataScrapeOutcome;
 
-// Run against Release x86 assemblies in a disposable directory with Translations,
+// Run against Release assemblies in a disposable directory with Translations,
 // Profiles/Default, and the application's assembly binding redirects.
 // Reference the TMDb and IMDb provider assemblies with TMDbData and IMDbData aliases.
 static class MovieMetadataPilot
@@ -42,7 +42,6 @@ static class MovieMetadataPilot
 
     static void Main()
     {
-        Check("x86 runtime", Environment.Is64BitProcess, false);
         Check("parallel disabled by default", Master.eSettings.MovieScraperParallel, false);
         VerifySettingsMigration();
         WebRequest.DefaultWebProxy = null;

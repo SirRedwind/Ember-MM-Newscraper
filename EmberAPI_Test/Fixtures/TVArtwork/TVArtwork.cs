@@ -18,7 +18,7 @@ using EmberAPI;
 using Artwork = EmberAPI.MediaContainers.Image;
 using Results = EmberAPI.MediaContainers.SearchResultsContainer;
 
-// Run beside the x86 application and its Translations with --baseline for the ninth checkpoint.
+// Run beside the application and its Translations with --baseline for the ninth checkpoint.
 static class TVArtwork
 {
     static readonly BindingFlags Instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
@@ -32,7 +32,6 @@ static class TVArtwork
     [STAThread]
     static void Main(string[] args)
     {
-        Check("x86", Environment.Is64BitProcess, false);
         bool baseline = args.Contains("--baseline");
         Application.EnableVisualStyles();
         SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());

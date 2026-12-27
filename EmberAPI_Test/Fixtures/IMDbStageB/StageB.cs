@@ -83,7 +83,6 @@ static class StageB
 
     static void Main(string[] args)
     {
-        Check("x86 runtime", Environment.Is64BitProcess, false);
         baselineMode = Array.IndexOf(args, "--backoff-baseline") >= 0;
         listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -203,7 +202,7 @@ static class StageB
             Check("failed summary leaves plot unspecified", movie.PlotSpecified, false);
             Check("failed summary is a transport diagnostic", Log.Logs[Log.Logs.Count - 1].Contains("HTTP 503"), true);
             Check("failed summary does not claim no matching text", string.Join("\n", Log.Logs).Contains("No matching text"), false);
-            Console.WriteLine("Passed " + checks + " assertions using x86 scraper and loopback HTTP.");
+            Console.WriteLine("Passed " + checks + " assertions using the scraper and loopback HTTP.");
         }
         finally { listener.Stop(); }
     }

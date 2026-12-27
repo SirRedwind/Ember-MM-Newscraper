@@ -15,7 +15,6 @@ static class InfoPanel
     static void Main(string[] args)
     {
         Application.EnableVisualStyles();
-        Check(!Environment.Is64BitProcess, "x86 process");
         using (var screen = Graphics.FromHwnd(IntPtr.Zero))
             Console.WriteLine("Windows session DPI: {0}", screen.DpiX);
         var main = Assembly.LoadFrom(Path.GetFullPath(args[0])).GetType("Ember_Media_Manager.frmMain", true);

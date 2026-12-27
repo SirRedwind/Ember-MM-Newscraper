@@ -6,7 +6,7 @@ using System.Reflection;
 using System.Windows.Forms;
 using EmberAPI;
 
-// Run against an isolated Release x86 runtime and a working directory containing
+// Run against an isolated Release runtime and a working directory containing
 // Profiles/Default/MyVideos48.emm and episodes.txt. The latter contains three
 // pipe-separated episode ID, file ID and disposable media path rows. The database
 // must contain those file-backed episodes titled Fixture episode 0, 1 and 2.
@@ -54,7 +54,6 @@ static class TVEpisodeSelection
     static void Main(string[] args)
     {
         bool baseline = args.Contains("--baseline");
-        Check(!Environment.Is64BitProcess, "x86 fixture");
         string root = Directory.GetCurrentDirectory();
         Master.SettingsPath = Path.Combine(root, "Profiles", "Default");
         Master.eSettings = new Settings { TVScraperMetaDataScan = false };

@@ -14,7 +14,7 @@ using ScraperModule;
 using ScraperModule.FanartTVs;
 using Results = EmberAPI.MediaContainers.SearchResultsContainer;
 
-// Run beside Release x86 assemblies and Translations in an isolated working directory.
+// Run beside Release assemblies and Translations in an isolated working directory.
 // --projections-only compares the catalog projection against checkpoint 54 without running live calls.
 static class FanartArtwork
 {
@@ -27,7 +27,6 @@ static class FanartArtwork
     static void Main(string[] args)
     {
         WebRequest.DefaultWebProxy = null;
-        Check("x86 runtime", !Environment.Is64BitProcess);
         if (args.Contains("--live"))
         {
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;

@@ -37,8 +37,8 @@ For the Windows x64 build, use the **64-bit** MSBuild executable in `MSBuild\Cur
 - Use a separate working directory containing a disposable Ember profile, database copy and test media. Keep the production application, database, profiles, settings, caches and media outside the test environment.
 - Put temporary fixtures, copied databases, test logs and local manifests in an ignored workspace directory such as `.tmp`. Document any environment-specific locations in `CONFIGURATION.local.md`.
 - Use a consistent database backup when reproducing production behavior. Redirect source and file paths to disposable media before exercising any operation that writes metadata, NFOs or files.
-- Exercise focused fixtures from `EmberAPI_Test/Fixtures` from an isolated working directory using the matching runtime. Some fixtures write to paths relative to the working directory. Record fixture evidence, isolated live retrieval and production observations separately.
-- For x64 compatibility, compile the architecture-aware fixtures as x64 and pass `--x64`. Use a separate full runtime and isolated profile; verify module loading, SQLite, MediaInfo, FFmpeg, settings, and persistence before a manual side-by-side application test.
+- Run all fixtures with `pwsh EmberAPI_Test/run-fixtures.ps1` (PowerShell 7 and the C# compiler of Visual Studio). It tests the x64 and x86 builds in copies in the Temp folder, with an invented library and video, and its exit code is the number of failed runs. Pass `-BuildX64`, `-BuildX86` and `-Work` for other folders, `-Names` for some of the fixtures and `-Details` for their results. A fixture that needs modules, a library, parameters or a quiet computer gets a line in the table of the script. Record fixture evidence, isolated live retrieval and production observations separately.
+- Fixtures have to work on x64 and x86. A fixture that contains `"--x64"` gets this parameter on x64. Verify module loading, SQLite, MediaInfo, FFmpeg, settings, and persistence before a manual side-by-side application test.
 
 ## Production deployment and recovery
 

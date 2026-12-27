@@ -229,7 +229,6 @@ static class TVShowSave
     [STAThread]
     static void Main(string[] args)
     {
-        Check(!Environment.Is64BitProcess, "Run the fixture as x86");
         var log = new NLog.Config.LoggingConfiguration();
         log.AddRule(NLog.LogLevel.Trace, NLog.LogLevel.Trace, new NLog.Targets.ConsoleTarget { Layout = "${message}" }, "EmberAPI.Database");
         NLog.LogManager.Configuration = log;

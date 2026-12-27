@@ -4,6 +4,14 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## One command for all fixtures (tests only, 2026-12-27)
+
+- `EmberAPI_Test/run-fixtures.ps1` compiles and runs every fixture on x64 and x86. Before, 28 of the fixtures did not run in the common run, or only on one architecture, because they needed modules, parameters or a copy of the production library, and most of them accepted only x86.
+- `EmberAPI_Test/FixtureLibrary` creates a small invented library for them, so no private database is needed. The sample video is made with the FFmpeg of the build.
+- The x86 condition was removed from 25 fixtures. Outdated parts were corrected: the season and episode workers need the columns and the report that the main window uses since 1.14.7, and the retired trailer test counts only the trailer modules.
+- Fixtures that measure times run after the others, one at a time. A crashing fixture shows no window.
+- No code of Ember was changed. The accepted 1.19.0 build passes all 156 runs of 62 fixtures in 2 minutes, for the first time without an exception.
+
 ## Movie sets compared with the collections of TMDB (1.19.0, 2026-12-27, accepted 2026-12-27)
 
 - Locked movies are never scraped again, so their sets never followed TMDB. In the production library 303 movies belonged to a collection of TMDB but were in no set, and 271 of 381 sets did not know their TMDB ID.

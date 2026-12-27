@@ -13,7 +13,7 @@ using ScraperModule;
 using Scraper = ScraperModule.OFDB.Scraper;
 using Outcome = EmberAPI.ModulesManager.MetadataScrapeOutcome;
 
-// Run with Release x86 dependencies and Translations in an isolated directory.
+// Run with Release dependencies and Translations in an isolated directory.
 static class OFDbMetadata
 {
     const string Id = "tt1234567";
@@ -31,7 +31,6 @@ static class OFDbMetadata
 
     static void Main(string[] args)
     {
-        Check("x86 process", Environment.Is64BitProcess, false);
         if (args.Length > 0 && args[0] == "--live")
         {
             LiveSample();

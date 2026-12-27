@@ -33,7 +33,7 @@ static class TVEpisodeMergePreview
     {
         var root = Directory.GetCurrentDirectory();
         Master.SettingsPath = Path.Combine(root, "Profiles", "Default");
-        Check(!Environment.Is64BitProcess && File.Exists(Path.Combine(Master.SettingsPath, "MyVideos48.emm")), "isolated x86 database");
+        Check(File.Exists(Path.Combine(Master.SettingsPath, "MyVideos48.emm")), "isolated database");
         var config = new NLog.Config.LoggingConfiguration();
         config.AddRule(NLog.LogLevel.Trace, NLog.LogLevel.Fatal, Trace);
         NLog.LogManager.Configuration = config;
@@ -735,6 +735,8 @@ static class TVEpisodeMergePreview
             var row = new DataTable();
             row.Columns.Add("Title", typeof(string));
             row.Columns.Add("idEpisode", typeof(long));
+            row.Columns.Add("Season", typeof(int)).DefaultValue = 1;
+            row.Columns.Add("Episode", typeof(int)).DefaultValue = 2;
             var itemType = type.GetNestedType("ScrapeItem", BindingFlags.Public | BindingFlags.NonPublic);
             var item = Activator.CreateInstance(itemType);
             itemType.GetField("DataRow", All).SetValue(item, row.Rows.Add(library.TVEpisode.Title, library.ID));
@@ -750,6 +752,9 @@ static class TVEpisodeMergePreview
             RunWorkerCompletedEventArgs result = null;
             RunWorkerCompletedEventHandler handler = (sender, e) => { result = e; completed.Set(); };
             worker.RunWorkerCompleted += handler;
+            var report = type.GetField("_scrapeReport", All);
+            report.SetValue(form, Activator.CreateInstance(report.FieldType, All, null,
+                new object[] { Enums.ContentType.TVEpisode, Enums.ScrapeType.SingleScrape }, null));
             worker.RunWorkerAsync(args);
             var timeout = Stopwatch.StartNew();
             while (!completed.Wait(10) && timeout.Elapsed < TimeSpan.FromSeconds(10)) Application.DoEvents();

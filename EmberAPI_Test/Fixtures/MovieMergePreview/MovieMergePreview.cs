@@ -28,7 +28,6 @@ static class MovieMergePreviewFixture
         var logging = new LoggingConfiguration();
         logging.AddRuleForAllLevels(trace);
         LogManager.Configuration = logging;
-        Check(!Environment.Is64BitProcess, "x86");
         Check(!new Settings().MovieScraperMergePreview, "diagnostics opt-in");
         var first = Compare(false, false);
         var reversed = Compare(true, false);

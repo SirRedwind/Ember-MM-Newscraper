@@ -24,7 +24,6 @@ static class CleanDatabase
     [STAThread]
     static void Main(string[] args)
     {
-        if (Environment.Is64BitProcess) throw new Exception("x86 fixture required");
         Master.SettingsPath = Path.Combine(Directory.GetCurrentDirectory(), "Profiles", "Default");
         if (!File.Exists(Path.Combine(Master.SettingsPath, "MyVideos48.emm"))) throw new Exception("isolated database required");
         Master.eSettings = new Settings { MovieSetCleanFiles = false };

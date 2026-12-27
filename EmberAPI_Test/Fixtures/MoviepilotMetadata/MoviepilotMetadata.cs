@@ -13,7 +13,7 @@ using Newtonsoft.Json;
 using ScraperModule;
 using Scraper = ScraperModule.MoviepilotDE.Scraper;
 
-// Run beside Release x86 dependencies and Translations, with an isolated profile.
+// Run beside Release dependencies and Translations, with an isolated profile.
 static class MoviepilotMetadata
 {
     const string ImdbId = "tt1234567";
@@ -26,7 +26,6 @@ static class MoviepilotMetadata
 
     static void Main(string[] args)
     {
-        Check("x86", Environment.Is64BitProcess, false);
         WebRequest.DefaultWebProxy = null;
         if (args.Length != 0 && args[0] == "--live") { Live(); return; }
         ThreadPool.SetMinThreads(12, 12);

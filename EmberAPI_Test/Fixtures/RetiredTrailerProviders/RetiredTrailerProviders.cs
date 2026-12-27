@@ -20,7 +20,6 @@ static class RetiredTrailerProviders
     [STAThread]
     static void Main()
     {
-        Check(!Environment.Is64BitProcess, "x86 fixture");
         Master.SettingsPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "FixtureProfile");
         Directory.CreateDirectory(Master.SettingsPath);
 
@@ -52,7 +51,7 @@ static class RetiredTrailerProviders
         Settings saved;
         using (var input = File.OpenRead(Path.Combine(Master.SettingsPath, "Settings.xml")))
             saved = (Settings)new XmlSerializer(typeof(Settings)).Deserialize(input);
-        Check(saved.EmberModules.Count == 5, "settings file includes active and legacy provider records");
+        Check(saved.EmberModules.Count(item => Legacy.Concat(new[] { TMDb, YouTube }).Contains(item.AssemblyName)) == 5, "settings file includes active and legacy provider records");
         foreach (var row in initial)
         {
             var persisted = saved.EmberModules.Single(item => item.AssemblyName == row.AssemblyName);

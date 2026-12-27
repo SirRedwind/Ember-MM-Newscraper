@@ -30,7 +30,6 @@ static class TMDbTrailer
         trailer = Assembly.LoadFrom(Path.Combine(modules, "scraper.image.tmdb", "scraper.Trailer.TMDB.dll"))
             .GetType("ScraperModule.clsAPITMDB", true);
         settings = trailer.Assembly.GetType("ScraperModule.TMDB_Trailer+AddonSettings", true);
-        Check(!Environment.Is64BitProcess, "x86 process");
         if (args.Contains("--live")) Live();
         else if (args.Contains("--baseline")) Benchmarks(modules, true);
         else

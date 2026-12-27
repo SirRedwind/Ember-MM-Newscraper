@@ -875,7 +875,6 @@ static class TVDBActors
     [STAThread]
     static void Main(string[] args)
     {
-        Check("x86 process", false, Environment.Is64BitProcess);
         if (args.Length > 0 && args[0] == "--live")
         {
             VerifyLive();

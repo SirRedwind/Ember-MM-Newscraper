@@ -27,7 +27,6 @@ static class TVMetadataParallel
 
     [STAThread] static void Main()
     {
-        Check(!Environment.Is64BitProcess, "x86 fixture");
         var serializer = new System.Xml.Serialization.XmlSerializer(typeof(Settings));
         using (var reader = new StringReader("<Settings />"))
         {

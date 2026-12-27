@@ -16,7 +16,7 @@ using NLog.Targets;
 using ScraperModule;
 using Outcome = EmberAPI.ModulesManager.MetadataScrapeOutcome;
 
-// Run beside the isolated Release x86 assemblies and Translations.
+// Run beside the isolated Release assemblies and Translations.
 static class OMDbMetadata
 {
     const string Key = "fixture-key";
@@ -48,7 +48,6 @@ static class OMDbMetadata
             }
         }
 
-        Check("x86 fixture", !Environment.Is64BitProcess);
         var log = CaptureLogs();
         CheckMaskedKeyFields();
 

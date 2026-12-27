@@ -15,7 +15,7 @@ using TMDbLib.Client;
 using TMDbLib.Utilities.Serializer;
 using Result = EmberAPI.Interfaces.ModuleResult_Data_Movie;
 
-// Run beside isolated Release x86 dependencies and Translations.
+// Run beside isolated Release dependencies and Translations.
 static class TMDbInitialization
 {
     const BindingFlags PrivateInstance = BindingFlags.NonPublic | BindingFlags.Instance;
@@ -25,7 +25,6 @@ static class TMDbInitialization
 
     static void Main(string[] args)
     {
-        Check("x86 process", Environment.Is64BitProcess, false);
         WebRequest.DefaultWebProxy = null;
         ThreadPool.SetMinThreads(8, 8);
         TMDB_Data.ConfigScrapeOptions_Movie = Fields;

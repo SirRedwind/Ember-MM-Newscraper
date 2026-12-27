@@ -19,7 +19,7 @@ using TMDbLib.Client;
 using TMDbLib.Objects.Find;
 using TMDbLib.Utilities.Serializer;
 
-// Use --baseline with the eighth checkpoint and no arguments with the rebuilt x86 assemblies.
+// Use --baseline with the eighth checkpoint and no arguments with the rebuilt assemblies.
 static class TMDbMetadata
 {
     const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
@@ -34,7 +34,6 @@ static class TMDbMetadata
     {
         WebRequest.DefaultWebProxy = null;
         ThreadPool.SetMinThreads(12, 12);
-        Check("x86", Environment.Is64BitProcess, false);
 #if SEASON_PARENT_BASELINE
         VerifyMissingSeasonParentBaseline();
         Console.WriteLine("Passed {0} TMDb parent season baseline assertions.", assertions);
@@ -729,7 +728,7 @@ static class TMDbMetadata
 
     static void VerifyInteractiveTVWorker(bool baseline, bool previewOnly)
     {
-        // Run beside the x86 app, shipped DB schema, translations and SQLite libraries.
+        // Run beside the app, shipped DB schema, translations and SQLite libraries.
         string app = AppDomain.CurrentDomain.BaseDirectory;
         Master.SettingsPath = Directory.CreateDirectory(Path.Combine(app, "InteractiveFixture", Guid.NewGuid().ToString("N"))).FullName;
         Master.eSettings.TVImagesDisplayImageSelect = previewOnly;

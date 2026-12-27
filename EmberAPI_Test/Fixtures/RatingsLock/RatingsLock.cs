@@ -12,7 +12,6 @@ static class RatingsLock
 
     static int Main()
     {
-        Check("x86 runtime", !Environment.Is64BitProcess);
         Verify("movie", MergeMovie);
         Verify("TV show", MergeShow);
         Verify("standalone episode", (ratings, options) => MergeEpisode(ratings, options, false));

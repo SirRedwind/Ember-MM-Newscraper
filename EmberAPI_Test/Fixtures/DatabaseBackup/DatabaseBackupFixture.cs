@@ -247,7 +247,9 @@ static class DatabaseBackupFixture
 
     static void DamagedAndMissing()
     {
+        Execute("BEGIN;"); // one write to the disk instead of thousands
         for (int i = 0; i < 400; i++) AddMovie("Filler " + i.ToString("D3"));
+        Execute("COMMIT;");
         ClearCopies();
         Reopen();
         string good = Copies("Daily").Single();

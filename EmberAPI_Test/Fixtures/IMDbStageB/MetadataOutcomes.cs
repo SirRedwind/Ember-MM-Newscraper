@@ -19,7 +19,6 @@ static class MetadataOutcomes
 
     static void Main(string[] args)
     {
-        Check("x86 process", Environment.Is64BitProcess, false);
         var failure = new MovieProvider(new Interfaces.ModuleResult_Data_Movie { RetrievalFailed = true });
         var noResult = new MovieProvider(new Interfaces.ModuleResult_Data_Movie());
         var unavailable = new MovieProvider(new Interfaces.ModuleResult_Data_Movie())

@@ -23,7 +23,6 @@ static class TelevisionTunes
     [STAThread]
     static void Main(string[] args)
     {
-        Check(!Environment.Is64BitProcess, "x86");
         ThreadPool.SetMinThreads(12, 12);
         ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
         if (args.Contains("--live"))
