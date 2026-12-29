@@ -50,6 +50,8 @@ $special = @{
     'IMDbStageB/StageB'         = @{ Modules = 'scraper.data.imdb' }
     'IMDbStageB/MetadataOutcomes' = @{ Own = $true; Runs = @('{program}') }
     'InfoPanel'                 = @{ Runs = @('{program} {out}.png') }
+    'KodiInterface'             = @{ Runs = @('', '--watched') }
+    'ListRows'                  = @{ Library = 'work' }
     'MediaInfoPersistentCache'  = @{ Own = $true; Runs = @('--regression {sample}') }
     'MediaInfoReuse'            = @{ Runs = @('--regression {sample}') }
     'MovieMetadataPilot'        = @{ Modules = 'IMDbData=scraper.data.imdb,TMDbData=scraper.data.tmdb,scraper.data.trakttv,scraper.data.omdb,scraper.data.ofdb,scraper.data.moviepilotde' }

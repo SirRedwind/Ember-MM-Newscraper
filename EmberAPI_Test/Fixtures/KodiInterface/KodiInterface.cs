@@ -492,6 +492,43 @@ static class KodiInterface
     }
 
     // A Kodi that was switched off gets the changes when it is running again, also after a restart of Ember.
+    // The marks of Kodi are saved in Ember, and the main window is told that the show changed, not only the episode.
+    static void WatchedMarks(FakeKodi kodi, object host)
+    {
+        var show = Show(); show.ShowPath = root + @"\TV\Show"; Touch(show.NfoPath);
+        new System.Data.SQLite.SQLiteCommand("INSERT INTO tvshowsource(strName, strPath) VALUES('TV', '" + root + "\\TV')", Master.DB.MyVideosDBConn).ExecuteNonQuery();
+        show.Source.ID = Master.DB.MyVideosDBConn.LastInsertRowId;
+        show = Master.DB.Save_TVShow(ref show, false, false, false, false);
+        var episode = new Database.DBElement(Enums.ContentType.TVEpisode) { ShowID = show.ID, ShowPath = show.ShowPath, Filename = Touch(root + @"\TV\Show\S01E01.mkv"), NfoPath = Touch(root + @"\TV\Show\S01E01.nfo"), Source = show.Source, IsOnline = true, TVShow = show.TVShow, TVEpisode = new EpisodeDetails { Title = "Episode", Season = 1, Episode = 1 } };
+        episode.ImagesContainer = new ImagesContainer();
+        episode = Master.DB.Save_TVEpisode(episode, false, false, false, true, false);
+        Check(show.ID > 0 && episode.ID > 0, "a show with an episode is in the database");
+        var instance = Activator.CreateInstance(tModule);
+        var settings = tModule.GetField("_SpecialSettings", Any).GetValue(instance); ((IList)settings.GetType().GetProperty("Hosts").GetValue(settings)).Add(host);
+        var events = new List<string>();
+        GenericEventHandler(instance, (type, id) => { lock (events) events.Add(type + " " + id); });
+        foreach (var kind in new[] { Enums.ContentType.TVShow, Enums.ContentType.TVSeason, Enums.ContentType.TVEpisode })
+        {
+            new System.Data.SQLite.SQLiteCommand("UPDATE episode SET Playcount = NULL, iLastPlayed = NULL", Master.DB.MyVideosDBConn).ExecuteNonQuery();
+            lock (events) events.Clear();
+            var element = kind == Enums.ContentType.TVShow ? Master.DB.Load_TVShow(show.ID, true, true) : kind == Enums.ContentType.TVSeason ? Master.DB.Load_TVSeason(show.ID, 1, true, true) : Master.DB.Load_TVEpisode(episode.ID, true);
+            var tTask = tModule.GetNestedType("KodiTask", Any); var task = Activator.CreateInstance(tTask);
+            foreach (var field in new[] { ("mDBElement", (object)element), ("mHost", host), ("mInternalType", Enum.Parse(tModule.GetNestedType("InternalType", Any), "GetPlaycount")), ("mType", Enums.ModuleEventType.Task) })
+            {
+                var member = tTask.GetField(field.Item1, Any); if (member != null) member.SetValue(task, field.Item2); else tTask.GetProperty(field.Item1, Any).SetValue(task, field.Item2);
+            }
+            tModule.GetMethod("AddTask", Any).Invoke(instance, new[] { task });
+            var clock = Stopwatch.StartNew(); while (!(bool)tModule.GetField("TasksDone", Any).GetValue(instance) && clock.ElapsedMilliseconds < 10000) { Application.DoEvents(); Thread.Sleep(5); }
+            string all; lock (events) all = string.Join(", ", events);
+            Check(Master.DB.Load_TVEpisode(episode.ID, true).TVEpisode.Playcount == 1, kind + ": the mark of Kodi is saved");
+            Check(all.Contains("AfterEdit_TVEpisode " + episode.ID) && all.EndsWith("AfterEdit_TVShow " + show.ID), kind + ": the show is refreshed after the episode: " + all);
+        }
+    }
+    static void GenericEventHandler(object instance, Action<Enums.ModuleEventType, object> action)
+    {
+        ((Interfaces.GenericModule)instance).GenericEvent += (Enums.ModuleEventType type, ref List<object> values) => action(type, values?.FirstOrDefault());
+    }
+
     static void CatchUp(FakeKodi first, FakeKodi second, object firstHost, object secondHost)
     {
         first.Clear(); second.Clear(); first.FailingEpisode = 0;
@@ -706,6 +743,7 @@ static class KodiInterface
         tModule = module.GetTypes().Single(t => t.Name == "KodiInterface"); tHost = tModule.GetNestedType("Host", Any); tSource = tModule.GetNestedType("Source", Any); tApi = module.GetTypes().Single(t => t.Name == "APIKodi");
         FakeKodi first = new FakeKodi(), second = new FakeKodi();
         object firstHost = NewHost(first, "One", "/storage/Movies/Action/", "/storage/TV/"), secondHost = NewHost(second, "Two", @"\\nas\Movies\Action", @"\\nas\TV");
+        if (args.Contains("--watched")) { Step("WatchedMarks"); WatchedMarks(first, firstHost); Master.DB.Close_MyVideos(); return; }
         Step("Version");
         Func<string, string> latest = json => HTTP.FindLatestVersion(json)?.ToString();
         Check(latest("[{\"tag_name\":\"v1.9.12-sirredwind.1\"},{\"tag_name\": \"v1.13.6-sirredwind.1\"},{\"tag_name\":\"v1.12.1\"}]") == "1.13.6", "the highest published version is found");

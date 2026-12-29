@@ -1226,6 +1226,8 @@ Public Class KodiInterface
                                                             mDBElement.TVEpisode.Playcount = Result.PlayCount
                                                             Master.DB.Save_TVEpisode(mDBElement, False, True, False, False, True)
                                                             RaiseEvent GenericEvent(Enums.ModuleEventType.AfterEdit_TVEpisode, New List(Of Object)(New Object() {mDBElement.ID}))
+                                                            'the show and the season have a watched mark too
+                                                            RaiseEvent GenericEvent(Enums.ModuleEventType.AfterEdit_TVShow, New List(Of Object)(New Object() {mDBElement.ShowID}))
                                                         End If
                                                         Report(New KodiTask With {.mDBElement = mDBElement, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, True)
                                                     End If
@@ -1242,6 +1244,7 @@ Public Class KodiInterface
                                         'Get TVSeason / TVShow Playcount
                                         Case Enums.ContentType.TVSeason, Enums.ContentType.TVShow
                                             If mDBElement.Episodes IsNot Nothing Then
+                                                Dim changed = False
                                                 For Each tEpisode In mDBElement.Episodes
                                                     If tEpisode.IsOnline OrElse FileUtils.Common.CheckOnlineStatus_TVEpisode(tEpisode, True) Then
                                                         If tEpisode.NfoPathSpecified Then
@@ -1252,6 +1255,7 @@ Public Class KodiInterface
                                                                     tEpisode.TVEpisode.LastPlayed = Result.LastPlayed
                                                                     tEpisode.TVEpisode.Playcount = Result.PlayCount
                                                                     Master.DB.Save_TVEpisode(tEpisode, False, True, False, False, True)
+                                                                    changed = True
                                                                     RaiseEvent GenericEvent(Enums.ModuleEventType.AfterEdit_TVEpisode, New List(Of Object)(New Object() {tEpisode.ID}))
                                                                 End If
                                                                 Report(New KodiTask With {.mDBElement = tEpisode, .mHost = mHost, .mInternalType = mInternalType, .mType = mType}, True)
@@ -1266,6 +1270,8 @@ Public Class KodiInterface
                                                         getError = True
                                                     End If
                                                 Next
+                                                'the show and its seasons have a watched mark too
+                                                If changed Then RaiseEvent GenericEvent(Enums.ModuleEventType.AfterEdit_TVShow, New List(Of Object)(New Object() {mDBElement.ShowID}))
                                             End If
                                     End Select
                                 Else

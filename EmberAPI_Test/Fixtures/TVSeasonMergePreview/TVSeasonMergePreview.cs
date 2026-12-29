@@ -158,13 +158,11 @@ static class TVSeasonMergePreview
             worker.WorkerSupportsCancellation = true;
             worker.ProgressChanged -= (ProgressChangedEventHandler)Delegate.CreateDelegate(
                 typeof(ProgressChangedEventHandler), form, formType.GetMethod("Scraper_ProgressChanged_TVSeason", All));
-            var rowTable = new DataTable();
-            rowTable.Columns.Add("Title", typeof(string));
-            rowTable.Columns.Add("idSeason", typeof(long));
-            rowTable.Columns.Add("SeasonText", typeof(string)).DefaultValue = "Season 3";
+            DataTable rowTable = null;
+            Master.DB.FillDataTable_TVSeason(ref rowTable, "SELECT * FROM seasonslist WHERE idSeason = 1454");
             var itemType = formType.GetNestedType("ScrapeItem", BindingFlags.Public | BindingFlags.NonPublic);
             var item = Activator.CreateInstance(itemType);
-            itemType.GetField("DataRow", All).SetValue(item, rowTable.Rows.Add(library.TVSeason.Title, library.ID));
+            itemType.GetField("DataRow", All).SetValue(item, rowTable.Rows[0]);
             itemType.GetField("ScrapeModifiers", All).SetValue(item, new Structures.ScrapeModifiers { SeasonNFO = true, TVSeasonMetadataPreview = true });
             var list = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(itemType));
             list.Add(item);

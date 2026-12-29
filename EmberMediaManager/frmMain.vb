@@ -1608,7 +1608,7 @@ Public Class frmMain
             Case Enums.ContentType.TVEpisode
                 Return String.Format("S{0:00}E{1:00} {2}", row.Item("Season"), row.Item("Episode"), row.Item("Title"))
             Case Enums.ContentType.TVSeason
-                Return row.Item("SeasonText").ToString
+                Return row.Item("Title").ToString
             Case Else
                 Return row.Item("ListTitle").ToString
         End Select
@@ -6142,6 +6142,19 @@ Public Class frmMain
                 End If
             End Using
         End Using
+    End Sub
+    ''' <summary>
+    ''' Refresh the seasons of a TVShow, if they are the ones in the list
+    ''' </summary>
+    Private Sub DataGridView_Rows_Update_TVSeasons(ByVal tvshowId As Long)
+        If InvokeRequired Then
+            BeginInvoke(New Action(Of Long)(AddressOf DataGridView_Rows_Update_TVSeasons), tvshowId)
+            Return
+        End If
+        If Not dtTVSeasons.Columns.Contains("idShow") Then Return
+        For Each id In dtTVSeasons.Select(String.Concat("idShow = ", tvshowId)).Select(Function(f) Convert.ToInt64(f.Item("idSeason"))).ToArray
+            DataGridView_Row_Update_TVSeason(id)
+        Next
     End Sub
     ''' <summary>
     ''' Refresh a single TVShow row with informations from DB
@@ -18352,6 +18365,7 @@ Public Class frmMain
 
             Case Enums.ModuleEventType.AfterEdit_TVShow
                 DataGridView_Row_Update_TVShow(Convert.ToInt64(_params(0)))
+                DataGridView_Rows_Update_TVSeasons(Convert.ToInt64(_params(0)))
 
             Case Enums.ModuleEventType.Remove_Movie
                 DataGridView_Row_Remove_Movie(Convert.ToInt64(_params(0)))

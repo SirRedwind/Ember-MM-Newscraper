@@ -4,6 +4,13 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Scraping one season, and watched marks of shows (1.19.1, 2026-12-29)
+
+- Scraping a season closed Ember with "Column 'SeasonText' does not belong to table". The names for the progress box and the report (1.14.7) used a column that the season list does not have; it is `Title`. All seasons were affected, from 1.14.7 to 1.19.0. Nothing had been scraped or saved when it happened. Reported by movieview in the Kodi forum.
+- The fixture of the season worker had missed it, because it created its row itself, with that column. It now takes the row from the database. The new fixture `ListRows` fills all five lists from the database and asks the main window for the name of every row.
+- *Get Watched State* of the Kodi interface for a show, a season or an episode saved the marks, but only the rows of the episodes were refreshed. The show kept its old mark in the list until the next start. The show and its seasons are now refreshed too. The same was missing in the Trakt interface for seasons and episodes. Found while following a comment of bobrap in the Kodi forum.
+- Tests: `ListRows` (new), `TVSeasonMergePreview` and `KodiInterface` extended. All three fail with 1.19.0 and pass now; all fixtures pass on x64 and x86. A season of a private copy with dummy files was scraped and saved on a hidden desktop, and its images were kept.
+
 ## One command for all fixtures (tests only, 2026-12-27)
 
 - `EmberAPI_Test/run-fixtures.ps1` compiles and runs every fixture on x64 and x86. Before, 28 of the fixtures did not run in the common run, or only on one architecture, because they needed modules, parameters or a copy of the production library, and most of them accepted only x86.

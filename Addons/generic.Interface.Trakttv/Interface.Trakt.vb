@@ -384,6 +384,7 @@ Public Class Addon
                                                DBElement.TVEpisode.Episode,
                                                DBElement.TVEpisode.Title))
                     RaiseEvent GenericEvent(Enums.ModuleEventType.AfterEdit_TVEpisode, New List(Of Object)(New Object() {DBElement.ID}))
+                    RaiseEvent GenericEvent(Enums.ModuleEventType.AfterEdit_TVShow, New List(Of Object)(New Object() {DBElement.ShowID}))
                 End If
             End If
         Next
@@ -414,7 +415,7 @@ Public Class Addon
                     End If
                 End If
             Next
-            RaiseEvent GenericEvent(Enums.ModuleEventType.AfterEdit_TVSeason, New List(Of Object)(New Object() {DBTVSeason.ID}))
+            RaiseEvent GenericEvent(Enums.ModuleEventType.AfterEdit_TVShow, New List(Of Object)(New Object() {DBTVSeason.ShowID}))
         Next
     End Sub
     ''' <summary>
