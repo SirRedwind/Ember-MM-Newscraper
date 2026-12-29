@@ -606,7 +606,7 @@ Public Class TaskManager
                                                          .EventType = Enums.TaskManagerEventType.SimpleMessage,
                                                          .Message = tmpDBElement.TVShow.Title})
 
-                            Master.DB.Save_TVShow(tmpDBElement, True, True, False, False)
+                            Master.DB.Save_TVShow(tmpDBElement, True, True, False, False, Nothing, emberOnly:=True)
 
                             bwTaskManager.ReportProgress(-1, New ProgressValue With {
                                                          .ContentType = tTaskItem.ContentType,
@@ -765,7 +765,7 @@ Public Class TaskManager
                                                      .EventType = Enums.TaskManagerEventType.SimpleMessage,
                                                      .Message = String.Format("{0}: {1} {2}", tmpDBElement.TVShow.Title, Master.eLang.GetString(650, "Season"), tmpDBElement.TVSeason.Season.ToString)})
 
-                        Master.DB.Save_TVSeason(tmpDBElement, True, True, False)
+                        Master.DB.Save_TVSeason(tmpDBElement, True, False, False)
 
                         seasonRefreshes.Add(tmpDBElement.ID)
                     End If
@@ -835,7 +835,7 @@ Public Class TaskManager
                                                      .EventType = Enums.TaskManagerEventType.SimpleMessage,
                                                      .Message = tmpDBElement.TVShow.Title})
 
-                        Master.DB.Save_TVShow(tmpDBElement, True, True, False, False)
+                        Master.DB.Save_TVShow(tmpDBElement, True, True, False, False, Nothing, emberOnly:=True)
 
                         bwTaskManager.ReportProgress(-1, New ProgressValue With {
                                                      .ContentType = tTaskItem.ContentType,

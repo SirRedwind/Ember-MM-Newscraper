@@ -90,6 +90,8 @@ static class KodiInterface
             var show = new JObject { ["tvshowid"] = 2, ["title"] = "Show", ["art"] = ShowArt, ["uniqueid"] = new JObject() };
             var episode = new JObject { ["episodeid"] = 3, ["title"] = "Episode", ["episode"] = 1, ["season"] = 1, ["playcount"] = 1, ["lastplayed"] = "2026-11-02 20:00:00", ["art"] = new JObject { ["thumb"] = "image://video@x/" } };
             var set = new JObject { ["setid"] = 4, ["title"] = "Set", ["art"] = new JObject { ["fanart"] = "image://http%3a%2f%2fexample.invalid%2ff.jpg/" } };
+            // like Kodi: an empty text in a list rejects the whole item
+            if (method.Contains(".Set") && p.Properties().Any(v => v.Value is JArray list && list.Any(t => string.IsNullOrWhiteSpace((string)t)))) return null;
             switch (method)
             {
                 case "JSONRPC.Ping": return "pong";
@@ -241,6 +243,12 @@ static class KodiInterface
         Check(Update(host, "UpdateInfo_TVEpisode", episode), "episode updated");
         sent = kodi.Last("VideoLibrary.SetEpisodeDetails");
         foreach (string name in new[] { "playcount", "lastplayed", "userrating", "dateadded" }) Check(sent[name] == null, "episode: " + name + " is not overwritten");
+        episode.TVEpisode.Directors = new List<string> { "" }; episode.TVEpisode.Credits = new List<string> { "Writer", " " };
+        Check(Update(host, "UpdateInfo_TVEpisode", episode), "episode with an empty director updated");
+        sent = kodi.Last("VideoLibrary.SetEpisodeDetails");
+        Check(!sent["director"].Any() && sent["writer"].Count() == 1, "episode: only names with text are sent");
+        var blank = Movie(); blank.Movie.Directors = new List<string> { "", "Director" }; blank.Movie.Studios = new List<string> { "" };
+        Check(Update(host, "UpdateInfo_Movie", blank) && kodi.Last("VideoLibrary.SetMovieDetails")["director"].Count() == 1, "movie with an empty director and studio updated");
 
         var set = new Database.DBElement(Enums.ContentType.MovieSet) { MovieSet = new Movieset { Title = "Set" } };
         set.ImagesContainer = new ImagesContainer();

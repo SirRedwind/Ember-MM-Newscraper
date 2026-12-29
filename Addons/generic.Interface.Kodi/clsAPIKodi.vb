@@ -748,6 +748,12 @@ Namespace Kodi
             Return strRemotePath
         End Function
         ''' <summary>
+        ''' Kodi rejects the whole item (-32602) if a list contains an empty text
+        ''' </summary>
+        Private Shared Function WithoutBlanks(ByVal values As List(Of String)) As List(Of String)
+            Return values.Where(Function(value) Not String.IsNullOrWhiteSpace(value)).ToList()
+        End Function
+        ''' <summary>
         ''' 
         ''' </summary>
         ''' <param name="LocalPath"></param>
@@ -1635,25 +1641,25 @@ Namespace Kodi
 
                     'arrays
                     'Countries
-                    Dim mCountryList As List(Of String) = If(mDBElement.Movie.CountriesSpecified, mDBElement.Movie.Countries, New List(Of String))
+                    Dim mCountryList As List(Of String) = WithoutBlanks(mDBElement.Movie.Countries)
 
                     'Directors
-                    Dim mDirectorList As List(Of String) = If(mDBElement.Movie.DirectorsSpecified, mDBElement.Movie.Directors, New List(Of String))
+                    Dim mDirectorList As List(Of String) = WithoutBlanks(mDBElement.Movie.Directors)
 
                     'Genres
-                    Dim mGenreList As List(Of String) = If(mDBElement.Movie.GenresSpecified, mDBElement.Movie.Genres, New List(Of String))
+                    Dim mGenreList As List(Of String) = WithoutBlanks(mDBElement.Movie.Genres)
 
                     'Studios
-                    Dim mStudioList As List(Of String) = If(mDBElement.Movie.StudiosSpecified, mDBElement.Movie.Studios, New List(Of String))
+                    Dim mStudioList As List(Of String) = WithoutBlanks(mDBElement.Movie.Studios)
 
                     'Tags
-                    Dim mTagList As List(Of String) = If(mDBElement.Movie.TagsSpecified, mDBElement.Movie.Tags, New List(Of String))
+                    Dim mTagList As List(Of String) = WithoutBlanks(mDBElement.Movie.Tags)
 
                     'TVShowLinks
-                    Dim mTVShowLinks As List(Of String) = If(mDBElement.Movie.ShowLinksSpecified, mDBElement.Movie.ShowLinks, New List(Of String))
+                    Dim mTVShowLinks As List(Of String) = WithoutBlanks(mDBElement.Movie.ShowLinks)
 
                     'Writers (Credits)
-                    Dim mWriterList As List(Of String) = If(mDBElement.Movie.CreditsSpecified, mDBElement.Movie.Credits, New List(Of String))
+                    Dim mWriterList As List(Of String) = WithoutBlanks(mDBElement.Movie.Credits)
 
 
                     'string or null/nothing
@@ -1954,10 +1960,10 @@ Namespace Kodi
 
                     'arrays
                     'Directors
-                    Dim mDirectorList As List(Of String) = If(mDBElement.TVEpisode.DirectorsSpecified, mDBElement.TVEpisode.Directors, New List(Of String))
+                    Dim mDirectorList As List(Of String) = WithoutBlanks(mDBElement.TVEpisode.Directors)
 
                     'Writers (Credits)
-                    Dim mWriterList As List(Of String) = If(mDBElement.TVEpisode.CreditsSpecified, mDBElement.TVEpisode.Credits, New List(Of String))
+                    Dim mWriterList As List(Of String) = WithoutBlanks(mDBElement.TVEpisode.Credits)
 
                     'string or null/nothing
                     Dim mFanart As String = If(mDBElement.ImagesContainer.Fanart.LocalFilePathSpecified,
@@ -2229,13 +2235,13 @@ Namespace Kodi
 
                     'arrays
                     'Genres
-                    Dim mGenreList As List(Of String) = If(mDBElement.TVShow.GenresSpecified, mDBElement.TVShow.Genres, New List(Of String))
+                    Dim mGenreList As List(Of String) = WithoutBlanks(mDBElement.TVShow.Genres)
 
                     'Studios
-                    Dim mStudioList As List(Of String) = If(mDBElement.TVShow.StudiosSpecified, mDBElement.TVShow.Studios, New List(Of String))
+                    Dim mStudioList As List(Of String) = WithoutBlanks(mDBElement.TVShow.Studios)
 
                     'Tags
-                    Dim mTagList As List(Of String) = If(mDBElement.TVShow.Tags.Count > 0, mDBElement.TVShow.Tags, New List(Of String))
+                    Dim mTagList As List(Of String) = WithoutBlanks(mDBElement.TVShow.Tags)
 
                     'string or null/nothing
                     Dim mBanner As String = If(mDBElement.ImagesContainer.Banner.LocalFilePathSpecified,

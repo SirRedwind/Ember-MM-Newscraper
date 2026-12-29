@@ -522,7 +522,7 @@ Namespace TVDBs
                     Dim charsToTrim() As Char = {"|"c, ","c}
                     CreditsList.AddRange(EpisodeInfo.Writer.Trim(charsToTrim).Split(charsToTrim))
                     For Each aCredits As String In CreditsList
-                        nEpisode.Credits.Add(aCredits.Trim)
+                        If Not String.IsNullOrWhiteSpace(aCredits) Then nEpisode.Credits.Add(aCredits.Trim)
                     Next
                 End If
             End If
@@ -534,7 +534,7 @@ Namespace TVDBs
                     Dim charsToTrim() As Char = {"|"c, ","c}
                     DirectorsList.AddRange(EpisodeInfo.Director.Trim(charsToTrim).Split(charsToTrim))
                     For Each aDirector As String In DirectorsList
-                        nEpisode.Directors.Add(aDirector.Trim)
+                        If Not String.IsNullOrWhiteSpace(aDirector) Then nEpisode.Directors.Add(aDirector.Trim)
                     Next
                 End If
             End If

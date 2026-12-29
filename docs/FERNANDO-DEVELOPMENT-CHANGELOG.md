@@ -4,13 +4,20 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Changes that only concern Ember, and empty names (1.19.3, 2026-12-29)
+
+- Locking or unlocking a TV show sent the show and all its episodes to Kodi, which knows no locks, and read and compared all season images again. In a session of the production library with 1.19.1, about 1,170 episode updates were sent in 12 minutes, most of them because of locks, and a save had to wait almost a minute. Changing the scraper language of a show did the same. `Save_TVShow` has a new parameter `emberOnly` for both. Movies, movie sets, seasons and episodes were not affected, and marks are never sent.
+- Six episodes of a show failed in Kodi with error -32602. They had a director without a name, and Kodi rejects the whole item because of one empty text in a list. In the production library 302 episodes of 24 shows have such a director. Empty directors, writers and creators are no longer taken from TVDB, from NFO files or from the database, and no longer saved. The Kodi interface also leaves out empty genres, studios, tags, countries and show links.
+- `<director />` stays in an existing NFO file until Ember writes that file the next time.
+- Tests: `EmberOnlyChanges` (new) and `KodiInterface` with a Kodi that rejects empty texts. Both fail with 1.19.2.
+
 ## Folders that cannot be read, and a Kodi that does not answer (1.19.2, 2026-12-29)
 
-- The three faults were found while reading the source of Viper_1st (review 4), whose own build protects against them. The changes are our own code. None of them has been seen in the production library.
+- The three faults were found while reading the source of Viper_1st (review 4), whose own build protects against them. The changes are our own code. None of them has been seen in the production library. This build was replaced by 1.19.3 before it was used.
 - Cleaning the database asked Windows if a file exists. Windows also says "no" if the file is there but cannot be read, for example because of its access rights or a failing connection, so the movies of such a folder were removed from the library although their source could be reached. Now only a file that Windows reports as not found counts as gone. The folder is kept and named in the message. The question about missing files after an update uses the same check.
 - A folder with movies that could not be read was only written to the log, and the time of the last scan was saved before the scan. New movies in it could be skipped by later scans. As for TV shows, the folder is now named after the update and the time is kept. The same for a TV show that is a source itself, and for the scan of a single show.
 - Kodi: no answer to "are you scanning?" counted as "no". Ember went on in the middle of a scan and did not find the new movie. It now asks again: 3 times before a scan, 10 times while it waits for the end of one. No answers are a warning in the log, not an error.
-- Audio channels: for a few AAC files MediaInfo reports "2 / 22 / 22", or 17 original channels, and Ember took the highest number. Numbers above 8 are now used only if the file gives no other one. Existing entries are corrected when the file is scanned again. Four episodes of the production library are affected. "7 / 6" of DTS files is right, that is 6.1 sound.
+- Audio channels: for a few AAC files MediaInfo reports "2 / 22 / 22", or 17 original channels, and Ember took the highest number. Numbers above 8 are now used only if the file gives no other one. Existing entries are corrected when the file is scanned again. Four episodes of the production library had such a number; a new scan with 1.19.1 already corrected them. "7 / 6" of DTS files is right, that is 6.1 sound.
 - Tests: `LibraryScan` with folders closed by access rights, `KodiInterface` with a Kodi that stops answering, `MediaInfoReuse` with the values above.
 
 ## Scraping one season, and watched marks of shows (1.19.1, 2026-12-29, accepted 2026-12-29)

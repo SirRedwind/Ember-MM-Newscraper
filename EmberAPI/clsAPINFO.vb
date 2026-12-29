@@ -1246,8 +1246,18 @@ Public Class NFO
         Next
     End Sub
 
+    ''' <summary>
+    ''' Removes names without any text. Providers and older NFO files contain them (&lt;director /&gt;), and Kodi rejects the whole item because of one.
+    ''' </summary>
+    Friend Shared Sub RemoveBlankNames(ParamArray lists As List(Of String)())
+        For Each names In lists
+            names?.RemoveAll(Function(name) String.IsNullOrWhiteSpace(name))
+        Next
+    End Sub
+
     Public Shared Function CleanNFO_Movies(ByVal mNFO As MediaContainers.Movie) As MediaContainers.Movie
         If mNFO IsNot Nothing Then
+            RemoveBlankNames(mNFO.Credits, mNFO.Directors)
             mNFO.Outline = mNFO.Outline.Replace(vbCrLf, vbLf).Replace(vbLf, vbCrLf)
             mNFO.Plot = mNFO.Plot.Replace(vbCrLf, vbLf).Replace(vbLf, vbCrLf)
             mNFO.Premiered = NumUtils.DateToISO8601Date(mNFO.Premiered)
@@ -1294,6 +1304,7 @@ Public Class NFO
 
     Public Shared Function CleanNFO_TVEpisodes(ByVal eNFO As MediaContainers.EpisodeDetails) As MediaContainers.EpisodeDetails
         If eNFO IsNot Nothing Then
+            RemoveBlankNames(eNFO.Credits, eNFO.Directors)
             eNFO.Aired = NumUtils.DateToISO8601Date(eNFO.Aired)
             eNFO.Votes = NumUtils.CleanVotes(eNFO.Votes)
             If eNFO.FileInfoSpecified Then
@@ -1316,6 +1327,7 @@ Public Class NFO
 
     Public Shared Function CleanNFO_TVShow(ByVal mNFO As MediaContainers.TVShow) As MediaContainers.TVShow
         If mNFO IsNot Nothing Then
+            RemoveBlankNames(mNFO.Creators, mNFO.Directors)
             mNFO.Plot = mNFO.Plot.Replace(vbCrLf, vbLf).Replace(vbLf, vbCrLf)
             mNFO.Premiered = NumUtils.DateToISO8601Date(mNFO.Premiered)
             mNFO.Votes = NumUtils.CleanVotes(mNFO.Votes)

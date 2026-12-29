@@ -2589,7 +2589,7 @@ Public Class Database
                                                    "AS A INNER JOIN actors AS B ON (A.idWriter = B.idActor) WHERE A.idMovie = ", _movieDB.ID, ";")
             Using SQLreader As SQLiteDataReader = SQLcommand.ExecuteReader()
                 While SQLreader.Read
-                    If Not DBNull.Value.Equals(SQLreader("strActor")) Then _movieDB.Movie.Credits.Add(SQLreader("strActor").ToString)
+                    If Not String.IsNullOrWhiteSpace(SQLreader("strActor").ToString) Then _movieDB.Movie.Credits.Add(SQLreader("strActor").ToString)
                 End While
             End Using
         End Using
@@ -2600,7 +2600,7 @@ Public Class Database
                                                    "AS A INNER JOIN actors AS B ON (A.idDirector = B.idActor) WHERE A.idMovie = ", _movieDB.ID, ";")
             Using SQLreader As SQLiteDataReader = SQLcommand.ExecuteReader()
                 While SQLreader.Read
-                    If Not DBNull.Value.Equals(SQLreader("strActor")) Then _movieDB.Movie.Directors.Add(SQLreader("strActor").ToString)
+                    If Not String.IsNullOrWhiteSpace(SQLreader("strActor").ToString) Then _movieDB.Movie.Directors.Add(SQLreader("strActor").ToString)
                 End While
             End Using
         End Using
@@ -3022,7 +3022,7 @@ Public Class Database
                                                    "AS A INNER JOIN actors AS B ON (A.idWriter = B.idActor) WHERE A.idEpisode = ", _TVDB.ID, ";")
             Using SQLreader As SQLiteDataReader = SQLcommand.ExecuteReader()
                 While SQLreader.Read
-                    If Not DBNull.Value.Equals(SQLreader("strActor")) Then _TVDB.TVEpisode.Credits.Add(SQLreader("strActor").ToString)
+                    If Not String.IsNullOrWhiteSpace(SQLreader("strActor").ToString) Then _TVDB.TVEpisode.Credits.Add(SQLreader("strActor").ToString)
                 End While
             End Using
         End Using
@@ -3033,7 +3033,7 @@ Public Class Database
                                                    "AS A INNER JOIN actors AS B ON (A.idDirector = B.idActor) WHERE A.idEpisode = ", _TVDB.ID, ";")
             Using SQLreader As SQLiteDataReader = SQLcommand.ExecuteReader()
                 While SQLreader.Read
-                    If Not DBNull.Value.Equals(SQLreader("strActor")) Then _TVDB.TVEpisode.Directors.Add(SQLreader("strActor").ToString)
+                    If Not String.IsNullOrWhiteSpace(SQLreader("strActor").ToString) Then _TVDB.TVEpisode.Directors.Add(SQLreader("strActor").ToString)
                 End While
             End Using
         End Using
@@ -3360,7 +3360,7 @@ Public Class Database
                                                    "WHERE directorlinktvshow.idShow = ", _TVDB.ID, ";")
             Using SQLreader As SQLiteDataReader = SQLcommand.ExecuteReader()
                 While SQLreader.Read
-                    If Not DBNull.Value.Equals(SQLreader("strActor")) Then _TVDB.TVShow.Directors.Add(SQLreader("strActor").ToString)
+                    If Not String.IsNullOrWhiteSpace(SQLreader("strActor").ToString) Then _TVDB.TVShow.Directors.Add(SQLreader("strActor").ToString)
                 End While
             End Using
         End Using
@@ -3568,6 +3568,7 @@ Public Class Database
 
     Public Function Save_Movie(ByVal dbElement As DBElement, ByVal batchMode As Boolean, ByVal toNfo As Boolean, ByVal toDisk As Boolean, ByVal doSync As Boolean, ByVal forceFileCleanup As Boolean) As DBElement
         If dbElement.Movie Is Nothing Then Return dbElement
+        NFO.RemoveBlankNames(dbElement.Movie.Credits, dbElement.Movie.Directors)
         If toDisk Then ArtworkDownloads.Prepare(dbElement, False, Nothing)
 
         Dim sqlTransaction As SQLiteTransaction = Nothing
@@ -4306,6 +4307,7 @@ Public Class Database
     Private Function Save_TVEpisode(dbElement As DBElement, batchMode As Boolean, toNfo As Boolean, toDisk As Boolean,
                                     doSeasonCheck As Boolean, doSync As Boolean, forceIsNewFlag As Boolean, timings As EpisodeSaveTimings) As DBElement
         If dbElement.TVEpisode Is Nothing Then Return dbElement
+        NFO.RemoveBlankNames(dbElement.TVEpisode.Credits, dbElement.TVEpisode.Directors)
         If toDisk Then ArtworkDownloads.Prepare(dbElement, False, Nothing)
 
         Dim sqlTransaction As SQLiteTransaction = Nothing
@@ -4949,8 +4951,11 @@ Public Class Database
         Return Save_TVShow(dbElement, batchMode, toNfo, toDisk, withEpisodes, Nothing)
     End Function
 
-    Public Function Save_TVShow(ByRef dbElement As DBElement, ByVal batchMode As Boolean, ByVal toNfo As Boolean, ByVal toDisk As Boolean, ByVal withEpisodes As Boolean, progress As Action(Of Integer, Integer)) As DBElement
+    ''' <param name="emberOnly">The change means nothing outside Ember (lock state, scraper language): nothing is sent to other programs and the season images stay as they are.</param>
+    Public Function Save_TVShow(ByRef dbElement As DBElement, ByVal batchMode As Boolean, ByVal toNfo As Boolean, ByVal toDisk As Boolean, ByVal withEpisodes As Boolean, progress As Action(Of Integer, Integer),
+                                Optional emberOnly As Boolean = False) As DBElement
         If dbElement.TVShow Is Nothing Then Return dbElement
+        NFO.RemoveBlankNames(dbElement.TVShow.Creators, dbElement.TVShow.Directors)
         If toDisk Then ArtworkDownloads.Prepare(dbElement, withEpisodes, Nothing)
 
         Dim completed As Integer = 0
@@ -5188,10 +5193,10 @@ Public Class Database
 
                 'save season informations
                 'the sync of the show at the end contains its seasons and episodes
-                Dim syncParts = Not dbElement.NfoPathSpecified
+                Dim syncParts = Not emberOnly AndAlso Not dbElement.NfoPathSpecified
                 If dbElement.SeasonsSpecified Then
                     For Each nSeason As DBElement In dbElement.Seasons
-                        Save_TVSeason(nSeason, True, True, syncParts)
+                        Save_TVSeason(nSeason, True, Not emberOnly, syncParts)
                         completed += 1
                         progress?.Invoke(completed, total)
                     Next
@@ -5261,7 +5266,7 @@ Public Class Database
                          timings.NfoWrites * millisecondsPerTick, nfoPreparation * millisecondsPerTick, timings.Artwork * millisecondsPerTick,
                          timings.FileDates * millisecondsPerTick, timings.Sync * millisecondsPerTick, timings.NfoUnchanged)
         End If
-        ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.Sync_TVShow, Nothing, Nothing, False, dbElement)
+        If Not emberOnly Then ModulesManager.Instance.RunGeneric(Enums.ModuleEventType.Sync_TVShow, Nothing, Nothing, False, dbElement)
         progress?.Invoke(total, total)
 
         Return dbElement
@@ -6199,7 +6204,7 @@ Public Class Database
             Using SQLreader As SQLiteDataReader = SQLcommand.ExecuteReader()
                 While SQLreader.Read
                     Dim tmpDBElement As DBElement = Load_TVShow(Convert.ToInt64(SQLreader("idShow")), False, False)
-                    Save_TVShow(tmpDBElement, BatchMode, True, False, False)
+                    Save_TVShow(tmpDBElement, BatchMode, True, False, False, Nothing, emberOnly:=True)
                 End While
             End Using
         End Using
