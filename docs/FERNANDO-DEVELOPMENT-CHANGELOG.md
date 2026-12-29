@@ -4,7 +4,7 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
-## Changes that only concern Ember, and empty names (1.19.3, 2026-12-29)
+## Changes that only concern Ember, and empty names (1.19.3, 2026-12-29, accepted 2026-12-29)
 
 - Locking or unlocking a TV show sent the show and all its episodes to Kodi, which knows no locks, and read and compared all season images again. In a session of the production library with 1.19.1, about 1,170 episode updates were sent in 12 minutes, most of them because of locks, and a save had to wait almost a minute. Changing the scraper language of a show did the same. `Save_TVShow` has a new parameter `emberOnly` for both. Movies, movie sets, seasons and episodes were not affected, and marks are never sent.
 - Six episodes of a show failed in Kodi with error -32602. They had a director without a name, and Kodi rejects the whole item because of one empty text in a list. In the production library 302 episodes of 24 shows have such a director. Empty directors, writers and creators are no longer taken from TVDB, from NFO files or from the database, and no longer saved. The Kodi interface also leaves out empty genres, studios, tags, countries and show links.
