@@ -1331,7 +1331,7 @@ Public Class Scanner
             Try
                 lFi.AddRange(di.GetFiles)
             Catch ex As Exception
-                logger.Error(ex, New StackFrame().GetMethod().Name)
+                AddUnreachablePath(di.FullName, ex)
             End Try
             lFi.RemoveAll(Function(f) IsTooLong(f.FullName, False))
 
@@ -1486,7 +1486,7 @@ Public Class Scanner
             Dim strMoviePath As String = String.Empty
 
             Dim dInfo As New DirectoryInfo(strScanPath)
-            Dim dList As IEnumerable(Of DirectoryInfo) = Nothing
+            Dim dList As IEnumerable(Of DirectoryInfo) = New List(Of DirectoryInfo)
 
             Try
 
@@ -1497,13 +1497,13 @@ Public Class Scanner
                     Try
                         dList = dInfo.GetDirectories.Where(Function(s) (Master.eSettings.MovieGeneralIgnoreLastScan OrElse sSource.Recursive OrElse s.LastWriteTime > SourceLastScan) AndAlso IsValidDir(s, False)).OrderBy(Function(d) d.LastWriteTime)
                     Catch ex As Exception
-                        logger.Error(ex, New StackFrame().GetMethod().Name)
+                        AddUnreachablePath(strScanPath, ex)
                     End Try
                 Else
                     Try
                         dList = dInfo.GetDirectories.Where(Function(s) (Master.eSettings.MovieGeneralIgnoreLastScan OrElse sSource.Recursive OrElse s.LastWriteTime > SourceLastScan) AndAlso IsValidDir(s, False)).OrderBy(Function(d) d.Name)
                     Catch ex As Exception
-                        logger.Error(ex, New StackFrame().GetMethod().Name)
+                        AddUnreachablePath(strScanPath, ex)
                     End Try
                 End If
 
@@ -1603,13 +1603,13 @@ Public Class Scanner
                     Try
                         inList = dInfo.GetDirectories.Where(Function(d) (Master.eSettings.TVGeneralIgnoreLastScan OrElse d.LastWriteTime > SourceLastScan) AndAlso IsValidDir(d, True)).OrderBy(Function(d) d.LastWriteTime)
                     Catch ex As Exception
-                        logger.Error(ex, New StackFrame().GetMethod().Name)
+                        AddUnreachablePath(dInfo.FullName, ex)
                     End Try
                 Else
                     Try
                         inList = dInfo.GetDirectories.Where(Function(d) (Master.eSettings.TVGeneralIgnoreLastScan OrElse d.LastWriteTime > SourceLastScan) AndAlso IsValidDir(d, True)).OrderBy(Function(d) d.Name)
                     Catch ex As Exception
-                        logger.Error(ex, New StackFrame().GetMethod().Name)
+                        AddUnreachablePath(dInfo.FullName, ex)
                     End Try
                 End If
 
@@ -1819,7 +1819,8 @@ Public Class Scanner
                             Dim inList As IEnumerable(Of DirectoryInfo) = New List(Of DirectoryInfo)
                             Try
                                 inList = inInfo.GetDirectories.Where(Function(d) (Master.eSettings.TVGeneralIgnoreLastScan OrElse d.LastWriteTime > SourceLastScan) AndAlso IsValidDir(d, True)).OrderBy(Function(d) d.Name)
-                            Catch
+                            Catch ex As Exception
+                                AddUnreachablePath(inInfo.FullName, ex)
                             End Try
 
                             Dim knownPaths As New HashSet(Of String)(TVEpisodePaths, StringComparer.Ordinal)
@@ -1879,10 +1880,8 @@ Public Class Scanner
                                     'keep the last scan time, otherwise everything that has been added since then would be skipped later on
                                     AddUnreachablePath(sSource.Path, Nothing)
                                 ElseIf sSource.Recursive OrElse (Master.eSettings.MovieGeneralIgnoreLastScan OrElse Directory.GetLastWriteTime(sSource.Path) > SourceLastScan) Then
-                                    'save the scan time back to the db
-                                    parLastScan.Value = DateTime.Now
-                                    parID.Value = sSource.ID
-                                    SQLUpdatecommand.ExecuteNonQuery()
+                                    Dim scanStart As DateTime = DateTime.Now
+                                    Dim unreachableCount As Integer = _unreachablePaths.Count
                                     Try
                                         If Master.eSettings.MovieSortBeforeScan OrElse sSource.IsSingle Then
                                             FileUtils.SortFiles(SQLreader("strPath").ToString)
@@ -1892,6 +1891,12 @@ Public Class Scanner
                                     End Try
                                     bwPrelim.ReportProgress(-1, New ProgressValue With {.EventType = Enums.ScannerEventType.CurrentSource, .Message = String.Format("{0} ({1})", sSource.Name, sSource.Path)})
                                     ScanSourceDirectory_Movie(sSource, True)
+                                    'keep the last scan time if something could not be read, otherwise its new files would be skipped later on
+                                    If _unreachablePaths.Count = unreachableCount Then
+                                        parLastScan.Value = scanStart
+                                        parID.Value = sSource.ID
+                                        SQLUpdatecommand.ExecuteNonQuery()
+                                    End If
                                 End If
                                 If bwPrelim.CancellationPending Then
                                     e.Cancel = True

@@ -524,7 +524,7 @@ Public Class Database
     ''' <summary>
     ''' Removes entries whose files no longer exist
     ''' </summary>
-    ''' <returns>Source folders that could not be reached. Nothing that belongs to them has been removed.</returns>
+    ''' <returns>Folders that could not be read. Nothing that belongs to them has been removed.</returns>
     ''' <exception cref="DatabaseBackupException">The database could not be copied before cleaning. Nothing has been removed.</exception>
     Public Function Clean(ByVal CleanMovies As Boolean, ByVal CleanMovieSets As Boolean, ByVal CleanTVShows As Boolean, Optional ByVal SourceIDs As List(Of Long) = Nothing) As List(Of String)
         Dim unavailable As New SourceAvailability
@@ -792,18 +792,45 @@ Public Class Database
     ''' </summary>
     Private Class SourceAvailability
 
+        ''' <summary>
+        ''' Sources that are not available, and folders with a file that cannot be checked
+        ''' </summary>
         Public ReadOnly Property Paths As New List(Of String)
 
-        ''' <returns>Nothing if the source folder is not available</returns>
+        ''' <returns>Nothing if the source folder is not available or the file cannot be checked</returns>
         Public Function IsMissing(ByVal filePath As String, ByVal sourcePath As String) As Boolean?
             If Paths.Contains(sourcePath) Then Return Nothing
-            If File.Exists(filePath) Then Return False
+            If Exists(filePath).GetValueOrDefault Then Return False
             'the source has been removed from the settings
             If String.IsNullOrEmpty(sourcePath) Then Return True
-            If IsAvailable(sourcePath) Then Return Not File.Exists(filePath)
-            logger.Warn(String.Format("[Database] [Clean] Source ""{0}"" is not available, none of its entries are removed", sourcePath))
-            Paths.Add(sourcePath)
+            If Not IsAvailable(sourcePath) Then
+                logger.Warn(String.Format("[Database] [Clean] Source ""{0}"" is not available, none of its entries are removed", sourcePath))
+                Paths.Add(sourcePath)
+                Return Nothing
+            End If
+            Dim found = Exists(filePath)
+            If found.HasValue Then Return Not found.Value
+            Dim folder = Path.GetDirectoryName(filePath)
+            If Not Paths.Contains(folder) Then
+                logger.Warn(String.Format("[Database] [Clean] Folder ""{0}"" cannot be read, its entries are not removed", folder))
+                Paths.Add(folder)
+            End If
             Return Nothing
+        End Function
+
+        ''' <summary>
+        ''' File.Exists also returns False if the file is there but cannot be read
+        ''' </summary>
+        ''' <returns>Nothing if Windows cannot tell (reported by Viper_1st)</returns>
+        Private Shared Function Exists(ByVal filePath As String) As Boolean?
+            Try
+                Return (File.GetAttributes(filePath) And FileAttributes.Directory) = 0
+            Catch ex As Exception When TypeOf ex Is FileNotFoundException OrElse TypeOf ex Is DirectoryNotFoundException OrElse
+                TypeOf ex Is ArgumentException OrElse TypeOf ex Is NotSupportedException
+                Return False
+            Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
+                Return Nothing
+            End Try
         End Function
 
         Private Shared Function IsAvailable(ByVal sourcePath As String) As Boolean

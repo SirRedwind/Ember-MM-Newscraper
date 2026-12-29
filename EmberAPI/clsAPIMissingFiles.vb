@@ -76,7 +76,7 @@ Partial Public Class Database
     ''' <summary>
     ''' Removes these entries from the database, unless their file is back. No file is deleted.
     ''' </summary>
-    ''' <returns>Source folders that could not be reached. Nothing that belongs to them has been removed.</returns>
+    ''' <returns>Folders that could not be read. Nothing that belongs to them has been removed.</returns>
     ''' <exception cref="DatabaseBackupException">The database could not be copied before. Nothing has been removed.</exception>
     Public Function Delete_MissingFiles(ByVal entries As IEnumerable(Of MissingFile)) As List(Of String)
         Dim unavailable As New SourceAvailability

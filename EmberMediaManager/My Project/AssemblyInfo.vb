@@ -34,5 +34,5 @@ Imports System.Runtime.InteropServices
 ' 1.14.1 and older read the first version in this file on GitHub to find out if there is a newer one.
 ' This line has to name the latest published release: AssemblyFileVersion("1.19.1.0")>
 
-<Assembly: AssemblyVersion("1.19.1.0")>
-<Assembly: AssemblyFileVersion("1.19.1.0")>
+<Assembly: AssemblyVersion("1.19.2.0")>
+<Assembly: AssemblyFileVersion("1.19.2.0")>

@@ -244,6 +244,53 @@ static class LibraryScan
                 if (timer.ElapsedMilliseconds > 120000) throw new TimeoutException("isolated scanner completion");
             }
         }
+        // One folder of a source that can be reached cannot be read: its movies and episodes stay, it is reported, and its new files are found later.
+        void VerifyUnreadable()
+        {
+            string LastScan() => Query("SELECT strLastScan FROM moviesource WHERE idSource=90001")[0];
+            string closed = Directory.CreateDirectory(Path.Combine(single, "Closed")).FullName;
+            string closedMovie = Path.Combine(closed, "Closed.mkv");
+            File.WriteAllBytes(closedMovie, new byte[0]);
+            string closedEpisode = Path.Combine(Directory.CreateDirectory(Path.Combine(tv, "Closed Show")).FullName, "Closed S01E01.mkv");
+            File.WriteAllBytes(closedEpisode, new byte[0]);
+            string deletedMovie = Path.Combine(Directory.CreateDirectory(Path.Combine(single, "Deleted")).FullName, "Deleted.mkv");
+            File.WriteAllBytes(deletedMovie, new byte[0]);
+            Run();
+            Check(Movies().Contains(closedMovie) && Movies().Contains(deletedMovie) && Episodes().Contains(closedEpisode) && unreachable == null, "entries before the folder is closed");
+            string before = LastScan();
+            string newFolder = Directory.CreateDirectory(Path.Combine(single, "Not Yet")).FullName;
+            string newMovie = Path.Combine(newFolder, "Not Yet.mkv");
+            File.WriteAllBytes(newMovie, new byte[0]);
+            Thread.Sleep(1100);
+            File.Delete(deletedMovie);
+            var undo = new List<Action>();
+            void Deny(string path, System.Security.AccessControl.FileSystemRights rights)
+            {
+                var denial = new System.Security.AccessControl.FileSystemAccessRule(System.Security.Principal.WindowsIdentity.GetCurrent().User, rights, System.Security.AccessControl.AccessControlType.Deny);
+                bool folder = Directory.Exists(path);
+                var security = folder ? (System.Security.AccessControl.FileSystemSecurity)Directory.GetAccessControl(path) : File.GetAccessControl(path);
+                Action save = () => { if (folder) Directory.SetAccessControl(path, (System.Security.AccessControl.DirectorySecurity)security); else File.SetAccessControl(path, (System.Security.AccessControl.FileSecurity)security); };
+                security.AddAccessRule(denial); save();
+                undo.Insert(0, () => { security.RemoveAccessRule(denial); save(); });
+            }
+            try
+            {
+                foreach (string file in new[] { closedMovie, closedEpisode }) Deny(file, System.Security.AccessControl.FileSystemRights.ReadAttributes);
+                foreach (string folder in new[] { closed, Path.GetDirectoryName(closedEpisode), newFolder }) Deny(folder, System.Security.AccessControl.FileSystemRights.ListDirectory);
+                Check(!File.Exists(closedMovie) && !File.Exists(closedEpisode), "Windows says that the closed files do not exist");
+                Run();
+                Expect(unreachable != null && unreachable.Contains(closed) && unreachable.Contains(newFolder), "closed movie folders are reported: " + unreachable);
+                Expect(LastScan() == before, "a source with a closed folder is not recorded as scanned");
+                Expect(gone != null && gone.Contains(deletedMovie) && !gone.Contains("Closed"), "the user is not asked to remove what cannot be read: " + gone);
+                var unread = Master.DB.Clean(true, false, true, new List<long> { 90001, 90003 });
+                Expect(Movies().Contains(closedMovie) && Episodes().Contains(closedEpisode), "cleaning keeps what cannot be read");
+                Expect(!Movies().Contains(deletedMovie), "cleaning removes what is really gone");
+                Expect(unread.Contains(closed) && unread.Contains(Path.GetDirectoryName(closedEpisode)) && unread.Count == 2, "cleaning names the closed folders: " + string.Join("|", unread));
+            }
+            finally { undo.ForEach(a => a()); }
+            Run();
+            Expect(Movies().Contains(newMovie) && LastScan() != before && unreachable == null, "the new movie is found once its folder can be read");
+        }
         string[] Movies() => Query("SELECT MoviePath FROM movie WHERE idSource IN(90001,90002) ORDER BY MoviePath");
         string[] Episodes() => Query("SELECT f.strFilename FROM episode e JOIN files f ON f.idFile=e.idFile JOIN tvshow s ON s.idShow=e.idShow WHERE s.idSource=90003 ORDER BY f.strFilename");
 
@@ -412,6 +459,7 @@ static class LibraryScan
         Expect(Query("SELECT idFile FROM episode WHERE idEpisode IN(" + string.Join(",", shared) + ")").SequenceEqual(new[] { "-1", "-1" }), "a removed video marks all its episodes as missing");
         Expect(Query("SELECT 1 FROM files WHERE strFilename='" + path.Replace("'", "''") + "'").Length == 0, "and has no entry left");
         Expect(Query("SELECT 1 FROM episode WHERE idFile<>-1 AND idFile NOT IN(SELECT idFile FROM files)").Length == 0, "no episode without its video");
+        VerifyUnreadable();
         VerifyRematch();
         if (failures > 0) throw new Exception(failures + " failed");
         Check(Query("PRAGMA integrity_check").SequenceEqual(new[] { "ok" }), "isolated database integrity");

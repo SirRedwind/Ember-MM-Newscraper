@@ -49,6 +49,7 @@ static class KodiInterface
         public JObject MovieArt = new JObject();
         public JObject ShowArt = new JObject();
         public string StoredFile; // the only movie in the library, with the path that Kodi uses
+        public int Silent; // questions about the scan that get no answer while it is running
         public bool Scanning, Empty, Stale, ScanStarts; public int Stopped; // Stopped: how often a scan was stopped by another request, as Kodi does;  Empty: a library without movies, Stale: only the answer about videos is old
         public int FailingEpisode, Delay, ClosesAfter = -1; // number of answers until this Kodi is closed
 
@@ -112,6 +113,7 @@ static class KodiInterface
                 case "VideoLibrary.GetEpisodeDetails": return new JObject { ["episodedetails"] = episode };
                 case "VideoLibrary.GetMovieSets": return new JObject { ["sets"] = new JArray(set) };
                 case "VideoLibrary.GetMovieSetDetails": return new JObject { ["setdetails"] = set };
+                case "XBMC.GetInfoBooleans" when Scanning && Silent > 0: Silent--; return null;
                 case "XBMC.GetInfoBooleans": return (string)p["booleans"][0] == "Library.IsScanning" ? new JObject { ["Library.IsScanning"] = Scanning && !Stale } : new JObject { ["Library.IsScanningVideo"] = Scanning };
                 case "Textures.GetTextures": return new JObject { ["textures"] = new JArray() };
                 case "Settings.GetSettingValue": return new JObject { ["value"] = "/storage/Movies/MovieSets/" };
@@ -305,6 +307,13 @@ static class KodiInterface
         kodi.Clear(); kodi.ScanStarts = true;
         Task.Delay(6500).ContinueWith(t => { kodi.Empty = false; kodi.Scanning = false; });
         Check(Update(host, "UpdateInfo_Movie", Movie()) && kodi.Count("SetMovieDetails") == 1, "after a finished scan the full time counts again and the new movie is updated");
+        // no answer is not the end of the scan
+        kodi.Clear(); kodi.Empty = true; kodi.Silent = 2;
+        Task.Delay(4500).ContinueWith(t => { kodi.Empty = false; kodi.Scanning = false; });
+        Check(Update(host, "UpdateInfo_Movie", Movie()) && kodi.Count("SetMovieDetails") == 1, "a new movie is updated although Kodi did not answer for a moment");
+        kodi.Empty = true; kodi.Silent = 1000; clock.Restart();
+        Check(!Update(host, "UpdateInfo_Movie", Movie()) && clock.ElapsedMilliseconds > 7000 && clock.ElapsedMilliseconds < 25000, "a Kodi that never answers is given up: " + clock.ElapsedMilliseconds + " ms");
+        kodi.Silent = 0;
         // a minimized Kodi repeats an old answer, found by asking the other way
         var cross = tApi.GetField("ScanWaitCrossCheck", Any); var minute = cross.GetValue(null); cross.SetValue(null, TimeSpan.FromSeconds(1.5));
         kodi.Empty = true; kodi.Scanning = false; kodi.Stale = true;

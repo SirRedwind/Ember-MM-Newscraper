@@ -62,6 +62,12 @@ Namespace Kodi
         Friend Shared ScanWaitLibrary As TimeSpan = TimeSpan.FromMinutes(60)
         Private Shared ReadOnly ScanWaitEndless As TimeSpan = TimeSpan.FromSeconds(5)
         Private Const PingTimeout As Integer = 6000
+        ''' <summary>
+        ''' How often a Kodi that does not answer is asked if it is scanning, before a scan and while waiting for the end of one
+        ''' </summary>
+        Private Const ScanStateTries As Integer = 3
+        Private Const ScanWaitTries As Integer = 10
+        Private Const ScanStateDelay As Integer = 1000
         Private Const RetryAfterSeconds As Integer = 60
         'Private NotificationsEnabled As Boolean
 
@@ -2738,25 +2744,35 @@ Namespace Kodi
                 Return False
             End If
 
-            Try
-                Dim response As XBMC.GetInfoBooleansResponse = Await _kodi.XBMC.GetInfoBooleans(New List(Of String)(New String() {"Library.IsScanningVideo"}))
-                If response IsNot Nothing Then
-                    logger.Trace(String.Format("[APIKodi] [{0}] IsScanningVideo: {1}", _currenthost.Label, response.IsScanningVideo.ToString))
-                    Return response.IsScanningVideo
-                Else
-                    logger.Error(String.Format("[APIKodi] [{0}] IsScanningVideo: No answer from Host", _currenthost.Label))
-                    Return False
-                End If
-            Catch ex As Exception
-                logger.Error(ex, New StackFrame().GetMethod().Name)
-                Return False
-            End Try
+            Return (Await GetScanState(ScanStateTries).ConfigureAwait(False)).GetValueOrDefault
+        End Function
+
+        ''' <summary>
+        ''' No answer does not mean that the scan has finished, so Kodi is asked again (reported by Viper_1st)
+        ''' </summary>
+        ''' <returns>Nothing if Kodi did not answer at all</returns>
+        Private Async Function GetScanState(ByVal tries As Integer) As Task(Of Boolean?)
+            For attempt = 1 To tries
+                If attempt > 1 Then Await Task.Delay(ScanStateDelay).ConfigureAwait(False)
+                Try
+                    Dim response = Await _kodi.XBMC.GetInfoBooleans(New List(Of String)({"Library.IsScanningVideo"})).ConfigureAwait(False)
+                    If response IsNot Nothing Then
+                        logger.Trace(String.Format("[APIKodi] [{0}] IsScanningVideo: {1}", _currenthost.Label, response.IsScanningVideo.ToString))
+                        Return response.IsScanningVideo
+                    End If
+                    logger.Trace(String.Format("[APIKodi] [{0}] IsScanningVideo: No answer from Host", _currenthost.Label))
+                Catch ex As Exception
+                    logger.Trace(ex, String.Format("[APIKodi] [{0}] IsScanningVideo: No answer from Host", _currenthost.Label))
+                End Try
+            Next
+            logger.Warn(String.Format("[APIKodi] [{0}] IsScanningVideo: Kodi did not answer after {1} tries", _currenthost.Label, tries))
+            Return Nothing
         End Function
 
         ''' <summary>
         ''' Waits until Kodi has finished its scan, but not forever. After a scan that seemed endless the next waits are short until Kodi reports the end of it.
         ''' </summary>
-        ''' <returns>False if Kodi still reported a running scan at the end of the time limit</returns>
+        ''' <returns>False if Kodi still reported a running scan at the end of the time limit, or stopped answering</returns>
         Friend Async Function WaitForScan(ByVal limit As TimeSpan) As Task(Of Boolean)
             Dim address = String.Format("{0}:{1}", _currenthost.Address, _currenthost.Port)
             SyncLock _endlessScans
@@ -2764,7 +2780,10 @@ Namespace Kodi
             End SyncLock
             Dim waited = Stopwatch.StartNew
             Dim checkedAgain As Boolean = False
-            While Await IsScanningVideo().ConfigureAwait(False)
+            While True
+                Dim scanning = Await GetScanState(ScanWaitTries).ConfigureAwait(False)
+                If Not scanning.HasValue Then Return False
+                If Not scanning.Value Then Exit While
                 If Not checkedAgain AndAlso waited.Elapsed >= ScanWaitCrossCheck Then
                     'a Kodi that does not draw its window, for example a minimized one, repeats an old answer. The other question is not affected, because it was not asked during the scan
                     checkedAgain = True

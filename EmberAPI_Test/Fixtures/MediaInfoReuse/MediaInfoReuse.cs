@@ -196,6 +196,11 @@ static class MediaInfoReuse
     static void Main(string[] args)
     {
         Check(Environment.Is64BitProcess == args.Contains("--x64"), "requested fixture architecture");
+        foreach (var sample in new[] { "2 / 22 / 22=2", "2 / 14 / 14=2", "7 / 6=7", "Object Based / 8 / 6=8", "15 objects / 6=6", "24=24", "6=6", "=" })
+            Check(EmberAPI.MediaInfo.FormatAudioChannel(sample.Split('=')[0]) == sample.Split('=')[1], "audio channels of " + sample);
+        var channels = typeof(EmberAPI.MediaInfo).GetMethod("GetAudioChannels", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        foreach (var sample in new[] { "17|2|2", "6|2|6", "|6|6", "17||17", "|2 / 20 / 20|2" })
+            Check((string)channels.Invoke(null, new object[] { sample.Split('|')[0], sample.Split('|')[1] }) == sample.Split('|')[2], "original and current audio channels " + sample);
         var config = new LoggingConfiguration();
         config.AddRule(NLog.LogLevel.Trace, NLog.LogLevel.Trace, new CountingTarget(), "EmberAPI.MediaInfo");
         config.AddRule(NLog.LogLevel.Error, NLog.LogLevel.Fatal, new CountingTarget(), "EmberAPI.*");

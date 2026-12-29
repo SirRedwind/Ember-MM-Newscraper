@@ -4351,9 +4351,9 @@ Public Class frmMain
                 SuccessRefreshCompleted = True
                 Dim unavailable = DirectCast(e.Result, List(Of String))
                 If unavailable.Count > 0 AndAlso Not Master.isCL Then
-                    MessageBox.Show(String.Concat(Master.eLang.GetString(99999, "These source folders could not be reached. Nothing that belongs to them was removed:"), Environment.NewLine, Environment.NewLine,
+                    MessageBox.Show(String.Concat(Master.eLang.GetString(99999, "These folders could not be read. Nothing that belongs to them was removed:"), Environment.NewLine, Environment.NewLine,
                                                   String.Join(Environment.NewLine, unavailable), Environment.NewLine, Environment.NewLine,
-                                                  Master.eLang.GetString(99999, "Reconnect them and clean the database again.")),
+                                                  Master.eLang.GetString(99999, "Check that the drive or network computer is on, then clean the database again.")),
                                     Master.eLang.GetString(709, "Clean Database"), MessageBoxButtons.OK, MessageBoxIcon.Warning)
                 End If
             End If

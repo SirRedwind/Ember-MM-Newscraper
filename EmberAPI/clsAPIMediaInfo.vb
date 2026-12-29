@@ -35,6 +35,11 @@ Public Class MediaInfo
     Private Shared ReadOnly ReusableExtensions As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {
         ".mkv", ".mp4", ".m4v", ".avi", ".mov", ".webm", ".wmv", ".mpg", ".mpeg", ".ts", ".m2ts"}
 
+    ''' <summary>
+    ''' More channels are only believed if the file gives no other number
+    ''' </summary>
+    Private Const MaxAudioChannels As Integer = 8
+
     Private Handle As IntPtr
     Private UseAnsi As Boolean
 
@@ -932,10 +937,7 @@ Public Class MediaInfo
                     miAudio = New MediaContainers.Audio
                     miAudio.Codec = ConvertAFormat(Get_(StreamKind.Audio, a, "CodecID"), Get_(StreamKind.Audio, a, "Format"),
                                                    Get_(StreamKind.Audio, a, "CodecID/Hint"), Get_(StreamKind.Audio, a, "Format_Profile"))
-                    miAudio.Channels = FormatAudioChannel(Get_(StreamKind.Audio, a, "Channel(s)_Original"))
-                    If String.IsNullOrEmpty(miAudio.Channels) Then
-                        miAudio.Channels = FormatAudioChannel(Get_(StreamKind.Audio, a, "Channel(s)"))
-                    End If
+                    miAudio.Channels = GetAudioChannels(Get_(StreamKind.Audio, a, "Channel(s)_Original"), Get_(StreamKind.Audio, a, "Channel(s)"))
 
                     'cocotus, 2013/02 Added support for new MediaInfo-fields
                     'Audio-Bitrate
@@ -1060,7 +1062,7 @@ Public Class MediaInfo
                     Case "audio"
                         Dim miAudio As New MediaContainers.Audio With {
                             .Bitrate = GetJSONBitrate(track),
-                            .Channels = FormatAudioChannel(GetJSONValue(track, "Channels_Original", "Channel(s)_Original", "Channels", "Channel(s)")),
+                            .Channels = GetAudioChannels(GetJSONValue(track, "Channels_Original", "Channel(s)_Original"), GetJSONValue(track, "Channels", "Channel(s)")),
                             .Codec = ConvertAFormat(GetJSONValue(track, "CodecID"), GetJSONValue(track, "Format"), GetJSONValue(track, "CodecID/Hint", "CodecID_Hint"), GetJSONValue(track, "Format_Profile"))
                         }
                         SetJSONLanguage(miAudio.Language, miAudio.LongLanguage, track)
@@ -1204,6 +1206,19 @@ Public Class MediaInfo
     End Function
 
     ''' <summary>
+    ''' Number of channels of an audio stream. The original value wins, unless only the other one is plausible.
+    ''' </summary>
+    Private Shared Function GetAudioChannels(ByVal original As String, ByVal current As String) As String
+        Dim originalChannels = FormatAudioChannel(original)
+        Dim currentChannels = FormatAudioChannel(current)
+        If String.IsNullOrEmpty(originalChannels) Then Return currentChannels
+        Dim originalCount As Integer, currentCount As Integer
+        If Integer.TryParse(originalChannels, originalCount) AndAlso originalCount > MaxAudioChannels AndAlso
+            Integer.TryParse(currentChannels, currentCount) AndAlso currentCount > 0 AndAlso currentCount <= MaxAudioChannels Then Return currentChannels
+        Return originalChannels
+    End Function
+
+    ''' <summary>
     ''' Convert string "x/y" to single digit number "x" (Audio Channel conversion)
     ''' </summary>
     ''' <param name="channelinfo">The channelstring (as string) to clean</param>
@@ -1225,9 +1240,9 @@ Public Class MediaInfo
             For i As Integer = 0 To rMatches.Count - 1
                 lstNumber.Add(CInt(rMatches(i).Value))
             Next
-            lstNumber.Sort()
-            lstNumber.Reverse()
-            Return lstNumber(0).ToString
+            'a damaged AAC header gives values like "2 / 22 / 22", 22 is not a number of channels there
+            Dim plausible = lstNumber.Where(Function(f) f <= MaxAudioChannels).ToList
+            Return If(plausible.Count > 0, plausible, lstNumber).Max.ToString
         End If
         Return channelinfo
     End Function
