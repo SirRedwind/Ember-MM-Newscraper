@@ -4,7 +4,7 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
-## Scraping one season, and watched marks of shows (1.19.1, 2026-12-29)
+## Scraping one season, and watched marks of shows (1.19.1, 2026-12-29, accepted 2026-12-29)
 
 - Scraping a season closed Ember with "Column 'SeasonText' does not belong to table". The names for the progress box and the report (1.14.7) used a column that the season list does not have; it is `Title`. All seasons were affected, from 1.14.7 to 1.19.0. Nothing had been scraped or saved when it happened. Reported by movieview in the Kodi forum.
 - The fixture of the season worker had missed it, because it created its row itself, with that column. It now takes the row from the database. The new fixture `ListRows` fills all five lists from the database and asks the main window for the name of every row.
