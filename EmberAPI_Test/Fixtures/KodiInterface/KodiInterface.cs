@@ -53,6 +53,8 @@ static class KodiInterface
         public bool Scanning, Empty, Stale, ScanStarts; public int Stopped; // Stopped: how often a scan was stopped by another request, as Kodi does;  Empty: a library without movies, Stale: only the answer about videos is old
         public int FailingEpisode, Delay, ClosesAfter = -1; // number of answers until this Kodi is closed
 
+        public JArray Episodes;
+
         public FakeKodi()
         {
             HttpListener server;
@@ -111,7 +113,7 @@ static class KodiInterface
                 case "VideoLibrary.GetSeasons": return new JObject { ["seasons"] = new JArray(new JObject { ["seasonid"] = 5, ["season"] = 1, ["label"] = "Season 1" }) };
                 case "VideoLibrary.GetSeasonDetails": return new JObject { ["seasondetails"] = new JObject { ["seasonid"] = 5, ["season"] = 1, ["label"] = "Season 1", ["art"] = new JObject() } };
                 case "VideoLibrary.SetEpisodeDetails": return FailingEpisode > 0 && ((string)p["title"]).EndsWith(" " + FailingEpisode) ? null : (JToken)"OK";
-                case "VideoLibrary.GetEpisodes": return new JObject { ["episodes"] = new JArray(episode) };
+                case "VideoLibrary.GetEpisodes": return new JObject { ["episodes"] = Episodes ?? new JArray(episode) };
                 case "VideoLibrary.GetEpisodeDetails": return new JObject { ["episodedetails"] = episode };
                 case "VideoLibrary.GetMovieSets": return new JObject { ["sets"] = new JArray(set) };
                 case "VideoLibrary.GetMovieSetDetails": return new JObject { ["setdetails"] = set };
@@ -540,6 +542,32 @@ static class KodiInterface
             Check(Master.DB.Load_TVEpisode(episode.ID, true).TVEpisode.Playcount == 1, kind + ": the mark of Kodi is saved");
             Check(all.Contains("AfterEdit_TVEpisode " + episode.ID) && all.EndsWith("AfterEdit_TVShow " + show.ID), kind + ": the show is refreshed after the episode: " + all);
         }
+
+        // Marks of all episodes at once: every episode of one file has its own mark.
+        var file = Touch(root + @"\TV\Show\S01E02E03.mkv");
+        var parts = new List<Database.DBElement>();
+        foreach (int number in new[] { 2, 3 })
+        {
+            var part = new Database.DBElement(Enums.ContentType.TVEpisode) { ShowID = show.ID, ShowPath = show.ShowPath, Filename = file, NfoPath = Path.ChangeExtension(file, ".nfo"), Source = show.Source, IsOnline = true, TVShow = show.TVShow, TVEpisode = new EpisodeDetails { Title = "Part " + number, Season = 1, Episode = number } };
+            part.ImagesContainer = new ImagesContainer();
+            parts.Add(Master.DB.Save_TVEpisode(part, false, false, false, true, false));
+        }
+        Func<int, int, string, JObject> stored = (number, count, name) => new JObject { ["episodeid"] = 10 + number, ["title"] = "Part " + number, ["label"] = "Part " + number, ["season"] = 1, ["episode"] = number, ["playcount"] = count, ["lastplayed"] = count > 0 ? "2026-11-03 20:00:00" : "", ["file"] = "/storage/TV/Show/" + name };
+        foreach (bool second in new[] { true, false })
+        {
+            kodi.Episodes = new JArray(stored(1, 0, "S01E01.mkv"), stored(2, second ? 0 : 1, "S01E02E03.mkv"), stored(3, second ? 1 : 0, "S01E02E03.mkv"));
+            var tTask = tModule.GetNestedType("KodiTask", Any); var task = Activator.CreateInstance(tTask);
+            foreach (var field in new[] { ("mHost", (object)host), ("mInternalType", Enum.Parse(tModule.GetNestedType("InternalType", Any), "GetPlaycount_AllTVEpisodes")), ("mType", Enums.ModuleEventType.Task) })
+            {
+                var member = tTask.GetField(field.Item1, Any); if (member != null) member.SetValue(task, field.Item2); else tTask.GetProperty(field.Item1, Any).SetValue(task, field.Item2);
+            }
+            tModule.GetMethod("AddTask", Any).Invoke(instance, new[] { task });
+            var clock = Stopwatch.StartNew(); while (!(bool)tModule.GetField("TasksDone", Any).GetValue(instance) && clock.ElapsedMilliseconds < 10000) { Application.DoEvents(); Thread.Sleep(5); }
+            string marks = string.Join(" ", parts.Select(p => Master.DB.Load_TVEpisode(p.ID, true).TVEpisode.Playcount));
+            Check(marks == (second ? "0 1" : "1 0"), "all episodes: each part of a double episode has its own mark: " + marks);
+            Check(Master.DB.Load_TVEpisode(episode.ID, true).TVEpisode.Playcount == 0, "all episodes: a single episode follows Kodi");
+        }
+        kodi.Episodes = null;
     }
     static void GenericEventHandler(object instance, Action<Enums.ModuleEventType, object> action)
     {
@@ -679,7 +707,9 @@ static class KodiInterface
         Check(wasRunning && !busy && first.Count("SetMovieDetails") == 1, "sending missed changes does not make Ember wait: " + wasRunning + " " + busy);
 
         // a damaged list
-        File.WriteAllText(file, "<broken"); start();
+        // another program, like a virus scanner, may still have the file open for a moment
+        for (int tries = 0; ; tries++) try { File.WriteAllText(file, "<broken"); break; } catch (IOException) when (tries < 40) { Thread.Sleep(50); }
+        start();
         Check(missed() == 0 && File.Exists(file + ".bad"), "a damaged list does no harm");
         File.Delete(file); Set(firstHost, "Label", "One");
     }

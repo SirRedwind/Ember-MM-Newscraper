@@ -1160,7 +1160,8 @@ Public Class MediaInfo
     End Function
 
     Private Shared Sub SetJSONLanguage(ByRef language As String, ByRef longLanguage As String, ByVal track As JObject)
-        Dim languageCode As String = GetJSONValue(track, "Language")
+        'a code can have a region or a script, like "en-US" or "zh-Hans", only the language itself is in the list
+        Dim languageCode As String = GetJSONValue(track, "Language").Split("-"c, "_"c)(0).ToLowerInvariant
         longLanguage = GetJSONValue(track, "Language/String", "Language_String")
 
         Try

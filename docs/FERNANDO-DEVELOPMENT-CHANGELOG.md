@@ -4,6 +4,13 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Languages with a region, modules of old versions, marks of double episodes (1.19.4, 2026-12-29)
+
+- MediaInfo reports the language as it is written in the file. Newer MKV files can have a region or a script in it, like `en-US`, `pt-BR` or `zh-Hans`. Ember knew only codes of two or three letters: the audio stream had no language and no flag, and such subtitles were left out completely. The part before the hyphen is used now. Reported by M S G in the Kodi forum; a sample file with such codes showed the fault, the file of the report has not been seen.
+- Unpacking a new version over an old one leaves the old Tag Manager module behind, and Ember reported it as faulty. It is ignored now, like the retired trailer modules, and so are the old Extractor and Notifications modules. Their settings are kept. Reported by M S G.
+- *Get Watched State* for all episodes of a Kodi found episodes by the name of their file only, so all episodes of a double episode got the mark of the first one. Season and episode number are compared too. For a show, a season or an episode it was right. Found while following a comment of bobrap.
+- Tests: `LanguageCodes`, `ModuleLoading` and `KodiInterface` extended.
+
 ## Changes that only concern Ember, and empty names (1.19.3, 2026-12-29, accepted 2026-12-29)
 
 - Locking or unlocking a TV show sent the show and all its episodes to Kodi, which knows no locks, and read and compared all season images again. In a session of the production library with 1.19.1, about 1,170 episode updates were sent in 12 minutes, most of them because of locks, and a save had to wait almost a minute. Changing the scraper language of a show did the same. `Save_TVShow` has a new parameter `emberOnly` for both. Movies, movie sets, seasons and episodes were not affected, and marks are never sent.

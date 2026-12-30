@@ -1339,15 +1339,19 @@ Public Class KodiInterface
                                     'run task
                                     Dim Result = Await Task.Run(Function() _APIKodi.GetPlaycount_AllTVEpisodes(GenericSubEventProgressAsync, GenericEventProcess))
                                     If Result IsNot Nothing AndAlso Result.episodes IsNot Nothing AndAlso Result.episodes.Count > 0 Then
+                                        Dim episodesByFile = Result.episodes.ToLookup(Function(f) f.file)
                                         Using SQLTransaction As SQLite.SQLiteTransaction = Master.DB.MyVideosDBConn.BeginTransaction()
                                             Using SQLNewcommand As SQLite.SQLiteCommand = Master.DB.MyVideosDBConn.CreateCommand()
-                                                SQLNewcommand.CommandText = "SELECT idEpisode, strFilePath, PlayCount, iLastPlayed, Title FROM episodelist WHERE Missing=0 ORDER BY idShow ASC;"
+                                                SQLNewcommand.CommandText = "SELECT idEpisode, strFilePath, PlayCount, iLastPlayed, Title, Season, Episode FROM episodelist WHERE Missing=0 ORDER BY idShow ASC;"
                                                 Using SQLreader As SQLite.SQLiteDataReader = SQLNewcommand.ExecuteReader()
                                                     If SQLreader.HasRows Then
                                                         Dim queShowID As New Queue(Of Long)
                                                         While SQLreader.Read()
                                                             Try
-                                                                Dim nEpisodeToSync = Result.episodes.FirstOrDefault(Function(f) f.file = _APIKodi.GetRemotePath(SQLreader("strFilePath").ToString))
+                                                                'a file with more than one episode has a mark for each of them
+                                                                Dim nEpisodesOfFile = episodesByFile(_APIKodi.GetRemotePath(SQLreader("strFilePath").ToString)).ToList
+                                                                Dim nEpisodeToSync = If(nEpisodesOfFile.Count = 1, nEpisodesOfFile(0), nEpisodesOfFile.FirstOrDefault(
+                                                                    Function(f) f.season = Convert.ToInt32(SQLreader("Season")) AndAlso f.episode = Convert.ToInt32(SQLreader("Episode"))))
                                                                 If nEpisodeToSync IsNot Nothing Then
                                                                     Dim intLastPlayed As String = Nothing
                                                                     Dim intPlaycount As Integer = 0

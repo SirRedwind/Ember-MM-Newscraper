@@ -61,8 +61,11 @@ public class FixtureModule : Interfaces.GenericModule {
         string marked = Path.Combine(modules, "e.healthy", "e.healthy.dll");
         using (var cmd = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c (echo [ZoneTransfer]& echo ZoneId=3)>\"" + marked + ":Zone.Identifier\"") { UseShellExecute = false })) cmd.WaitForExit();
         Check(System.Security.Policy.Zone.CreateFromUrl(marked).SecurityZone == System.Security.SecurityZone.Internet, "the healthy module is marked as downloaded");
+        // Left behind by an old version, its function is part of Ember now.
+        const string retired = "generic.EmberCore.TagManager";
+        Compile(modules, retired, Module("throw new System.InvalidOperationException(\"retired\");", ""));
         string[] faulty = { "a.damaged", "b.dependency", "c.create", "d.init" };
-        foreach (string name in faulty.Concat(new[] { "e.healthy" }))
+        foreach (string name in faulty.Concat(new[] { "e.healthy", retired }))
             Master.eSettings.EmberModules.Add(new ModulesManager._XMLEmberModuleClass { AssemblyName = name, AssemblyFileName = name + ".dll", GenericEnabled = true, ModuleEnabled = true, ModuleOrder = 7, ContentType = Enums.ContentType.Generic });
 
         var manager = ModulesManager.Instance;
@@ -73,10 +76,11 @@ public class FixtureModule : Interfaces.GenericModule {
         Check(manager.externalGenericModules.Any(m => m.ProcessorModule.Enabled), "the healthy module is enabled from its settings");
         var field = typeof(ModulesManager).GetField("FailedModules");
         var reported = field == null ? new string[0] : ((System.Collections.Generic.List<string>)field.GetValue(manager)).ToArray();
+        Check(!AppDomain.CurrentDomain.GetAssemblies().Any(a => !a.IsDynamic && a.Location.StartsWith(modules) && a.GetName().Name == retired), "a module of an old version is not loaded");
         Check(reported.SequenceEqual(faulty), "every faulty module is reported once: " + string.Join(", ", reported));
         manager.SaveSettings();
         var kept = Master.eSettings.EmberModules;
-        Check(kept.Count == 5, "one settings entry for each module: " + kept.Count);
+        Check(kept.Count == 6, "one settings entry for each module: " + kept.Count);
         Check(faulty.All(name => kept.Any(k => k.AssemblyName == name && k.GenericEnabled && k.ModuleEnabled && k.ModuleOrder == 7)), "a faulty module keeps its settings");
         Console.WriteLine("{0} module loading assertions, {1} failed", checks, failed);
         return failed == 0 ? 0 : 1;

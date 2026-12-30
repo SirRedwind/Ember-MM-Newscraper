@@ -51,6 +51,11 @@ static class LanguageCodes
         Check(FromMediaInfo("nl") == "nld/Dutch", "MediaInfo nl: " + FromMediaInfo("nl"));
         Check(FromMediaInfo("eng") == "eng/English", "MediaInfo eng: " + FromMediaInfo("eng"));
 
+        // codes with a region or a script
+        foreach (var pair in new Dictionary<string, string> { { "en-US", "eng/English" }, { "pt-BR", "por/Portuguese" }, { "es-419", "spa/" }, { "zh-Hans", "zho/Chinese" }, { "fil-PH", "fil/Filipino" }, { "EN", "eng/English" } })
+            Check(FromMediaInfo(pair.Key).StartsWith(pair.Value), "MediaInfo " + pair.Key + ": " + FromMediaInfo(pair.Key));
+        Check(FromMediaInfo("").Trim('/') == "", "no code stays empty: " + FromMediaInfo(""));
+
         string folder = Directory.CreateDirectory("Show").FullName, file = Path.Combine(folder, "Video.mkv");
         File.WriteAllText(file, "video");
         Check(Master.DB.Connect_MyVideos(), "isolated database opened");

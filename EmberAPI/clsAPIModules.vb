@@ -72,7 +72,13 @@ Public Class ModulesManager
     Private Shared ReadOnly TVMetadataFetchSlots As New SemaphoreSlim(2, 2)
 
     Private moduleLocation As String = Path.Combine(Functions.AppPath, "Modules")
-    Private Shared ReadOnly RetiredTrailerAssemblies As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {
+    ''' <summary>
+    ''' Modules of older versions that stay behind if a new version is unpacked over them. They are ignored, their function is part of Ember now or gone.
+    ''' </summary>
+    Private Shared ReadOnly RetiredAssemblies As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {
+        "generic.EmberCore.Extractor",
+        "generic.EmberCore.Notifications",
+        "generic.EmberCore.TagManager",
         "scraper.Trailer.Apple",
         "scraper.Trailer.Davestrailerpage",
         "scraper.Trailer.VideobusterDE"
@@ -334,9 +340,9 @@ Public Class ModulesManager
         If Directory.Exists(moduleLocation) Then
             'add each .dll file to AssemblyList
             For Each inDir In Directory.GetDirectories(moduleLocation)
-                If RetiredTrailerAssemblies.Contains(Path.GetFileName(inDir)) Then Continue For
+                If RetiredAssemblies.Contains(Path.GetFileName(inDir)) Then Continue For
                 For Each inFile As String In Directory.GetFiles(inDir, "*.dll")
-                    If RetiredTrailerAssemblies.Contains(Path.GetFileNameWithoutExtension(inFile)) Then Continue For
+                    If RetiredAssemblies.Contains(Path.GetFileNameWithoutExtension(inFile)) Then Continue For
                     Dim nAssembly As Reflection.Assembly
                     Try
                         nAssembly = Reflection.Assembly.LoadFile(inFile)
@@ -345,7 +351,7 @@ Public Class ModulesManager
                         Continue For
                     End Try
                     Dim identity = nAssembly.GetName()
-                    If RetiredTrailerAssemblies.Contains(identity.Name) Then Continue For
+                    If RetiredAssemblies.Contains(identity.Name) Then Continue For
                     AssemblyList.Add(New AssemblyListItem With {.Assembly = nAssembly, .AssemblyName = identity.Name, .AssemblyVersion = identity.Version})
                 Next
             Next
@@ -698,7 +704,7 @@ Public Class ModulesManager
             End If
             If Not TrailerScraperAnyEnabled_Movie AndAlso Not TrailerScraperFound_Movie AndAlso
                 Not Master.eSettings.EmberModules.Any(Function(item) item.ContentType = Enums.ContentType.Movie AndAlso
-                                                                     RetiredTrailerAssemblies.Contains(item.AssemblyName)) Then
+                                                                     RetiredAssemblies.Contains(item.AssemblyName)) Then
                 SetScraperEnable_Trailer_Movie("scraper.Trailer.TMDB", True)
             End If
             If Not DataScraperAnyEnabled_MovieSet AndAlso Not DataScraperFound_MovieSet Then
@@ -934,7 +940,7 @@ Public Class ModulesManager
         End While
 
         ' Preserve old provider preferences for rollback, although retired add-ons never register.
-        Dim tmpForXML = Master.eSettings.EmberModules.Where(Function(item) RetiredTrailerAssemblies.Contains(item.AssemblyName)).ToList()
+        Dim tmpForXML = Master.eSettings.EmberModules.Where(Function(item) RetiredAssemblies.Contains(item.AssemblyName)).ToList()
 
         For Each _externalProcessorModule As _externalGenericModuleClass In externalGenericModules
             Dim t As New _XMLEmberModuleClass
