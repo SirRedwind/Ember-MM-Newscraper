@@ -113,8 +113,11 @@ static class KodiInterface
                 case "VideoLibrary.GetSeasons": return new JObject { ["seasons"] = new JArray(new JObject { ["seasonid"] = 5, ["season"] = 1, ["label"] = "Season 1" }) };
                 case "VideoLibrary.GetSeasonDetails": return new JObject { ["seasondetails"] = new JObject { ["seasonid"] = 5, ["season"] = 1, ["label"] = "Season 1", ["art"] = new JObject() } };
                 case "VideoLibrary.SetEpisodeDetails": return FailingEpisode > 0 && ((string)p["title"]).EndsWith(" " + FailingEpisode) ? null : (JToken)"OK";
-                case "VideoLibrary.GetEpisodes": return new JObject { ["episodes"] = Episodes ?? new JArray(episode) };
-                case "VideoLibrary.GetEpisodeDetails": return new JObject { ["episodedetails"] = episode };
+                case "VideoLibrary.GetEpisodes":
+                    var fileRule = (p["filter"]?["and"] as JArray)?.FirstOrDefault(f => (string)f["field"] == "filename");
+                    if (Episodes != null && fileRule != null) return new JObject { ["episodes"] = new JArray(Episodes.Where(e => ((string)e["file"]).EndsWith("/" + (string)fileRule["value"]))) };
+                    return new JObject { ["episodes"] = Episodes ?? new JArray(episode) };
+                case "VideoLibrary.GetEpisodeDetails": return new JObject { ["episodedetails"] = Episodes?.FirstOrDefault(e => (int)e["episodeid"] == (int)p["episodeid"]) ?? episode };
                 case "VideoLibrary.GetMovieSets": return new JObject { ["sets"] = new JArray(set) };
                 case "VideoLibrary.GetMovieSetDetails": return new JObject { ["setdetails"] = set };
                 case "XBMC.GetInfoBooleans" when Scanning && Silent > 0: Silent--; return null;
@@ -566,6 +569,33 @@ static class KodiInterface
             string marks = string.Join(" ", parts.Select(p => Master.DB.Load_TVEpisode(p.ID, true).TVEpisode.Playcount));
             Check(marks == (second ? "0 1" : "1 0"), "all episodes: each part of a double episode has its own mark: " + marks);
             Check(Master.DB.Load_TVEpisode(episode.ID, true).TVEpisode.Playcount == 0, "all episodes: a single episode follows Kodi");
+        }
+        Master.eSettings.TVUseFrodo = Master.eSettings.TVEpisodeNFOFrodo = true;
+        // The marks of one show, season or episode: also for both parts of a double episode, in the database, the NFO files and the list.
+        foreach (var kind in new[] { Enums.ContentType.TVShow, Enums.ContentType.TVSeason, Enums.ContentType.TVEpisode })
+        {
+            new System.Data.SQLite.SQLiteCommand("UPDATE episode SET Playcount = NULL, iLastPlayed = NULL", Master.DB.MyVideosDBConn).ExecuteNonQuery();
+            foreach (var old in Directory.GetFiles(show.ShowPath, "S01E02E03*.nfo")) File.Delete(old);
+            Touch(Path.ChangeExtension(file, ".nfo"));
+            kodi.Episodes = new JArray(stored(1, 1, "S01E01.mkv"), stored(2, 1, "S01E02E03.mkv"), stored(3, 1, "S01E02E03.mkv"));
+            lock (events) events.Clear();
+            var elements = kind == Enums.ContentType.TVShow ? new[] { Master.DB.Load_TVShow(show.ID, true, true) } : kind == Enums.ContentType.TVSeason ? new[] { Master.DB.Load_TVSeason(show.ID, 1, true, true) } : parts.Select(p => Master.DB.Load_TVEpisode(p.ID, true)).ToArray();
+            foreach (var element in elements)
+            {
+                var tTask = tModule.GetNestedType("KodiTask", Any); var task = Activator.CreateInstance(tTask);
+                foreach (var field in new[] { ("mDBElement", (object)element), ("mHost", host), ("mInternalType", Enum.Parse(tModule.GetNestedType("InternalType", Any), "GetPlaycount")), ("mType", Enums.ModuleEventType.Task) })
+                {
+                    var member = tTask.GetField(field.Item1, Any); if (member != null) member.SetValue(task, field.Item2); else tTask.GetProperty(field.Item1, Any).SetValue(task, field.Item2);
+                }
+                tModule.GetMethod("AddTask", Any).Invoke(instance, new[] { task });
+            }
+            var clock = Stopwatch.StartNew(); while (!(bool)tModule.GetField("TasksDone", Any).GetValue(instance) && clock.ElapsedMilliseconds < 10000) { Application.DoEvents(); Thread.Sleep(5); }
+            string marks = string.Join(" ", parts.Select(p => Master.DB.Load_TVEpisode(p.ID, true).TVEpisode.Playcount));
+            Check(marks == "1 1", kind + ": both parts of a double episode get the mark of Kodi: " + marks);
+            string all; lock (events) all = string.Join(", ", events);
+            Check(parts.All(p => all.Contains("AfterEdit_TVEpisode " + p.ID)), kind + ": both parts are refreshed in the list: " + all);
+            string nfo = File.ReadAllText(Path.ChangeExtension(file, ".nfo"));
+            Check(System.Text.RegularExpressions.Regex.Matches(nfo, "<playcount>1</playcount>").Count == 2, kind + ": the NFO file has both marks: " + nfo.Length);
         }
         kodi.Episodes = null;
     }
