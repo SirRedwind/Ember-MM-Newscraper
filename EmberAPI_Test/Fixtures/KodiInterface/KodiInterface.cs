@@ -115,7 +115,7 @@ static class KodiInterface
                 case "VideoLibrary.SetEpisodeDetails": return FailingEpisode > 0 && ((string)p["title"]).EndsWith(" " + FailingEpisode) ? null : (JToken)"OK";
                 case "VideoLibrary.GetEpisodes":
                     var fileRule = (p["filter"]?["and"] as JArray)?.FirstOrDefault(f => (string)f["field"] == "filename");
-                    if (Episodes != null && fileRule != null) return new JObject { ["episodes"] = new JArray(Episodes.Where(e => ((string)e["file"]).EndsWith("/" + (string)fileRule["value"]))) };
+                    if (Episodes != null && fileRule != null) return new JObject { ["episodes"] = new JArray(Episodes.Where(e => ((string)e["file"]).EndsWith("/" + (string)fileRule["value"])).Select(e => Asked((JObject)e, p))) };
                     return new JObject { ["episodes"] = Episodes ?? new JArray(episode) };
                 case "VideoLibrary.GetEpisodeDetails": return new JObject { ["episodedetails"] = Episodes?.FirstOrDefault(e => (int)e["episodeid"] == (int)p["episodeid"]) ?? episode };
                 case "VideoLibrary.GetMovieSets": return new JObject { ["sets"] = new JArray(set) };
@@ -135,6 +135,12 @@ static class KodiInterface
             }
         }
 
+        // like Kodi: the ID, the label and only the fields that were asked for
+        static JObject Asked(JObject item, JObject p)
+        {
+            var fields = (p["properties"] as JArray)?.Select(f => (string)f).ToList() ?? new List<string>();
+            return new JObject(item.Properties().Where(f => f.Name == "episodeid" || f.Name == "label" || fields.Contains(f.Name)));
+        }
         public JObject Last(string method) { lock (Requests) return Requests.LastOrDefault(r => (string)r["method"] == method)?["params"] as JObject; }
         public int Count(string part) { lock (Requests) return Requests.Count(r => ((string)r["method"]).Contains(part)); }
         public void Clear() { lock (Requests) Requests.Clear(); }
@@ -547,9 +553,11 @@ static class KodiInterface
         }
 
         // Marks of all episodes at once: every episode of one file has its own mark.
-        var file = Touch(root + @"\TV\Show\S01E02E03.mkv");
+        // a name that bobrap reported
+        const string twoParts = "Buck Rogers in the 25th Century - S01E03E04 - Planet of the Slave Girls (Bluray-1080p x265 - EAC3 2.0)";
+        var file = Touch(root + @"\TV\Show\" + twoParts + ".mkv");
         var parts = new List<Database.DBElement>();
-        foreach (int number in new[] { 2, 3 })
+        foreach (int number in new[] { 3, 4 })
         {
             var part = new Database.DBElement(Enums.ContentType.TVEpisode) { ShowID = show.ID, ShowPath = show.ShowPath, Filename = file, NfoPath = Path.ChangeExtension(file, ".nfo"), Source = show.Source, IsOnline = true, TVShow = show.TVShow, TVEpisode = new EpisodeDetails { Title = "Part " + number, Season = 1, Episode = number } };
             part.ImagesContainer = new ImagesContainer();
@@ -558,7 +566,7 @@ static class KodiInterface
         Func<int, int, string, JObject> stored = (number, count, name) => new JObject { ["episodeid"] = 10 + number, ["title"] = "Part " + number, ["label"] = "Part " + number, ["season"] = 1, ["episode"] = number, ["playcount"] = count, ["lastplayed"] = count > 0 ? "2026-11-03 20:00:00" : "", ["file"] = "/storage/TV/Show/" + name };
         foreach (bool second in new[] { true, false })
         {
-            kodi.Episodes = new JArray(stored(1, 0, "S01E01.mkv"), stored(2, second ? 0 : 1, "S01E02E03.mkv"), stored(3, second ? 1 : 0, "S01E02E03.mkv"));
+            kodi.Episodes = new JArray(stored(1, 0, "S01E01.mkv"), stored(3, second ? 0 : 1, twoParts + ".mkv"), stored(4, second ? 1 : 0, twoParts + ".mkv"));
             var tTask = tModule.GetNestedType("KodiTask", Any); var task = Activator.CreateInstance(tTask);
             foreach (var field in new[] { ("mHost", (object)host), ("mInternalType", Enum.Parse(tModule.GetNestedType("InternalType", Any), "GetPlaycount_AllTVEpisodes")), ("mType", Enums.ModuleEventType.Task) })
             {
@@ -570,14 +578,22 @@ static class KodiInterface
             Check(marks == (second ? "0 1" : "1 0"), "all episodes: each part of a double episode has its own mark: " + marks);
             Check(Master.DB.Load_TVEpisode(episode.ID, true).TVEpisode.Playcount == 0, "all episodes: a single episode follows Kodi");
         }
+        // Each part of a double episode is updated in Kodi, with its own ID.
+        kodi.Episodes = new JArray(stored(1, 0, "S01E01.mkv"), stored(3, 0, twoParts + ".mkv"), stored(4, 0, twoParts + ".mkv"));
+        foreach (var part in parts)
+        {
+            kodi.Clear();
+            Check(Update(host, "UpdateInfo_TVEpisode", Master.DB.Load_TVEpisode(part.ID, true)), "part " + part.TVEpisode.Episode + " of a double episode is updated in Kodi");
+            Check((int?)kodi.Last("VideoLibrary.SetEpisodeDetails")?["episodeid"] == 10 + part.TVEpisode.Episode && kodi.Count("VideoLibrary.Scan") == 0, "part " + part.TVEpisode.Episode + " is found at once, with its own ID");
+        }
         Master.eSettings.TVUseFrodo = Master.eSettings.TVEpisodeNFOFrodo = true;
         // The marks of one show, season or episode: also for both parts of a double episode, in the database, the NFO files and the list.
         foreach (var kind in new[] { Enums.ContentType.TVShow, Enums.ContentType.TVSeason, Enums.ContentType.TVEpisode })
         {
             new System.Data.SQLite.SQLiteCommand("UPDATE episode SET Playcount = NULL, iLastPlayed = NULL", Master.DB.MyVideosDBConn).ExecuteNonQuery();
-            foreach (var old in Directory.GetFiles(show.ShowPath, "S01E02E03*.nfo")) File.Delete(old);
+            foreach (var old in Directory.GetFiles(show.ShowPath, twoParts + "*.nfo")) File.Delete(old);
             Touch(Path.ChangeExtension(file, ".nfo"));
-            kodi.Episodes = new JArray(stored(1, 1, "S01E01.mkv"), stored(2, 1, "S01E02E03.mkv"), stored(3, 1, "S01E02E03.mkv"));
+            kodi.Episodes = new JArray(stored(1, 1, "S01E01.mkv"), stored(3, 1, twoParts + ".mkv"), stored(4, 1, twoParts + ".mkv"));
             lock (events) events.Clear();
             var elements = kind == Enums.ContentType.TVShow ? new[] { Master.DB.Load_TVShow(show.ID, true, true) } : kind == Enums.ContentType.TVSeason ? new[] { Master.DB.Load_TVSeason(show.ID, 1, true, true) } : parts.Select(p => Master.DB.Load_TVEpisode(p.ID, true)).ToArray();
             foreach (var element in elements)

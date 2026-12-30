@@ -3860,7 +3860,7 @@ Public Class frmMain
         dgvTVEpisodes.Cursor = Cursors.Default
         SetControlsEnabled(True)
 
-        If doFill Then DataGridView_FillList_TVEpisode(Convert.ToInt64(dgvTVEpisodes.SelectedRows(0).Cells("idEpisode").Value), Convert.ToInt32(dgvTVEpisodes.SelectedRows(0).Cells("Season").Value))
+        If doFill Then DataGridView_FillList_TVEpisode(Convert.ToInt64(dgvTVEpisodes.SelectedRows(0).Cells("idShow").Value), Convert.ToInt32(dgvTVEpisodes.SelectedRows(0).Cells("Season").Value))
     End Sub
 
     Private Sub cmnuSeasonReload_Click(ByVal sender As Object, ByVal e As EventArgs) Handles cmnuSeasonReload.Click
@@ -14823,13 +14823,17 @@ Public Class frmMain
     ''' <param name="showMessage"></param>
     ''' <returns></returns>
     Private Function ReloadContent_TVEpisode(ByVal id As Long, ByVal batchMode As Boolean, ByVal showMessage As Boolean) As Boolean
-        Dim DBTVEpisode As Database.DBElement = Master.DB.Load_TVEpisode(id, True)
-        Dim epCount As Integer = 0
+        'removed a moment ago, when another episode of the same file was reloaded (missing episodes do not get here)
+        If Master.DB.Load_TVEpisode(id, False).FilenameID = -1 Then Return True
 
-        If DBTVEpisode.FilenameID = -1 Then Return False 'skipping missing episodes
+        Dim DBTVEpisode As Database.DBElement = Master.DB.Load_TVEpisode(id, True)
 
         If DBTVEpisode.IsOnline OrElse FileUtils.Common.CheckOnlineStatus_TVEpisode(DBTVEpisode, showMessage) Then
+            Dim fileID = DBTVEpisode.FilenameID
+            Dim before = Master.DB.LoadAll_TVEpisodes_ByFileId(fileID, False).Select(Function(f) f.ID).ToList
             fScanner.Load_TVEpisode(DBTVEpisode, False, batchMode, False)
+            'the list has to be filled again if the file has other episodes now
+            If Not before.OrderBy(Function(f) f).SequenceEqual(Master.DB.LoadAll_TVEpisodes_ByFileId(fileID, False).Select(Function(f) f.ID).OrderBy(Function(f) f)) Then Return True
             If Not batchMode Then DataGridView_Row_Update_TVEpisode(DBTVEpisode.ID)
         Else
             If showMessage AndAlso MessageBox.Show(String.Concat(Master.eLang.GetString(587, "This file is no longer available"), ".", Environment.NewLine,

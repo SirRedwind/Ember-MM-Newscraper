@@ -809,6 +809,12 @@ Public Class Scanner
                 If File.Exists(episodeNfo) Then cEpisode.NfoPath = episodeNfo
             End If
 
+            'an NFO that does not know this episode of the file is not used for it, otherwise two episodes get the same number
+            If cEpisode.NfoPathSpecified AndAlso recognizedEpisodes.Count > 1 AndAlso Not sEpisode.byDate AndAlso Not IsNfoOfEpisode(cEpisode.NfoPath, sEpisode, recognizedEpisodes) Then
+                Dim episodeNfo = NfoExtras.GetEpisodeNfoPath(cEpisode.Filename, sEpisode.Season, sEpisode.Episode)
+                cEpisode.NfoPath = If(File.Exists(episodeNfo) AndAlso IsNfoOfEpisode(episodeNfo, sEpisode, recognizedEpisodes), episodeNfo, String.Empty)
+            End If
+
             If cEpisode.NfoPathSpecified Then
                 If sEpisode.byDate Then
                     cEpisode.TVEpisode = NFO.LoadFromNFO_TVEpisode(cEpisode.NfoPath, sEpisode.Season, sEpisode.Aired)
@@ -934,6 +940,8 @@ Public Class Scanner
                     Master.DB.Save_TVEpisode(cEpisode, Batchmode, ToNfo, ToNfo, False, True)
                 Else
                     'no existing episode found or the season or episode number has changed => we have to add it as new episode
+                    'the ID belongs to the episode that was reloaded, another one of the same file must not replace it
+                    cEpisode.ID = -1
                     Master.DB.Save_TVEpisode(cEpisode, Batchmode, ToNfo, ToNfo, True, True)
                 End If
 
@@ -957,6 +965,18 @@ Public Class Scanner
         End If
 
         Return SeasonAndEpisodeList
+    End Function
+
+    ''' <summary>
+    ''' For a file with several episodes: does the NFO have the details of this one?
+    ''' </summary>
+    Private Shared Function IsNfoOfEpisode(ByVal nfoPath As String, ByVal episode As EpisodeItem, ByVal episodesOfFile As List(Of EpisodeItem)) As Boolean
+        Dim details = NFO.LoadFromNFO_TVEpisode(nfoPath, episode.Season, episode.Episode)
+        If Not details.TitleSpecified Then Return False
+        'without a number, or with the number of this episode
+        If details.Episode = -1 OrElse (details.Episode = episode.Episode AndAlso (details.Season = -1 OrElse details.Season = episode.Season)) Then Return True
+        'the only details of the NFO have another number: they are for the first episode, unless they belong to another one of this file
+        Return episode Is episodesOfFile(0) AndAlso Not episodesOfFile.Any(Function(f) f.Episode = details.Episode AndAlso (details.Season = -1 OrElse f.Season = details.Season))
     End Function
 
     Public Function Load_TVShow(ByRef DBTVShow As Database.DBElement, ByVal isNew As Boolean, ByVal Batchmode As Boolean, ByVal ReportProgress As Boolean) As Enums.ScannerEventType

@@ -1168,7 +1168,8 @@ Namespace Kodi
                     }
                     filter.and.Add(filterRule_Filename)
 
-                    kTVEpisodes = Await _kodi.VideoLibrary.GetEpisodes(filter:=filter).ConfigureAwait(False)
+                    'Kodi only sends the numbers if they are asked for, they are needed for a file with several episodes
+                    kTVEpisodes = Await _kodi.VideoLibrary.GetEpisodes(properties:=New Video.Fields.Episode From {Video.Fields.EpisodeItem.season, Video.Fields.EpisodeItem.episode}, filter:=filter).ConfigureAwait(False)
                 Catch ex As Exception
                     logger.Error(ex, New StackFrame().GetMethod().Name)
                     Return Nothing
@@ -1186,7 +1187,7 @@ Namespace Kodi
                         Return kTVEpisodes.episodes.Item(0)
                     ElseIf kTVEpisodes.episodes.Count > 1 Then
                         'try to filter MultiEpisode files
-                        Dim sEpisode = kTVEpisodes.episodes.Where(Function(f) f.episode = tDBElement.TVEpisode.Episode)
+                        Dim sEpisode = kTVEpisodes.episodes.Where(Function(f) f.season = tDBElement.TVEpisode.Season AndAlso f.episode = tDBElement.TVEpisode.Episode)
                         If sEpisode.Count = 1 Then
                             Return sEpisode(0)
                         ElseIf sEpisode.Count > 1 Then

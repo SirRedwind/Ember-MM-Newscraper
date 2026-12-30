@@ -4,6 +4,13 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Files with several episodes: numbers, Reload and Kodi (1.20.1, 2026-12-30)
+
+- An NFO that only has the details of one episode was used for all episodes of the file, with its number too, so the list showed the same episode twice. It is only used for its own episode now. The others are treated like episodes without an NFO: new ones are scraped by the number in the file name.
+- *Reload* of a file that got another episode (for example after renaming `S02E18 E19` to `S02E18-E19`) saved the new episode over the reloaded one. Both are kept now, and the list is filled again. That list was filled with the ID of the episode instead of the show. Reloading both rows of such a file at once works too.
+- The Kodi Interface looked up a file with several episodes without asking Kodi for the episode numbers. Kodi leaves out what is not asked for, so no part ever matched: "NOT found in host database" for every update, and *Get Watched State* for a show, a season or an episode skipped both parts. Only *Get Watched State* for all episodes worked. This explains what bobrap wrote in the Kodi forum. The fixture had not found it because its invented Kodi always sent every field; it now sends only the fields that were asked for, and 1.20.0 fails 13 of its assertions.
+- Tests: `DoubleEpisodeNfo` (new), `KodiInterface` (two parts of a file are updated with their own ID).
+
 ## HDR and a thumbnail for each episode of a file (1.20.0, 2026-12-30, accepted 2026-12-30)
 
 - Ember did not read HDR at all. The type comes from MediaInfo now (`HDR_Format`, `HDR_Format_Compatibility` and `transfer_characteristics`): Dolby Vision, HDR10+, HDR10 or HLG. A video with several gets the best one, as in Kodi. It is saved in the NFO as `hdrtype`, which Kodi reads since version 20, shown as a badge after the resolution and in the meta data, and can be changed in the stream editor. The badges are our own drawings. Asked for by M S G in the Kodi forum.
