@@ -3891,7 +3891,7 @@ Namespace MediaContainers
             Return SaveArtwork(dbElement, artwork, dbElement.ID, "episode", artType,
                                Function(ByRef writeFailed) artwork.ImageOriginal.Save_TVEpisode(dbElement, imageType, writeFailed),
                                Sub() Images.Delete_TVEpisode(dbElement, imageType),
-                               Function() FileUtils.GetFilenameList.TVEpisode(dbElement, imageType))
+                               Function() If(imageType = Enums.ModifierType.EpisodePoster, EpisodeThumbs.GetCandidates(dbElement), FileUtils.GetFilenameList.TVEpisode(dbElement, imageType)))
         End Function
 
         Private Shared Function SaveSeasonArtwork(dbElement As Database.DBElement, artwork As Image, seasonType As Enums.ModifierType,
@@ -5038,6 +5038,18 @@ Namespace MediaContainers
         Public ReadOnly Property LongLanguageSpecified() As Boolean
             Get
                 Return Not String.IsNullOrEmpty(LongLanguage)
+            End Get
+        End Property
+        ''' <summary>
+        ''' The name that Kodi uses, for example "hdr10". Empty for a video without HDR.
+        ''' </summary>
+        <XmlElement("hdrtype")>
+        Public Property HdrType() As String = String.Empty
+
+        <XmlIgnore>
+        Public ReadOnly Property HdrTypeSpecified() As Boolean
+            Get
+                Return Not String.IsNullOrEmpty(HdrType)
             End Get
         End Property
 

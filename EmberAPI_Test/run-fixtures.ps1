@@ -73,6 +73,7 @@ $special = @{
     'TVMetadataParallel'        = @{ Modules = 'scraper.data.omdb,scraper.data.tvdb,scraper.data.trakttv' }
     'TVSeasonMergePreview'      = @{ Library = 'work'; EmptyMedia = $true }
     'TVShowSave'                = @{ Library = 'work'; Runs = @('--regression {library}', '--benchmark {library}') }
+    'VideoHdr'                  = @{ Runs = @('{program} {out}.png') }
     'YouTubeResolver'           = @{ Assembly = 'EmberAPI_Test' }
 }
 

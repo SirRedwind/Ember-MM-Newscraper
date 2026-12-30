@@ -174,7 +174,7 @@ Public Class APIXML
     End Sub
 
     Public Shared Function GetAVImages(ByVal fiAV As MediaContainers.Fileinfo, ByVal fName As String, ByVal isTV As Boolean, ByVal videoSource As String) As Image()
-        Dim iReturn(19) As Image
+        Dim iReturn(20) As Image
         Dim tVideo As MediaContainers.Video = NFO.GetBestVideo(fiAV)
         Dim tAudio As MediaContainers.Audio = NFO.GetBestAudio(fiAV, isTV)
 
@@ -216,6 +216,11 @@ Public Class APIXML
                     Else
                         iReturn(2) = Image.FromFile(FileUtils.Common.ReturnSettingsFile("Images\Defaults", "questionmark.png"))
                     End If
+                End If
+
+                If tVideo.HdrTypeSpecified Then
+                    Dim vhdrFlag As Flag = Flags.FirstOrDefault(Function(f) f.Name = tVideo.HdrType.ToLower AndAlso f.Type = FlagType.VideoHdr)
+                    If vhdrFlag IsNot Nothing Then iReturn(20) = vhdrFlag.Image
                 End If
 
                 If tVideo.MultiViewCountSpecified Then
@@ -600,6 +605,8 @@ Public Class APIXML
                 Return FlagType.VideoChan
             Case "vcodec"
                 Return FlagType.VideoCodec
+            Case "vhdr"
+                Return FlagType.VideoHdr
             Case "vres"
                 Return FlagType.VideoResolution
             Case "vsource"
@@ -620,6 +627,7 @@ Public Class APIXML
         Unknown
         VideoChan
         VideoCodec
+        VideoHdr
         VideoResolution
         VideoSource
     End Enum

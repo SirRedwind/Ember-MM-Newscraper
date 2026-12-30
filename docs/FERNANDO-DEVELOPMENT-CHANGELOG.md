@@ -4,6 +4,16 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## HDR and a thumbnail for each episode of a file (1.20.0, 2026-12-30)
+
+- Ember did not read HDR at all. The type comes from MediaInfo now (`HDR_Format`, `HDR_Format_Compatibility` and `transfer_characteristics`): Dolby Vision, HDR10+, HDR10 or HLG. A video with several gets the best one, as in Kodi. It is saved in the NFO as `hdrtype`, which Kodi reads since version 20, shown as a badge after the resolution and in the meta data, and can be changed in the stream editor. The badges are our own drawings. Asked for by M S G in the Kodi forum.
+- The type is kept in a new column of the two tables of video streams. Older versions of Ember ignore it, the version of the database stays the same. Existing movies and episodes get it with the next scan of their meta data. Ember keeps the answers of MediaInfo on disk, so unchanged files that are in there do not have to be read again.
+- Kodi 22 ignores `name-thumb.jpg` for a file with several episodes and looks for `name-S01E02-thumb.jpg`. Ember saves both now: one for each episode, and the shared one with the picture of the first episode for older versions of Kodi. Before, the last saved episode won. Pointed out by Viper_1st.
+- An existing shared thumbnail is not copied to the episodes, because nobody knows which one it shows. They get their own with the next scrape of the episode images, also if existing images are kept.
+- Renaming a file with several episodes updated the paths of the NFO and the images for one of them only. The others kept the old names in the database until they were reloaded. All are updated now.
+- Kodi versions: the source of Kodi 18.9, 19.5, 20.5 and 21.2 was compared with everything Ember writes and sends. All fields and parameters of the Kodi Interface exist in all of them, all read the shared NFO by episode number and the shared thumbnail, and Kodi 18 and 19 have no `hdrtype` and skip it. Kodi 17 cannot take the description of a movie set. So Kodi 18 is the oldest supported version. Only Kodi 22 has been tested while running.
+- Tests: `VideoHdr` and `EpisodeThumbnails` (new). There is no HDR video in the production library; the tests use generated PQ and HLG videos, and texts of MediaInfo for Dolby Vision and HDR10+.
+
 ## Languages with a region, modules of old versions, marks of double episodes (1.19.4, 2026-12-29, accepted 2026-12-29)
 
 - MediaInfo reports the language as it is written in the file. Newer MKV files can have a region or a script in it, like `en-US`, `pt-BR` or `zh-Hans`. Ember knew only codes of two or three letters: the audio stream had no language and no flag, and such subtitles were left out completely. The part before the hyphen is used now. Reported by M S G in the Kodi forum; a sample file with such codes showed the fault, the file of the report has not been seen.

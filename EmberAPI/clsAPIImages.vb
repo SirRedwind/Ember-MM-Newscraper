@@ -221,7 +221,7 @@ Public Class Images
         If String.IsNullOrEmpty(DBTVEpisode.Filename) Then Return
 
         Try
-            For Each a In FileUtils.GetFilenameList.TVEpisode(DBTVEpisode, ImageType)
+            For Each a In If(ImageType = Enums.ModifierType.EpisodePoster, EpisodeThumbs.GetObsoleteFiles(DBTVEpisode), FileUtils.GetFilenameList.TVEpisode(DBTVEpisode, ImageType))
                 Select Case ImageType
                     Case Enums.ModifierType.EpisodeActorThumbs
                         Dim tmpPath As String = Directory.GetParent(a.Replace("<placeholder>", "dummy")).FullName
@@ -780,7 +780,13 @@ Public Class Images
                 UpdateMSfromImg(_image, intQuality)
             End If
 
-            SaveConfirmedArtworkFiles(FileUtils.GetFilenameList.TVEpisode(tDBElement, tImageType), strReturn, writeFailed)
+            If tImageType = Enums.ModifierType.EpisodePoster Then
+                Dim destinations = EpisodeThumbs.GetDestinations(tDBElement)
+                If destinations.Count = 0 AndAlso EpisodeThumbs.UsesSharedFile(tDBElement) Then strReturn = tDBElement.ImagesContainer.Poster.LocalFilePath
+                SaveConfirmedArtworkFiles(destinations, strReturn, writeFailed)
+            Else
+                SaveConfirmedArtworkFiles(FileUtils.GetFilenameList.TVEpisode(tDBElement, tImageType), strReturn, writeFailed)
+            End If
         Catch ex As Exception
             writeFailed = True
             logger.Error(ex, New StackFrame().GetMethod().Name)
@@ -1547,7 +1553,7 @@ Public Class Images
                         GetPreferredMovieSetPoster(SearchResultsContainer.MainPosters, defImg)
                     End If
                 Case Enums.ContentType.TVEpisode
-                    If String.IsNullOrEmpty(DBElement.ImagesContainer.Poster.LocalFilePath) OrElse Not Master.eSettings.TVEpisodePosterKeepExisting Then
+                    If String.IsNullOrEmpty(DBElement.ImagesContainer.Poster.LocalFilePath) OrElse Not Master.eSettings.TVEpisodePosterKeepExisting OrElse EpisodeThumbs.UsesSharedFile(DBElement) Then
                         GetPreferredTVEpisodePoster(SearchResultsContainer.EpisodePosters, defImg, DBElement.TVEpisode.Season, DBElement.TVEpisode.Episode)
                     End If
                 Case Enums.ContentType.TVSeason
@@ -1693,7 +1699,7 @@ Public Class Images
             'Episode Poster
             If DoEpisodePoster Then
                 Dim defImg As MediaContainers.Image = Nothing
-                If String.IsNullOrEmpty(tDbEpisode.ImagesContainer.Poster.LocalFilePath) OrElse Not Master.eSettings.TVEpisodePosterKeepExisting Then
+                If String.IsNullOrEmpty(tDbEpisode.ImagesContainer.Poster.LocalFilePath) OrElse Not Master.eSettings.TVEpisodePosterKeepExisting OrElse EpisodeThumbs.UsesSharedFile(tDbEpisode) Then
                     GetPreferredTVEpisodePoster(SearchResultsContainer.EpisodePosters, defImg, nEpisodePreferredImagesContainer.Season, nEpisodePreferredImagesContainer.Episode)
                 End If
 

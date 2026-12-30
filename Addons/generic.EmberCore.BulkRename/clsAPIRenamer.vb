@@ -256,7 +256,7 @@ Public Class FileFolderRenamer
         End Try
     End Sub
 
-    Private Shared Sub DoRenameSingle_TVEpisode(ByVal _frename As FileRename, ByRef _tv As Database.DBElement, ByVal BatchMode As Boolean, ByVal ShowError As Boolean, ByVal toDB As Boolean, Optional ByVal sfunction As ShowProgress = Nothing, Optional ByVal iProg As Integer = 0)
+    Private Shared Sub DoRenameSingle_TVEpisode(ByVal _frename As FileRename, ByRef _tv As Database.DBElement, ByVal BatchMode As Boolean, ByVal ShowError As Boolean, ByVal toDB As Boolean, Optional ByVal sfunction As ShowProgress = Nothing, Optional ByVal iProg As Integer = 0, Optional ByVal otherEpisodes As List(Of Database.DBElement) = Nothing)
         Try
             If Not _tv.IsLock AndAlso Not _frename.FileExist Then
                 Dim getError As Boolean = False
@@ -306,7 +306,16 @@ Public Class FileFolderRenamer
                 End If
 
                 If Not getError Then
+                    Dim episodeID = _tv.ID
+                    Dim savesOthers = otherEpisodes Is Nothing
+                    If savesOthers Then otherEpisodes = If(_tv.FilenameIDSpecified, Master.DB.LoadAll_TVEpisodes_ByFileId(_tv.FilenameID, True).Where(Function(f) Not f.ID = episodeID).ToList, New List(Of Database.DBElement))
                     UpdatePaths_TVEpisode(_tv, srcDir, If(directoryMoved, destDir, srcDir), moves)
+
+                    'the other episodes of the file use the same files or have files of their own beside it
+                    For Each otherEpisode In otherEpisodes
+                        UpdatePaths_TVEpisode(otherEpisode, srcDir, If(directoryMoved, destDir, srcDir), moves)
+                        If savesOthers Then Master.DB.Save_TVEpisode(otherEpisode, BatchMode, False, False, False, True)
+                    Next
 
                     If toDB Then
                         Master.DB.Save_TVEpisode(_tv, BatchMode, False, False, False, True)
@@ -1694,13 +1703,8 @@ Public Class FileFolderRenamer
                 EpisodeFile = GetInfo_TVEpisode(tEpisode, _tmpShow.Episodes)
                 Process_TVEpisode(EpisodeFile, folderPatternSeasons, filePatternEpisodes)
                 If EpisodeFile.DoRename Then
-                    DoRenameSingle_TVEpisode(EpisodeFile, tEpisode, BatchMode, ShowError, False)
-
-                    'refresh Filename of Multi-Episode files
-                    Dim lstEpisodes = _tmpShow.Episodes.Where(Function(f) f.FilenameID = tEpisode.FilenameID AndAlso Not f.ID = tEpisode.ID)
-                    For Each nEpisode In lstEpisodes
-                        nEpisode.Filename = tEpisode.Filename
-                    Next
+                    Dim lstEpisodes = _tmpShow.Episodes.Where(Function(f) f.FilenameID = tEpisode.FilenameID AndAlso Not f.ID = tEpisode.ID).ToList
+                    DoRenameSingle_TVEpisode(EpisodeFile, tEpisode, BatchMode, ShowError, False, otherEpisodes:=lstEpisodes)
                 End If
             Next
         End If

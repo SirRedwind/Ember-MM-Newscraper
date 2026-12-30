@@ -1438,6 +1438,7 @@ Public Class NFO
                         If miVideo.WidthSpecified AndAlso miVideo.HeightSpecified Then strOutput.AppendFormat("- {0}{1}", String.Format(Master.eLang.GetString(269, "Size: {0}x{1}"), miVideo.Width, miVideo.Height), Environment.NewLine)
                         If miVideo.AspectSpecified Then strOutput.AppendFormat("- {0}: {1}{2}", Master.eLang.GetString(614, "Aspect Ratio"), miVideo.Aspect, Environment.NewLine)
                         If miVideo.ScantypeSpecified Then strOutput.AppendFormat("- {0}: {1}{2}", Master.eLang.GetString(605, "Scan Type"), miVideo.Scantype, Environment.NewLine)
+                        If miVideo.HdrTypeSpecified Then strOutput.AppendFormat("- {0}: {1}{2}", "HDR", MediaInfo.GetHdrName(miVideo.HdrType), Environment.NewLine)
                         If miVideo.CodecSpecified Then strOutput.AppendFormat("- {0}: {1}{2}", Master.eLang.GetString(604, "Codec"), miVideo.Codec, Environment.NewLine)
                         If miVideo.BitrateSpecified Then strOutput.AppendFormat("- {0}: {1}{2}", "Bitrate", miVideo.Bitrate, Environment.NewLine)
                         If miVideo.DurationSpecified Then strOutput.AppendFormat("- {0}: {1}{2}", Master.eLang.GetString(609, "Duration"), miVideo.Duration, Environment.NewLine)
@@ -1616,6 +1617,7 @@ Public Class NFO
                         fivOut.Codec = miVideo.Codec
                         fivOut.Duration = miVideo.Duration
                         fivOut.Scantype = miVideo.Scantype
+                        fivOut.HdrType = miVideo.HdrType
                         fivOut.Language = miVideo.Language
 
                         'cocotus, 2013/02 Added support for new MediaInfo-fields

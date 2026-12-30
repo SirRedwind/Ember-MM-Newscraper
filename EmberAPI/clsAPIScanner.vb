@@ -796,6 +796,13 @@ Public Class Scanner
             'It's a clone needed to prevent overwriting information of MultiEpisodes
             Dim cEpisode As Database.DBElement = CType(DBTVEpisode.CloneDeep, Database.DBElement)
 
+            'the files that belong to this episode only
+            If recognizedEpisodes.Count > 1 AndAlso Not sEpisode.byDate Then
+                cEpisode.IsPartOfFile = True
+                Dim episodeThumb = EpisodeThumbs.GetPath(cEpisode.Filename, sEpisode.Season, sEpisode.Episode)
+                If File.Exists(episodeThumb) Then cEpisode.ImagesContainer.Poster.LocalFilePath = episodeThumb
+            End If
+
             'Kodi 22 can have saved one NFO for each episode of the file
             If Not cEpisode.NfoPathSpecified AndAlso recognizedEpisodes.Count > 1 AndAlso Not sEpisode.byDate Then
                 Dim episodeNfo = NfoExtras.GetEpisodeNfoPath(cEpisode.Filename, sEpisode.Season, sEpisode.Episode)

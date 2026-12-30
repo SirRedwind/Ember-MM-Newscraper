@@ -543,6 +543,32 @@ Public Class MediaInfo
         End If
     End Function
 
+    ''' <summary>
+    ''' The HDR types with the names that Kodi uses in its NFO files and the names to show
+    ''' </summary>
+    Public Shared ReadOnly HdrTypes As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase) From {
+        {"dolbyvision", "Dolby Vision"}, {"hdr10plus", "HDR10+"}, {"hdr10", "HDR10"}, {"hlg", "HLG"}}
+
+    Public Shared Function GetHdrName(ByVal hdrType As String) As String
+        Dim name As String = Nothing
+        Return If(HdrTypes.TryGetValue(If(hdrType, String.Empty), name), name, If(hdrType, String.Empty))
+    End Function
+    ''' <summary>
+    ''' The HDR type of a video. A video with several, like Dolby Vision with HDR10 as a fallback, gets the best one, as in Kodi.
+    ''' </summary>
+    ''' <param name="format">HDR_Format of MediaInfo, for example "Dolby Vision / SMPTE ST 2086"</param>
+    ''' <param name="compatibility">HDR_Format_Compatibility of MediaInfo, for example "HDR10+ Profile A / HDR10"</param>
+    ''' <param name="transfer">transfer_characteristics of MediaInfo, "PQ" and "HLG" are HDR</param>
+    Public Shared Function GetHdrType(ByVal format As String, ByVal compatibility As String, ByVal transfer As String) As String
+        Dim all = String.Concat(format, " / ", compatibility).ToUpperInvariant
+        If all.Contains("DOLBY VISION") Then Return "dolbyvision"
+        If all.Contains("HDR10+") OrElse all.Contains("2094 APP 4") OrElse all.Contains("2094-40") Then Return "hdr10plus"
+        transfer = If(transfer, String.Empty).ToUpperInvariant
+        If transfer.Contains("HLG") OrElse all.Contains("HLG") Then Return "hlg"
+        If transfer.Contains("PQ") OrElse transfer.Contains("2084") OrElse all.Contains("HDR10") Then Return "hdr10"
+        Return String.Empty
+    End Function
+
     Public Shared Function ConvertVStereoMode(ByVal sFormat As String) As String
         If Not String.IsNullOrEmpty(sFormat) Then
             Dim tFormat As String = String.Empty
@@ -908,6 +934,7 @@ Public Class MediaInfo
 
                     miVideo.Aspect = Get_(StreamKind.Visual, v, "DisplayAspectRatio")
                     miVideo.Scantype = Get_(StreamKind.Visual, v, "ScanType")
+                    miVideo.HdrType = GetHdrType(Get_(StreamKind.Visual, v, "HDR_Format"), Get_(StreamKind.Visual, v, "HDR_Format_Compatibility"), Get_(StreamKind.Visual, v, "transfer_characteristics"))
 
                     vLang = Get_(StreamKind.Visual, v, "Language/String")
                     If Not String.IsNullOrEmpty(vLang) Then
@@ -1048,6 +1075,7 @@ Public Class MediaInfo
                             .Bitrate = GetJSONBitrate(track),
                             .Codec = ConvertVFormat(GetJSONValue(track, "CodecID"), GetJSONValue(track, "Format"), GetJSONValue(track, "Format_Version")),
                             .Duration = GetJSONDuration(track, generalTrack),
+                            .HdrType = GetHdrType(GetJSONValue(track, "HDR_Format"), GetJSONValue(track, "HDR_Format_Compatibility"), GetJSONValue(track, "transfer_characteristics")),
                             .Filesize = generalFileSize,
                             .Height = GetJSONValue(track, "Height"),
                             .MultiViewCount = GetJSONValue(track, "MultiView_Count"),

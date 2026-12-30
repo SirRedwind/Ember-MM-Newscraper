@@ -47,6 +47,8 @@ Public Class dlgFIStreamEditor
             gbVideoStreams.Visible = True
             cbVideoCodec.Items.AddRange((From vCo In APIXML.Flags Where vCo.Type = APIXML.FlagType.VideoCodec AndAlso Not vCo.Name = "defaultscreen" Select vCo.Name).ToArray)
             cbVideoLanguage.Items.AddRange(Localization.Languages.Get_Languages_List.ToArray)
+            cbVideoHdr.Items.Add(String.Empty)
+            cbVideoHdr.Items.AddRange(MediaInfo.HdrTypes.Values.ToArray)
             If Not movie Is Nothing Then
                 cbVideoCodec.Text = movie.StreamDetails.Video(idx).Codec
                 txtVideoAspect.Text = movie.StreamDetails.Video(idx).Aspect.ToString
@@ -65,6 +67,9 @@ Public Class dlgFIStreamEditor
                 cbVideoMultiViewLayout.Text = movie.StreamDetails.Video(idx).MultiViewLayout
                 txtVideoBitrate.Text = movie.StreamDetails.Video(idx).Bitrate.ToString
                 txtVideoStereoMode.Text = movie.StreamDetails.Video(idx).StereoMode
+                Dim hdrName = MediaInfo.GetHdrName(movie.StreamDetails.Video(idx).HdrType)
+                If Not cbVideoHdr.Items.Contains(hdrName) Then cbVideoHdr.Items.Add(hdrName)
+                cbVideoHdr.SelectedItem = hdrName
             End If
         End If
         If stream_type = Master.eLang.GetString(596, "Audio Streams") Then
@@ -105,6 +110,7 @@ Public Class dlgFIStreamEditor
                 stream_v.MultiViewCount = txtVideoMultiViewCount.Text
                 stream_v.MultiViewLayout = cbVideoMultiViewLayout.Text
                 stream_v.StereoMode = txtVideoStereoMode.Text
+                stream_v.HdrType = If(MediaInfo.HdrTypes.FirstOrDefault(Function(f) f.Value = cbVideoHdr.Text).Key, cbVideoHdr.Text)
                 If Not cbVideoLanguage.SelectedItem Is Nothing Then stream_v.LongLanguage = cbVideoLanguage.SelectedItem.ToString
                 If Not cbVideoLanguage.SelectedItem Is Nothing Then stream_v.Language = Localization.Languages.Get_Alpha3_T_By_Name(cbVideoLanguage.SelectedItem.ToString)
                 Return stream_v

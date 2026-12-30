@@ -352,6 +352,7 @@ Namespace FileUtils
                                     lstFiles.AddRange(GetFilenameList.TVEpisode(tDBElement, Enums.ModifierType.EpisodeNFO))
                                     lstFiles.AddRange(NfoExtras.GetEpisodeNfoFiles(tDBElement.Filename))
                                     lstFiles.AddRange(GetFilenameList.TVEpisode(tDBElement, Enums.ModifierType.EpisodePoster))
+                                    lstFiles.AddRange(EpisodeThumbs.GetFiles(tDBElement.Filename))
                                     lstFiles.AddRange(GetFilenameList.TVEpisode(tDBElement, Enums.ModifierType.EpisodeSubtitle))
                                     lstFiles.AddRange(GetFilenameList.TVEpisode(tDBElement, Enums.ModifierType.EpisodeWatchedFile))
                                     lstFiles = lstFiles.Distinct().ToList()  'remove double entries

@@ -774,6 +774,7 @@ Partial Class frmMain
         Me.pbVideoSource = New System.Windows.Forms.PictureBox()
         Me.pbVideoCodec = New System.Windows.Forms.PictureBox()
         Me.pbVideoResolution = New System.Windows.Forms.PictureBox()
+        Me.pbVideoHdr = New System.Windows.Forms.PictureBox()
         Me.pbAudioCodec = New System.Windows.Forms.PictureBox()
         Me.pbAudioChannels = New System.Windows.Forms.PictureBox()
         Me.pbStudio = New System.Windows.Forms.PictureBox()
@@ -1106,6 +1107,7 @@ Partial Class frmMain
         CType(Me.pbVideoSource, System.ComponentModel.ISupportInitialize).BeginInit
         CType(Me.pbVideoCodec, System.ComponentModel.ISupportInitialize).BeginInit
         CType(Me.pbVideoResolution, System.ComponentModel.ISupportInitialize).BeginInit
+        CType(Me.pbVideoHdr, System.ComponentModel.ISupportInitialize).BeginInit
         CType(Me.pbAudioCodec, System.ComponentModel.ISupportInitialize).BeginInit
         CType(Me.pbAudioChannels, System.ComponentModel.ISupportInitialize).BeginInit
         CType(Me.pbStudio, System.ComponentModel.ISupportInitialize).BeginInit
@@ -9263,7 +9265,8 @@ Partial Class frmMain
         'tblInfoIcons
         '
         Me.tblInfoIcons.AutoSize = True
-        Me.tblInfoIcons.ColumnCount = 7
+        Me.tblInfoIcons.ColumnCount = 8
+        Me.tblInfoIcons.ColumnStyles.Add(New System.Windows.Forms.ColumnStyle())
         Me.tblInfoIcons.ColumnStyles.Add(New System.Windows.Forms.ColumnStyle())
         Me.tblInfoIcons.ColumnStyles.Add(New System.Windows.Forms.ColumnStyle())
         Me.tblInfoIcons.ColumnStyles.Add(New System.Windows.Forms.ColumnStyle())
@@ -9272,13 +9275,14 @@ Partial Class frmMain
         Me.tblInfoIcons.ColumnStyles.Add(New System.Windows.Forms.ColumnStyle())
         Me.tblInfoIcons.ColumnStyles.Add(New System.Windows.Forms.ColumnStyle())
         Me.tblInfoIcons.Controls.Add(Me.tblSubtitleLang, 1, 2)
-        Me.tblInfoIcons.Controls.Add(Me.tblAudioLang, 4, 2)
+        Me.tblInfoIcons.Controls.Add(Me.tblAudioLang, 5, 2)
         Me.tblInfoIcons.Controls.Add(Me.pbVideoSource, 1, 1)
         Me.tblInfoIcons.Controls.Add(Me.pbVideoCodec, 2, 1)
         Me.tblInfoIcons.Controls.Add(Me.pbVideoResolution, 3, 1)
-        Me.tblInfoIcons.Controls.Add(Me.pbAudioCodec, 4, 1)
-        Me.tblInfoIcons.Controls.Add(Me.pbAudioChannels, 5, 1)
-        Me.tblInfoIcons.Controls.Add(Me.pbStudio, 6, 1)
+        Me.tblInfoIcons.Controls.Add(Me.pbVideoHdr, 4, 1)
+        Me.tblInfoIcons.Controls.Add(Me.pbAudioCodec, 5, 1)
+        Me.tblInfoIcons.Controls.Add(Me.pbAudioChannels, 6, 1)
+        Me.tblInfoIcons.Controls.Add(Me.pbStudio, 7, 1)
         Me.tblInfoIcons.Controls.Add(Me.lblStudio, 1, 0)
         Me.tblInfoIcons.Controls.Add(Me.pbVideoChannels, 0, 1)
         Me.tblInfoIcons.Dock = System.Windows.Forms.DockStyle.Fill
@@ -9296,7 +9300,7 @@ Partial Class frmMain
         '
         Me.tblSubtitleLang.AutoSize = True
         Me.tblSubtitleLang.ColumnCount = 7
-        Me.tblInfoIcons.SetColumnSpan(Me.tblSubtitleLang, 3)
+        Me.tblInfoIcons.SetColumnSpan(Me.tblSubtitleLang, 4)
         Me.tblSubtitleLang.ColumnStyles.Add(New System.Windows.Forms.ColumnStyle())
         Me.tblSubtitleLang.ColumnStyles.Add(New System.Windows.Forms.ColumnStyle())
         Me.tblSubtitleLang.ColumnStyles.Add(New System.Windows.Forms.ColumnStyle())
@@ -9508,6 +9512,18 @@ Partial Class frmMain
         Me.pbVideoCodec.TabIndex = 36
         Me.pbVideoCodec.TabStop = False
         '
+        'pbVideoHdr
+        '
+        Me.pbVideoHdr.BackColor = System.Drawing.Color.Transparent
+        Me.pbVideoHdr.Location = New System.Drawing.Point(320, 20)
+        Me.pbVideoHdr.Margin = New System.Windows.Forms.Padding(0)
+        Me.pbVideoHdr.Name = "pbVideoHdr"
+        Me.pbVideoHdr.Size = New System.Drawing.Size(80, 40)
+        Me.pbVideoHdr.SizeMode = System.Windows.Forms.PictureBoxSizeMode.CenterImage
+        Me.pbVideoHdr.TabIndex = 37
+        Me.pbVideoHdr.TabStop = False
+        Me.pbVideoHdr.Visible = False
+        '
         'pbVideoResolution
         '
         Me.pbVideoResolution.BackColor = System.Drawing.Color.Transparent
@@ -9556,7 +9572,7 @@ Partial Class frmMain
         '
         Me.lblStudio.Anchor = System.Windows.Forms.AnchorStyles.Right
         Me.lblStudio.AutoSize = True
-        Me.tblInfoIcons.SetColumnSpan(Me.lblStudio, 6)
+        Me.tblInfoIcons.SetColumnSpan(Me.lblStudio, 7)
         Me.lblStudio.Location = New System.Drawing.Point(511, 3)
         Me.lblStudio.Name = "lblStudio"
         Me.lblStudio.Size = New System.Drawing.Size(46, 13)
@@ -10537,6 +10553,7 @@ Partial Class frmMain
         CType(Me.pbVideoSource, System.ComponentModel.ISupportInitialize).EndInit
         CType(Me.pbVideoCodec, System.ComponentModel.ISupportInitialize).EndInit
         CType(Me.pbVideoResolution, System.ComponentModel.ISupportInitialize).EndInit
+        CType(Me.pbVideoHdr, System.ComponentModel.ISupportInitialize).EndInit
         CType(Me.pbAudioCodec, System.ComponentModel.ISupportInitialize).EndInit
         CType(Me.pbAudioChannels, System.ComponentModel.ISupportInitialize).EndInit
         CType(Me.pbStudio, System.ComponentModel.ISupportInitialize).EndInit
@@ -11303,6 +11320,7 @@ Partial Class frmMain
     Friend WithEvents mnuMainToolsRewriteContentTVShowNFO As ToolStripMenuItem
     Friend WithEvents mnuMainToolsRewriteContentTVShowEpisodeNFOs As ToolStripMenuItem
     Friend WithEvents pbVideoChannels As PictureBox
+    Friend WithEvents pbVideoHdr As PictureBox
     Friend WithEvents ToolStripSeparator1 As ToolStripSeparator
     Friend WithEvents mnuMainHelpBugTracker As ToolStripMenuItem
     Friend WithEvents mnuMainFileProfile As ToolStripMenuItem

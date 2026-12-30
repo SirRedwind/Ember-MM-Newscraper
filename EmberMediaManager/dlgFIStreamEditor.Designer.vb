@@ -26,6 +26,8 @@ Partial Class dlgFIStreamEditor
         Me.btnOK = New System.Windows.Forms.Button()
         Me.btnCancel = New System.Windows.Forms.Button()
         Me.gbVideoStreams = New System.Windows.Forms.GroupBox()
+        Me.cbVideoHdr = New System.Windows.Forms.ComboBox()
+        Me.lblVideoHdr = New System.Windows.Forms.Label()
         Me.txtVideoStereoMode = New System.Windows.Forms.TextBox()
         Me.lblVideoStereoMode = New System.Windows.Forms.Label()
         Me.cbVideoMultiViewLayout = New System.Windows.Forms.ComboBox()
@@ -79,7 +81,7 @@ Partial Class dlgFIStreamEditor
         Me.tlpButtons.ColumnStyles.Add(New System.Windows.Forms.ColumnStyle(System.Windows.Forms.SizeType.Percent, 50.0!))
         Me.tlpButtons.Controls.Add(Me.btnOK, 0, 0)
         Me.tlpButtons.Controls.Add(Me.btnCancel, 1, 0)
-        Me.tlpButtons.Location = New System.Drawing.Point(178, 336)
+        Me.tlpButtons.Location = New System.Drawing.Point(178, 362)
         Me.tlpButtons.Name = "tlpButtons"
         Me.tlpButtons.RowCount = 1
         Me.tlpButtons.RowStyles.Add(New System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Percent, 50.0!))
@@ -109,6 +111,8 @@ Partial Class dlgFIStreamEditor
         '
         'gbVideoStreams
         '
+        Me.gbVideoStreams.Controls.Add(Me.cbVideoHdr)
+        Me.gbVideoStreams.Controls.Add(Me.lblVideoHdr)
         Me.gbVideoStreams.Controls.Add(Me.txtVideoStereoMode)
         Me.gbVideoStreams.Controls.Add(Me.lblVideoStereoMode)
         Me.gbVideoStreams.Controls.Add(Me.cbVideoMultiViewLayout)
@@ -134,11 +138,31 @@ Partial Class dlgFIStreamEditor
         Me.gbVideoStreams.Font = New System.Drawing.Font("Segoe UI", 8.25!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(238, Byte))
         Me.gbVideoStreams.Location = New System.Drawing.Point(3, 3)
         Me.gbVideoStreams.Name = "gbVideoStreams"
-        Me.gbVideoStreams.Size = New System.Drawing.Size(314, 312)
+        Me.gbVideoStreams.Size = New System.Drawing.Size(314, 338)
         Me.gbVideoStreams.TabIndex = 0
         Me.gbVideoStreams.TabStop = False
         Me.gbVideoStreams.Text = "Video Streams"
         Me.gbVideoStreams.Visible = False
+        '
+        'cbVideoHdr
+        '
+        Me.cbVideoHdr.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList
+        Me.cbVideoHdr.Font = New System.Drawing.Font("Segoe UI", 8.25!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(238, Byte))
+        Me.cbVideoHdr.FormattingEnabled = True
+        Me.cbVideoHdr.Location = New System.Drawing.Point(150, 304)
+        Me.cbVideoHdr.Name = "cbVideoHdr"
+        Me.cbVideoHdr.Size = New System.Drawing.Size(158, 21)
+        Me.cbVideoHdr.TabIndex = 24
+        '
+        'lblVideoHdr
+        '
+        Me.lblVideoHdr.Font = New System.Drawing.Font("Segoe UI", 8.25!, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, CType(238, Byte))
+        Me.lblVideoHdr.Location = New System.Drawing.Point(6, 307)
+        Me.lblVideoHdr.Name = "lblVideoHdr"
+        Me.lblVideoHdr.Size = New System.Drawing.Size(138, 13)
+        Me.lblVideoHdr.TabIndex = 23
+        Me.lblVideoHdr.Text = "HDR"
+        Me.lblVideoHdr.TextAlign = System.Drawing.ContentAlignment.MiddleRight
         '
         'txtVideoStereoMode
         '
@@ -529,7 +553,7 @@ Partial Class dlgFIStreamEditor
         Me.pnlStreamEditor.Controls.Add(Me.gbAudioStreams)
         Me.pnlStreamEditor.Location = New System.Drawing.Point(3, 3)
         Me.pnlStreamEditor.Name = "pnlStreamEditor"
-        Me.pnlStreamEditor.Size = New System.Drawing.Size(321, 322)
+        Me.pnlStreamEditor.Size = New System.Drawing.Size(321, 348)
         Me.pnlStreamEditor.TabIndex = 1
         '
         'dlgFIStreamEditor
@@ -538,7 +562,7 @@ Partial Class dlgFIStreamEditor
         Me.AutoScaleDimensions = New System.Drawing.SizeF(96.0!, 96.0!)
         Me.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Dpi
         Me.CancelButton = Me.btnCancel
-        Me.ClientSize = New System.Drawing.Size(332, 368)
+        Me.ClientSize = New System.Drawing.Size(332, 394)
         Me.Controls.Add(Me.pnlStreamEditor)
         Me.Controls.Add(Me.tlpButtons)
         Me.Font = New System.Drawing.Font("Segoe UI", 8.25!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(0, Byte))
@@ -598,6 +622,8 @@ Partial Class dlgFIStreamEditor
     Friend WithEvents cbVideoMultiViewLayout As System.Windows.Forms.ComboBox
     Friend WithEvents txtVideoStereoMode As System.Windows.Forms.TextBox
     Friend WithEvents lblVideoStereoMode As System.Windows.Forms.Label
+    Friend WithEvents cbVideoHdr As System.Windows.Forms.ComboBox
+    Friend WithEvents lblVideoHdr As System.Windows.Forms.Label
     Friend WithEvents chkSubtitleForced As System.Windows.Forms.CheckBox
     Friend WithEvents txtSubtitlePath As System.Windows.Forms.TextBox
     Friend WithEvents txtSubtitleType As System.Windows.Forms.TextBox

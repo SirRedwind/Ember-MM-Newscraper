@@ -1245,6 +1245,20 @@ Public Class Database
     End Sub
 
     ''' <summary>
+    ''' Adds the HDR type of the videos. Older versions of Ember ignore the column, so the version of the database stays the same.
+    ''' </summary>
+    Private Sub AddColumn_VideoHdrType()
+        Using command As SQLiteCommand = _myvideosDBConn.CreateCommand()
+            For Each table In {"MoviesVStreams", "TVVStreams"}
+                command.CommandText = String.Format("SELECT COUNT(*) FROM pragma_table_info('{0}') WHERE name='Video_HdrType';", table)
+                If CLng(command.ExecuteScalar()) > 0 Then Continue For
+                command.CommandText = String.Format("ALTER TABLE {0} ADD COLUMN Video_HdrType TEXT;", table)
+                command.ExecuteNonQuery()
+            Next
+        End Using
+    End Sub
+
+    ''' <summary>
     ''' Creates the connection to the MediaDB database
     ''' </summary>
     ''' <returns><c>True</c> if the database needed to be created (is new), <c>False</c> otherwise</returns>
@@ -1360,6 +1374,11 @@ Public Class Database
                 AddColumn_MovieSourceOriginalTitle()
             Catch ex As SQLiteException
                 logger.Error(ex, "[Database] The original title option of the movie sources could not be added")
+            End Try
+            Try
+                AddColumn_VideoHdrType()
+            Catch ex As SQLiteException
+                logger.Error(ex, "[Database] The HDR type of the videos could not be added")
             End Try
             Try
                 RepairEpisodeTrigger()
@@ -2646,6 +2665,7 @@ Public Class Database
                     If Not DBNull.Value.Equals(SQLreader("Video_FileSize")) Then video.Filesize = Convert.ToInt64(SQLreader("Video_FileSize"))
                     If Not DBNull.Value.Equals(SQLreader("Video_MultiViewLayout")) Then video.MultiViewLayout = SQLreader("Video_MultiViewLayout").ToString
                     If Not DBNull.Value.Equals(SQLreader("Video_StereoMode")) Then video.StereoMode = SQLreader("Video_StereoMode").ToString
+                    If Not DBNull.Value.Equals(SQLreader("Video_HdrType")) Then video.HdrType = SQLreader("Video_HdrType").ToString
                     _movieDB.Movie.FileInfo.StreamDetails.Video.Add(video)
                 End While
             End Using
@@ -3089,6 +3109,7 @@ Public Class Database
                     If Not DBNull.Value.Equals(SQLreader("Video_FileSize")) Then video.Filesize = Convert.ToInt64(SQLreader("Video_FileSize"))
                     If Not DBNull.Value.Equals(SQLreader("Video_MultiViewLayout")) Then video.MultiViewLayout = SQLreader("Video_MultiViewLayout").ToString
                     If Not DBNull.Value.Equals(SQLreader("Video_StereoMode")) Then video.StereoMode = SQLreader("Video_StereoMode").ToString
+                    If Not DBNull.Value.Equals(SQLreader("Video_HdrType")) Then video.HdrType = SQLreader("Video_HdrType").ToString
                     _TVDB.TVEpisode.FileInfo.StreamDetails.Video.Add(video)
                 End While
             End Using
@@ -3982,7 +4003,7 @@ Public Class Database
                     SsqlCommand_MoviesVStreams.CommandText = String.Concat("INSERT OR REPLACE INTO MoviesVStreams (",
                        "MovieID, StreamID, Video_Width,Video_Height,Video_Codec,Video_Duration, Video_ScanType, Video_AspectDisplayRatio, ",
                        "Video_Language, Video_LongLanguage, Video_Bitrate, Video_MultiViewCount, Video_FileSize, Video_MultiViewLayout, ",
-                       "Video_StereoMode) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);")
+                       "Video_StereoMode, Video_HdrType) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);")
 
                     Dim parVideo_MovieID As SQLiteParameter = SsqlCommand_MoviesVStreams.Parameters.Add("parVideo_MovieID", DbType.Int64, 0, "MovieID")
                     Dim parVideo_StreamID As SQLiteParameter = SsqlCommand_MoviesVStreams.Parameters.Add("parVideo_StreamID", DbType.Int64, 0, "StreamID")
@@ -3999,6 +4020,7 @@ Public Class Database
                     Dim parVideo_FileSize As SQLiteParameter = SsqlCommand_MoviesVStreams.Parameters.Add("parVideo_FileSize", DbType.Int64, 0, "Video_FileSize")
                     Dim parVideo_MultiViewLayout As SQLiteParameter = SsqlCommand_MoviesVStreams.Parameters.Add("parVideo_MultiViewLayout", DbType.String, 0, "Video_MultiViewLayout")
                     Dim parVideo_StereoMode As SQLiteParameter = SsqlCommand_MoviesVStreams.Parameters.Add("parVideo_StereoMode", DbType.String, 0, "Video_StereoMode")
+                    Dim parVideo_HdrType As SQLiteParameter = SsqlCommand_MoviesVStreams.Parameters.Add("parVideo_HdrType", DbType.String, 0, "Video_HdrType")
 
                     For i As Integer = 0 To dbElement.Movie.FileInfo.StreamDetails.Video.Count - 1
                         parVideo_MovieID.Value = dbElement.ID
@@ -4016,6 +4038,7 @@ Public Class Database
                         parVideo_MultiViewLayout.Value = dbElement.Movie.FileInfo.StreamDetails.Video(i).MultiViewLayout
                         parVideo_FileSize.Value = dbElement.Movie.FileInfo.StreamDetails.Video(i).Filesize
                         parVideo_StereoMode.Value = dbElement.Movie.FileInfo.StreamDetails.Video(i).StereoMode
+                        parVideo_HdrType.Value = dbElement.Movie.FileInfo.StreamDetails.Video(i).HdrType
 
                         SsqlCommand_MoviesVStreams.ExecuteNonQuery()
                     Next
@@ -4637,7 +4660,7 @@ Public Class Database
                     sqlCommand_TVVStreams.CommandText = String.Concat("INSERT OR REPLACE INTO TVVStreams (",
                        "TVEpID, StreamID, Video_Width, Video_Height, Video_Codec, Video_Duration, Video_ScanType, Video_AspectDisplayRatio,",
                        "Video_Language, Video_LongLanguage, Video_Bitrate, Video_MultiViewCount, Video_FileSize, Video_MultiViewLayout, ",
-                       "Video_StereoMode) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);")
+                       "Video_StereoMode, Video_HdrType) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);")
 
                     Dim parVideo_EpID As SQLiteParameter = sqlCommand_TVVStreams.Parameters.Add("parVideo_EpID", DbType.Int64, 0, "TVEpID")
                     Dim parVideo_StreamID As SQLiteParameter = sqlCommand_TVVStreams.Parameters.Add("parVideo_StreamID", DbType.Int64, 0, "StreamID")
@@ -4654,6 +4677,7 @@ Public Class Database
                     Dim parVideo_FileSize As SQLiteParameter = sqlCommand_TVVStreams.Parameters.Add("parVideo_FileSize", DbType.Int64, 0, "Video_FileSize")
                     Dim parVideo_MultiViewLayout As SQLiteParameter = sqlCommand_TVVStreams.Parameters.Add("parVideo_MultiViewLayout", DbType.String, 0, "Video_MultiViewLayout")
                     Dim parVideo_StereoMode As SQLiteParameter = sqlCommand_TVVStreams.Parameters.Add("parVideo_StereoMode", DbType.String, 0, "Video_StereoMode")
+                    Dim parVideo_HdrType As SQLiteParameter = sqlCommand_TVVStreams.Parameters.Add("parVideo_HdrType", DbType.String, 0, "Video_HdrType")
 
                     For i As Integer = 0 To dbElement.TVEpisode.FileInfo.StreamDetails.Video.Count - 1
                         parVideo_EpID.Value = dbElement.ID
@@ -4671,6 +4695,7 @@ Public Class Database
                         parVideo_MultiViewLayout.Value = dbElement.TVEpisode.FileInfo.StreamDetails.Video(i).MultiViewLayout
                         parVideo_FileSize.Value = dbElement.TVEpisode.FileInfo.StreamDetails.Video(i).Filesize
                         parVideo_StereoMode.Value = dbElement.TVEpisode.FileInfo.StreamDetails.Video(i).StereoMode
+                        parVideo_HdrType.Value = dbElement.TVEpisode.FileInfo.StreamDetails.Video(i).HdrType
 
                         sqlCommand_TVVStreams.ExecuteNonQuery()
                     Next
@@ -6588,6 +6613,10 @@ Public Class Database
         Public Property IsMarkCustom4() As Boolean = False
 
         Public Property IsOnline() As Boolean = False
+        ''' <summary>
+        ''' Set for a new episode whose file has more episodes that are not in the database yet
+        ''' </summary>
+        Public Property IsPartOfFile() As Boolean = False
 
         Public Property IsSingle() As Boolean = False
 

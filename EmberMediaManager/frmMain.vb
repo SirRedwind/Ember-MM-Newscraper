@@ -11778,6 +11778,7 @@ Public Class frmMain
         pbVideoChannels.Image = Nothing
         pbVideoSource.Image = Nothing
         pbVideoCodec.Image = Nothing
+        pbVideoHdr.Image = Nothing
         pbAudioCodec.Image = Nothing
         pbVideoResolution.Image = Nothing
         pbAudioChannels.Image = Nothing
@@ -13428,6 +13429,8 @@ Public Class frmMain
         pbSubtitleLang5.Image = images(17)
         pbSubtitleLang6.Image = images(18)
         pbVideoChannels.Image = images(19)
+        pbVideoHdr.Image = images(20)
+        pbVideoHdr.Visible = pbVideoHdr.Image IsNot Nothing
 
         ToolTips.SetToolTip(pbAudioLang0, If(pbAudioLang0.Image IsNot Nothing, pbAudioLang0.Image.Tag.ToString, String.Empty))
         ToolTips.SetToolTip(pbAudioLang1, If(pbAudioLang1.Image IsNot Nothing, pbAudioLang1.Image.Tag.ToString, String.Empty))
@@ -13564,8 +13567,8 @@ Public Class frmMain
         'Metadata Flags
         If Master.eSettings.MovieScraperMetaDataScan Then
             InfoScreen_SetAVImages(APIXML.GetAVImages(currMovie.Movie.FileInfo, currMovie.Filename, False, currMovie.Movie.VideoSource))
-            pnlInfoIcons.Width = pbVideoChannels.Width + pbVideoSource.Width + pbVideoCodec.Width + pbVideoResolution.Width + pbAudioCodec.Width + pbAudioChannels.Width + pbStudio.Width + 6
-            pbStudio.Left = pbVideoChannels.Width + pbVideoSource.Width + pbVideoCodec.Width + pbVideoResolution.Width + pbAudioCodec.Width + pbAudioChannels.Width + 5
+            pnlInfoIcons.Width = pbVideoChannels.Width + pbVideoSource.Width + pbVideoCodec.Width + pbVideoResolution.Width + If(pbVideoHdr.Image Is Nothing, 0, pbVideoHdr.Width) + pbAudioCodec.Width + pbAudioChannels.Width + pbStudio.Width + 6
+            pbStudio.Left = pbVideoChannels.Width + pbVideoSource.Width + pbVideoCodec.Width + pbVideoResolution.Width + If(pbVideoHdr.Image Is Nothing, 0, pbVideoHdr.Width) + pbAudioCodec.Width + pbAudioChannels.Width + 5
         Else
             pnlInfoIcons.Width = pbStudio.Width + 1
             pbStudio.Left = 0
@@ -13763,8 +13766,8 @@ Public Class frmMain
         'Metadata Flags
         If Master.eSettings.TVScraperMetaDataScan AndAlso Not String.IsNullOrEmpty(currTV.Filename) Then
             InfoScreen_SetAVImages(APIXML.GetAVImages(currTV.TVEpisode.FileInfo, currTV.Filename, True, currTV.TVEpisode.VideoSource))
-            pnlInfoIcons.Width = pbVideoChannels.Width + pbVideoSource.Width + pbVideoCodec.Width + pbVideoResolution.Width + pbAudioCodec.Width + pbAudioChannels.Width + pbStudio.Width + 6
-            pbStudio.Left = pbVideoChannels.Width + pbVideoSource.Width + pbVideoCodec.Width + pbVideoResolution.Width + pbAudioCodec.Width + pbAudioChannels.Width + 5
+            pnlInfoIcons.Width = pbVideoChannels.Width + pbVideoSource.Width + pbVideoCodec.Width + pbVideoResolution.Width + If(pbVideoHdr.Image Is Nothing, 0, pbVideoHdr.Width) + pbAudioCodec.Width + pbAudioChannels.Width + pbStudio.Width + 6
+            pbStudio.Left = pbVideoChannels.Width + pbVideoSource.Width + pbVideoCodec.Width + pbVideoResolution.Width + If(pbVideoHdr.Image Is Nothing, 0, pbVideoHdr.Width) + pbAudioCodec.Width + pbAudioChannels.Width + 5
         Else
             pnlInfoIcons.Width = pbStudio.Width + 1
             pbStudio.Left = 0

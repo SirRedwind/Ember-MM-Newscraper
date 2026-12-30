@@ -119,6 +119,7 @@ Public Class dlgFileInfo
             i.SubItems.Add(Master.eLang.GetString(1156, "MultiView Count"))
             i.SubItems.Add(Master.eLang.GetString(1157, "MultiView Layout"))
             i.SubItems.Add(Master.eLang.GetString(1286, "StereoMode"))
+            i.SubItems.Add("HDR")
             g.Items.Add(i)
             lvStreams.Items.Add(i)
 
@@ -141,6 +142,7 @@ Public Class dlgFileInfo
                     i.SubItems.Add(v.MultiViewCount.ToString)
                     i.SubItems.Add(v.MultiViewLayout)
                     i.SubItems.Add(v.StereoMode)
+                    i.SubItems.Add(MediaInfo.GetHdrName(v.HdrType))
                     g.Items.Add(i)
                     lvStreams.Items.Add(i)
                 End If

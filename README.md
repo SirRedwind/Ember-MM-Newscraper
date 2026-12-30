@@ -6,6 +6,10 @@
 
 **[Download the Windows x64 or x86 portable pre-release](https://github.com/SirRedwind/Ember-MM-Newscraper/releases/tag/v1.19.4-sirredwind.1)** — version 1.19.4, requiring .NET Framework 4.8. The release page includes a separate application ZIP and SHA-256 checksum for each architecture, release notes and corresponding source information. See [all releases](https://github.com/SirRedwind/Ember-MM-Newscraper/releases) for the release history and [GitHub Discussions](https://github.com/SirRedwind/Ember-MM-Newscraper/discussions) for development updates and user feedback.
 
+## Supported Kodi versions
+
+**Kodi 18 (Leia) and newer.** The NFO files, the artwork and the Kodi Interface are tested with Kodi 22 and were compared with the source code of Kodi 18 to 21. Some things need a newer version (HDR and the thumbnail for each episode come with Ember 1.20.0): Kodi shows the HDR type from version 20 on, and uses its own NFO and thumbnail for each episode of a file with several episodes from version 22 on. Older versions use the shared files, which Ember still writes.
+
 ## About this project
 
 Ember Media Manager has served movie and television collectors for many years. This fork aims to keep the classic 1.x application useful, reliable and compatible with today's media libraries and online metadata providers.
