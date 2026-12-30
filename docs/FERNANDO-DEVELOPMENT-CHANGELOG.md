@@ -4,7 +4,7 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
-## Languages with a region, modules of old versions, marks of double episodes (1.19.4, 2026-12-29)
+## Languages with a region, modules of old versions, marks of double episodes (1.19.4, 2026-12-29, accepted 2026-12-29)
 
 - MediaInfo reports the language as it is written in the file. Newer MKV files can have a region or a script in it, like `en-US`, `pt-BR` or `zh-Hans`. Ember knew only codes of two or three letters: the audio stream had no language and no flag, and such subtitles were left out completely. The part before the hyphen is used now. Reported by M S G in the Kodi forum; a sample file with such codes showed the fault, the file of the report has not been seen.
 - Unpacking a new version over an old one leaves the old Tag Manager module behind, and Ember reported it as faulty. It is ignored now, like the retired trailer modules, and so are the old Extractor and Notifications modules. Their settings are kept. Reported by M S G.
