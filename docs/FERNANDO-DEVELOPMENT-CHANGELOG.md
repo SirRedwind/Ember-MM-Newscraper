@@ -4,7 +4,7 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
-## HDR and a thumbnail for each episode of a file (1.20.0, 2026-12-30)
+## HDR and a thumbnail for each episode of a file (1.20.0, 2026-12-30, accepted 2026-12-30)
 
 - Ember did not read HDR at all. The type comes from MediaInfo now (`HDR_Format`, `HDR_Format_Compatibility` and `transfer_characteristics`): Dolby Vision, HDR10+, HDR10 or HLG. A video with several gets the best one, as in Kodi. It is saved in the NFO as `hdrtype`, which Kodi reads since version 20, shown as a badge after the resolution and in the meta data, and can be changed in the stream editor. The badges are our own drawings. Asked for by M S G in the Kodi forum.
 - The type is kept in a new column of the two tables of video streams. Older versions of Ember ignore it, the version of the database stays the same. Existing movies and episodes get it with the next scan of their meta data. Ember keeps the answers of MediaInfo on disk, so unchanged files that are in there do not have to be read again.
