@@ -1182,7 +1182,11 @@ Namespace Kodi
 
             If kTVEpisodes IsNot Nothing Then
                 If kTVEpisodes.episodes IsNot Nothing Then
-                    If kTVEpisodes.episodes.Count = 1 Then
+                    If kTVEpisodes.episodes.Count = 1 AndAlso IsOtherPart(tDBElement, kTVEpisodes.episodes(0).season, kTVEpisodes.episodes(0).episode) Then
+                        logger.Warn(String.Format("[APIKodi] [{0}] SearchTVEpisode: ""{1}"" | Kodi only has another episode of this file", _currenthost.Label, tDBElement.Filename))
+                        _isAbsent = True
+                        Return Nothing
+                    ElseIf kTVEpisodes.episodes.Count = 1 Then
                         logger.Trace(String.Format("[APIKodi] [{0}] SearchTVEpisode: ""{1}"" | OK, found in host database! [ID:{2}]", _currenthost.Label, tDBElement.Filename, kTVEpisodes.episodes.Item(0).episodeid))
                         Return kTVEpisodes.episodes.Item(0)
                     ElseIf kTVEpisodes.episodes.Count > 1 Then
@@ -1213,6 +1217,22 @@ Namespace Kodi
                 logger.Error(String.Format("[APIKodi] [{0}] SearchTVEpisode: ""{1}"" | No connection to Host!", _currenthost.Label, tDBElement.Filename))
                 Return Nothing
             End If
+        End Function
+
+        ''' <summary>
+        ''' The other episodes of the same video file in the database of Ember
+        ''' </summary>
+        Private Shared Function GetOtherParts(ByVal dbElement As Database.DBElement) As IEnumerable(Of Database.DBElement)
+            If Not dbElement.FilenameIDSpecified Then Return Enumerable.Empty(Of Database.DBElement)
+            Return Master.DB.LoadAll_TVEpisodes_ByFileId(dbElement.FilenameID, False).Where(Function(f) Not f.ID = dbElement.ID)
+        End Function
+
+        ''' <summary>
+        ''' True if the numbers of Kodi do not belong to this episode, but to another one of the same video file
+        ''' </summary>
+        Private Shared Function IsOtherPart(ByVal dbElement As Database.DBElement, ByVal season As Integer, ByVal episode As Integer) As Boolean
+            If dbElement.TVEpisode.Season = season AndAlso dbElement.TVEpisode.Episode = episode Then Return False
+            Return GetOtherParts(dbElement).Any(Function(f) f.TVEpisode.Season = season AndAlso f.TVEpisode.Episode = episode)
         End Function
 
         Private Async Function Search_TVSeason(ByVal tDBElement As Database.DBElement) As Task(Of Video.Details.Season)
@@ -2601,6 +2621,12 @@ Namespace Kodi
             End If
 
             Try
+                'a duplicate in Ember: the episode itself is still there, so it stays in Kodi
+                If GetOtherParts(mDBElement).Any(Function(f) f.TVEpisode.Season = mDBElement.TVEpisode.Season AndAlso f.TVEpisode.Episode = mDBElement.TVEpisode.Episode) Then
+                    logger.Trace(String.Format("[APIKodi] [{0}] [Remove_TVEpisode]: ""{1}"" | Ember still has this episode, nothing to remove", _currenthost.Label, mDBElement.TVEpisode.Title))
+                    Return True
+                End If
+
                 logger.Trace(String.Format("[APIKodi] [{0}] [Remove_TVEpisode]: ""{1}"" | Start removing process...", _currenthost.Label, mDBElement.TVEpisode.Title))
 
                 'search TV Episode ID in Kodi DB

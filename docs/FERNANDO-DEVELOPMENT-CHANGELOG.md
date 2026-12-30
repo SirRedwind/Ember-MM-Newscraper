@@ -4,6 +4,12 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Files with several episodes: only one part in Kodi (1.20.2, 2026-12-30)
+
+- When Kodi had only one episode of a file with several, every other episode of that file was taken for it, and its details were written over the wrong one. Such an episode counts as missing now: Kodi scans the folder, and each part gets its own details.
+- *Reload* of a file whose episodes had the same number (see 1.20.1) removed the duplicate in Ember and, if wanted, also the correct episode in Kodi. An episode that Ember still has is not removed from Kodi any more.
+- 1.20.1 was a test build and is replaced by this version. Tests: `KodiInterface`.
+
 ## Files with several episodes: numbers, Reload and Kodi (1.20.1, 2026-12-30)
 
 - An NFO that only has the details of one episode was used for all episodes of the file, with its number too, so the list showed the same episode twice. It is only used for its own episode now. The others are treated like episodes without an NFO: new ones are scraped by the number in the file name.

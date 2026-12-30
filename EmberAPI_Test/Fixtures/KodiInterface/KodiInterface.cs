@@ -54,6 +54,7 @@ static class KodiInterface
         public int FailingEpisode, Delay, ClosesAfter = -1; // number of answers until this Kodi is closed
 
         public JArray Episodes;
+        public JObject FoundByScan;
 
         public FakeKodi()
         {
@@ -129,6 +130,7 @@ static class KodiInterface
                     var folder = (string)p["directory"];
                     return Folders.ContainsKey(folder) ? new JObject { ["files"] = new JArray(Folders[folder].Select(n => new JObject { ["file"] = folder + n + "/", ["label"] = n, ["filetype"] = "directory" })) } : null;
                 case "VideoLibrary.Scan":
+                    if (FoundByScan != null) { Episodes.Add(FoundByScan); FoundByScan = null; }
                     if (Scanning && !Stale) { Scanning = false; Stopped++; } else if (ScanStarts) Scanning = true;
                     return "OK";
                 default: return "OK";
@@ -586,6 +588,19 @@ static class KodiInterface
             Check(Update(host, "UpdateInfo_TVEpisode", Master.DB.Load_TVEpisode(part.ID, true)), "part " + part.TVEpisode.Episode + " of a double episode is updated in Kodi");
             Check((int?)kodi.Last("VideoLibrary.SetEpisodeDetails")?["episodeid"] == 10 + part.TVEpisode.Episode && kodi.Count("VideoLibrary.Scan") == 0, "part " + part.TVEpisode.Episode + " is found at once, with its own ID");
         }
+        // Kodi lost the first part: the second one does not get its details, Kodi is asked to scan and has both again.
+        var firstPart = stored(3, 0, twoParts + ".mkv"); var secondPart = stored(4, 0, twoParts + ".mkv");
+        kodi.Episodes = new JArray(secondPart); kodi.FoundByScan = firstPart; kodi.Clear();
+        Check(Update(host, "UpdateInfo_TVEpisode", Master.DB.Load_TVEpisode(parts[0].ID, true)), "a part that Kodi lost is updated after a scan");
+        Check((int?)kodi.Last("VideoLibrary.SetEpisodeDetails")?["episodeid"] == 13 && kodi.Count("VideoLibrary.Scan") == 1 && kodi.Count("SetEpisodeDetails") == 1, "and not written over the other part");
+        kodi.Episodes = new JArray(secondPart); kodi.FoundByScan = null; kodi.Clear();
+        Check(!Update(host, "UpdateInfo_TVEpisode", Master.DB.Load_TVEpisode(parts[0].ID, true)) && kodi.Count("SetEpisodeDetails") == 0, "without it nothing is written");
+        Check(Update(host, "UpdateInfo_TVEpisode", Master.DB.Load_TVEpisode(parts[1].ID, true)) && (int?)kodi.Last("VideoLibrary.SetEpisodeDetails")?["episodeid"] == 14, "the part that Kodi has is updated");
+        // A duplicate is removed in Ember: the episode stays in Kodi. A part that is really gone is removed, only that one.
+        kodi.Episodes = new JArray(stored(3, 0, twoParts + ".mkv"), stored(4, 0, twoParts + ".mkv")); kodi.Clear();
+        var duplicate = Master.DB.Load_TVEpisode(parts[0].ID, true); duplicate.ID = 999999;
+        Check(Update(host, "Remove_TVEpisode", duplicate) && kodi.Count("RemoveEpisode") == 0, "a duplicate of Ember is not removed from Kodi");
+        Check(Update(host, "Remove_TVEpisode", Master.DB.Load_TVEpisode(parts[0].ID, true)) && kodi.Count("RemoveEpisode") == 1 && (int)kodi.Last("VideoLibrary.RemoveEpisode")["episodeid"] == 13, "a removed part is removed from Kodi, only that one");
         Master.eSettings.TVUseFrodo = Master.eSettings.TVEpisodeNFOFrodo = true;
         // The marks of one show, season or episode: also for both parts of a double episode, in the database, the NFO files and the list.
         foreach (var kind in new[] { Enums.ContentType.TVShow, Enums.ContentType.TVSeason, Enums.ContentType.TVEpisode })
