@@ -32,7 +32,7 @@ static class TVShowSave
 
     static string IsolatedDirectory()
     {
-        return Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "runs", Guid.NewGuid().ToString("N"))).FullName;
+        return Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "runs", Guid.NewGuid().ToString("N").Replace('d', 'x'))).FullName;
     }
 
     static long PrepareCopy(string source, string profile, string media)

@@ -2237,6 +2237,8 @@ Public Class NFO
                 Dim fAttWritable As Boolean = True
 
                 For Each a In FileUtils.GetFilenameList.MovieSet(tDBElement, Enums.ModifierType.MainNFO)
+                    'a new movie set has no folder yet
+                    Directory.CreateDirectory(Path.GetDirectoryName(a))
                     'If Not Master.eSettings.GeneralOverwriteNfo Then
                     '    RenameNonConfNfo(a, False)
                     'End If

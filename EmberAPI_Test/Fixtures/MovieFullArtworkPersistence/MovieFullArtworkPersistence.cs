@@ -163,7 +163,7 @@ static class MovieFullArtworkPersistence
     {
         bool baseline = args.Contains("--baseline");
         Check(Environment.Is64BitProcess == args.Contains("--x64"), "requested fixture architecture");
-        string root = Directory.CreateDirectory(Path.Combine(Functions.AppPath(), "runs", Guid.NewGuid().ToString("N"))).FullName;
+        string root = Directory.CreateDirectory(Path.Combine(Functions.AppPath(), "runs", Guid.NewGuid().ToString("N").Replace('d', 'x'))).FullName;
         Master.SettingsPath = Directory.CreateDirectory(Path.Combine(root, "profile")).FullName;
         Master.eSettings = new Settings { MovieUseExpert = true, MovieUseFrodo = false };
         AdvancedSettings.Start();

@@ -225,7 +225,7 @@ static class TVEpisodeFileSave
 
     static void BenchmarkArtwork()
     {
-        string root = Directory.CreateDirectory(Path.Combine(Functions.AppPath(), "runs", Guid.NewGuid().ToString("N"))).FullName;
+        string root = Directory.CreateDirectory(Path.Combine(Functions.AppPath(), "runs", Guid.NewGuid().ToString("N").Replace('d', 'x'))).FullName;
         string source = Path.Combine(root, "poster.bmp");
         using (var bitmap = new Bitmap(320, 240)) bitmap.Save(source, ImageFormat.Bmp);
         var paths = Enumerable.Range(0, 219).Select(i => Path.Combine(root, "artwork-" + i + ".bmp")).ToArray();
@@ -406,7 +406,7 @@ static class TVEpisodeFileSave
             BenchmarkArtwork();
             return;
         }
-        string root = Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "runs", Guid.NewGuid().ToString("N"))).FullName;
+        string root = Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "runs", Guid.NewGuid().ToString("N").Replace('d', 'x'))).FullName;
         Master.SettingsPath = Directory.CreateDirectory(Path.Combine(root, "profile")).FullName;
         string media = Directory.CreateDirectory(Path.Combine(root, "media")).FullName;
         Master.eSettings = new Settings

@@ -280,7 +280,7 @@ static class ScrapeCancel
         new Thread(() => Serve(listener)) { IsBackground = true }.Start();
         // Windows does not limit connections to this computer. Use its limit for websites to see that Ember raises it.
         ServicePointManager.FindServicePoint(new Uri(site)).ConnectionLimit = 2;
-        root = Directory.CreateDirectory(Path.Combine(Functions.AppPath(), "runs", Guid.NewGuid().ToString("N"))).FullName;
+        root = Directory.CreateDirectory(Path.Combine(Functions.AppPath(), "runs", Guid.NewGuid().ToString("N").Replace('d', 'x'))).FullName;
         Master.SettingsPath = Directory.CreateDirectory(Path.Combine(root, "profile")).FullName;
         Master.eSettings = new Settings();
         foreach (var p in typeof(Settings).GetProperties().Where(p => p.PropertyType == typeof(bool) && p.CanWrite && (p.Name.StartsWith("TV") || p.Name.StartsWith("Movie")) && p.Name.EndsWith("Frodo")))

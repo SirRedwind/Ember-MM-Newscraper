@@ -39,7 +39,7 @@ static class TVArtwork
         ThreadPool.SetMinThreads(8, 8);
         picker = Assembly.LoadFrom(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Ember Media Manager.exe"))
             .GetType("Ember_Media_Manager.dlgImgSelect", true);
-        cache = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "run-" + Guid.NewGuid().ToString("N"));
+        cache = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "run-" + Guid.NewGuid().ToString("N").Replace('d', 'x'));
         Directory.CreateDirectory(cache);
         log = new NLog.Targets.MemoryTarget("fixture");
         var configuration = new NLog.Config.LoggingConfiguration();

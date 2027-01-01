@@ -4,6 +4,14 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
+## Movie set folder and language list (1.20.3, 2027-01-01)
+
+- The NFO of a movie set was not saved if its folder did not exist yet ("Could not find a part of the path"). Ember creates the folder now. Reported by M S G.
+- *Settings > General > Interface Language* listed a file for developers that shows the number of each text instead of the text ("Unknown (db-DB)"). It is not offered anymore, and an Ember that uses it shows English again. Reported by derCubeNutzer.
+- Language files of older versions have another format. Ember offered them as well, but they had no effect. They are left out now, and the settings name them. A file with a very short name or a missing folder "Translations" does not stop the start of Ember anymore.
+- Tests: `LanguageFiles` (new). Random folder names of the tests cannot contain "cd5" anymore, which Ember takes for a part of a split movie.
+- Known, for later: the part number of a split movie ("cd1", "part2") is searched in the whole path and not only in the file name. A file in such a folder is scanned each time and not taken from the MediaInfo cache.
+
 ## Files with several episodes: only one part in Kodi (1.20.2, 2026-12-30, accepted 2026-12-30)
 
 - When Kodi had only one episode of a file with several, every other episode of that file was taken for it, and its details were written over the wrong one. Such an episode counts as missing now: Kodi scans the folder, and each part gets its own details.

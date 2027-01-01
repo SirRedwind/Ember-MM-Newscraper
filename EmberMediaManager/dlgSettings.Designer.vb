@@ -57,6 +57,7 @@ Partial Class dlgSettings
         Me.cbGeneralTheme = New System.Windows.Forms.ComboBox()
         Me.lblGeneralntLang = New System.Windows.Forms.Label()
         Me.cbGeneralLanguage = New System.Windows.Forms.ComboBox()
+        Me.lblGeneralLanguageFiles = New System.Windows.Forms.Label()
         Me.gbFileSystemCleanFiles = New System.Windows.Forms.GroupBox()
         Me.tcFileSystemCleaner = New System.Windows.Forms.TabControl()
         Me.tpFileSystemCleanerStandard = New System.Windows.Forms.TabPage()
@@ -2499,6 +2500,15 @@ Partial Class dlgSettings
         Me.lblGeneralntLang.TabIndex = 0
         Me.lblGeneralntLang.Text = "Interface Language:"
         '
+        'lblGeneralLanguageFiles
+        '
+        Me.lblGeneralLanguageFiles.AutoSize = True
+        Me.lblGeneralLanguageFiles.Font = New System.Drawing.Font("Segoe UI", 8.25!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(0, Byte))
+        Me.lblGeneralLanguageFiles.Margin = New System.Windows.Forms.Padding(3, 3, 3, 6)
+        Me.lblGeneralLanguageFiles.MaximumSize = New System.Drawing.Size(226, 0)
+        Me.lblGeneralLanguageFiles.Name = "lblGeneralLanguageFiles"
+        Me.lblGeneralLanguageFiles.Visible = False
+        '
         'cbGeneralLanguage
         '
         Me.cbGeneralLanguage.Anchor = System.Windows.Forms.AnchorStyles.Left
@@ -4808,14 +4818,16 @@ Partial Class dlgSettings
         Me.tblGeneralInterface.ColumnStyles.Add(New System.Windows.Forms.ColumnStyle())
         Me.tblGeneralInterface.Controls.Add(Me.lblGeneralntLang, 0, 0)
         Me.tblGeneralInterface.Controls.Add(Me.cbGeneralLanguage, 0, 1)
-        Me.tblGeneralInterface.Controls.Add(Me.lblGeneralTheme, 0, 2)
-        Me.tblGeneralInterface.Controls.Add(Me.cbGeneralTheme, 0, 3)
-        Me.tblGeneralInterface.Controls.Add(Me.txtThemeHints, 0, 4)
+        Me.tblGeneralInterface.Controls.Add(Me.lblGeneralLanguageFiles, 0, 2)
+        Me.tblGeneralInterface.Controls.Add(Me.lblGeneralTheme, 0, 3)
+        Me.tblGeneralInterface.Controls.Add(Me.cbGeneralTheme, 0, 4)
+        Me.tblGeneralInterface.Controls.Add(Me.txtThemeHints, 0, 5)
         Me.tblGeneralInterface.Dock = System.Windows.Forms.DockStyle.Fill
         Me.tblGeneralInterface.Location = New System.Drawing.Point(3, 18)
         Me.tblGeneralInterface.Name = "tblGeneralInterface"
-        Me.tblGeneralInterface.RowCount = 6
+        Me.tblGeneralInterface.RowCount = 7
         Me.tblGeneralInterface.RowStyles.Add(New System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 20.0!))
+        Me.tblGeneralInterface.RowStyles.Add(New System.Windows.Forms.RowStyle())
         Me.tblGeneralInterface.RowStyles.Add(New System.Windows.Forms.RowStyle())
         Me.tblGeneralInterface.RowStyles.Add(New System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 20.0!))
         Me.tblGeneralInterface.RowStyles.Add(New System.Windows.Forms.RowStyle())
@@ -25061,6 +25073,7 @@ End Sub
     Friend WithEvents chkGeneralDisplayGenresText As System.Windows.Forms.CheckBox
     Friend WithEvents lblGeneralntLang As System.Windows.Forms.Label
     Friend WithEvents cbGeneralLanguage As System.Windows.Forms.ComboBox
+    Friend WithEvents lblGeneralLanguageFiles As System.Windows.Forms.Label
     Friend WithEvents cbGeneralTheme As System.Windows.Forms.ComboBox
     Friend WithEvents ToolTips As System.Windows.Forms.ToolTip
     Friend WithEvents pnlTVSources As System.Windows.Forms.Panel

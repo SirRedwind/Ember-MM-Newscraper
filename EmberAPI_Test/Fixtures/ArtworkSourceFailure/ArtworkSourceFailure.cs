@@ -403,7 +403,7 @@ static class ArtworkSourceFailure
     {
         report = args.Contains("--report");
         Check(Environment.Is64BitProcess == args.Contains("--x64"), "requested fixture architecture");
-        root = Directory.CreateDirectory(Path.Combine(Functions.AppPath(), "runs", Guid.NewGuid().ToString("N").Substring(0, 8))).FullName;
+        root = Directory.CreateDirectory(Path.Combine(Functions.AppPath(), "runs", Guid.NewGuid().ToString("N").Replace('d', 'x').Substring(0, 8))).FullName;
         Master.SettingsPath = Folder("profile");
         var s = Master.eSettings = new Settings { MovieUseFrodo = false, MovieUseExpert = true, MovieSetUseExpert = true, TVUseFrodo = false, TVUseExpert = true };
         foreach (string type in new[] { "Banner", "CharacterArt", "ClearArt", "ClearLogo", "DiscArt", "Fanart", "Keyart", "Landscape", "Poster" })

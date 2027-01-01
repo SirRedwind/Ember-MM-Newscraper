@@ -181,7 +181,7 @@ static class ExtrafanartFilesTest
     static int Main(string[] args)
     {
         if (Environment.Is64BitProcess != args.Contains("--x64")) return 2;
-        root = Directory.CreateDirectory(Path.Combine(Functions.AppPath(), "runs", Guid.NewGuid().ToString("N"))).FullName;
+        root = Directory.CreateDirectory(Path.Combine(Functions.AppPath(), "runs", Guid.NewGuid().ToString("N").Replace('d', 'x'))).FullName;
         Master.SettingsPath = Directory.CreateDirectory(Path.Combine(root, "profile")).FullName;
         Master.eSettings = new Settings { MovieUseFrodo = true, MovieExtrafanartsFrodo = true, TVUseFrodo = true, TVShowExtrafanartsFrodo = true };
         Master.eSettings.FileSystemValidExts.AddRange(new[] { ".mkv", ".ifo" });

@@ -28,20 +28,43 @@ Public Class clsXmlTranslations
 
     Shared _Logger As Logger = LogManager.GetCurrentClassLogger()
 
+    Private Const DefaultLanguage As String = "en-US"
+    Private Const NumbersLanguage As String = "db-DB"
+
 #End Region 'Fields
 
 #Region "Properties"
 
     Public ReadOnly Property Translations As List(Of TranslationProperty) = New List(Of TranslationProperty)
 
+    ''' <summary>
+    ''' The names of the files that do not contain texts in the current format
+    ''' </summary>
+    Public ReadOnly Property UnreadableFiles As List(Of String) = New List(Of String)
+
 #End Region 'Properties
 
 #Region "Constructors"
 
     Public Sub New()
-        For Each file In Directory.GetFiles(Path.Combine(Directory.GetParent(Reflection.Assembly.GetCallingAssembly().Location).FullName, "Translations"))
-            Translations.Add(New TranslationProperty(New FileInfo(file)))
-        Next
+        Me.New(Path.Combine(Path.GetDirectoryName(GetType(clsXmlTranslations).Assembly.Location), "Translations"))
+    End Sub
+
+    Friend Sub New(ByVal folder As String)
+        If Directory.Exists(folder) Then
+            For Each file In Directory.GetFiles(folder, "*.xml")
+                'shows the number of each text, only useful for developers
+                If Path.GetFileNameWithoutExtension(file).Equals(NumbersLanguage, StringComparison.OrdinalIgnoreCase) Then Continue For
+                Dim translation = New TranslationProperty(New FileInfo(file))
+                If translation.Strings.Count > 0 Then
+                    Translations.Add(translation)
+                Else
+                    UnreadableFiles.Add(Path.GetFileName(file))
+                End If
+            Next
+        End If
+        'the English texts are also part of the program
+        If Not Translations.Any(Function(f) f.Language = DefaultLanguage) Then Translations.Insert(0, New TranslationProperty(DefaultLanguage))
     End Sub
 
 #End Region 'Constructors
@@ -130,27 +153,33 @@ Public Class clsXmlTranslations
 
         Public Sub New(ByVal file As FileInfo)
             If Not file.Exists Then Return
-            Language = Path.GetFileNameWithoutExtension(file.Name)
-            Dim language_alpha2 = Path.GetFileNameWithoutExtension(file.Name).Substring(0, 2)
-            Dim country_alpha2 = Path.GetFileNameWithoutExtension(file.Name).Substring(3, 2)
-            If language_alpha2 IsNot Nothing AndAlso country_alpha2 IsNot Nothing Then
-                Dim language_shortName = Localization.Languages.Get_Name_By_Alpha2(language_alpha2)
-                Dim country_shortName = Localization.Countries.Get_Name_By_Alpha2(country_alpha2)
-                If language_shortName IsNot Nothing AndAlso country_shortName IsNot Nothing Then
-                    Description = String.Format("{0} ({1}) ({2})", language_shortName, country_shortName, Path.GetFileNameWithoutExtension(file.Name))
-                Else
-                    Description = String.Format("{0} ({1})", "Unknown", Path.GetFileNameWithoutExtension(file.Name))
-                End If
-            Else
-                Description = "Unknown"
-            End If
+            SetLanguage(Path.GetFileNameWithoutExtension(file.Name))
             Try
-                Dim objStreamReader = New StreamReader(file.FullName)
-                Strings = CType(New XmlSerializer(GetType(TranslationProperty)).Deserialize(objStreamReader), TranslationProperty).Strings
-                objStreamReader.Close()
+                Using objStreamReader = New StreamReader(file.FullName)
+                    Strings = CType(New XmlSerializer(GetType(TranslationProperty)).Deserialize(objStreamReader), TranslationProperty).Strings
+                End Using
             Catch ex As Exception
-                _Logger.Error(ex, New StackFrame().GetMethod().Name)
+                _Logger.Warn("The language file ""{0}"" could not be read: {1}", file.Name, ex.GetBaseException.Message)
             End Try
+        End Sub
+
+        Friend Sub New(ByVal language As String)
+            SetLanguage(language)
+        End Sub
+
+        Private Sub SetLanguage(ByVal name As String)
+            Language = name
+            Dim language_shortName As String = Nothing
+            Dim country_shortName As String = Nothing
+            If name.Length = 5 Then
+                language_shortName = Localization.Languages.Get_Name_By_Alpha2(name.Substring(0, 2))
+                country_shortName = Localization.Countries.Get_Name_By_Alpha2(name.Substring(3, 2))
+            End If
+            If language_shortName IsNot Nothing AndAlso country_shortName IsNot Nothing Then
+                Description = String.Format("{0} ({1}) ({2})", language_shortName, country_shortName, name)
+            Else
+                Description = String.Format("{0} ({1})", "Unknown", name)
+            End If
         End Sub
 
 #End Region 'Constructors

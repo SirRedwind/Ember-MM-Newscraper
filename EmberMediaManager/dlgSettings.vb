@@ -4094,6 +4094,11 @@ Public Class dlgSettings
     Private Sub LoadIntLangs()
         cbGeneralLanguage.Items.Clear()
         cbGeneralLanguage.Items.AddRange(Master.eLang.Translations.Select(Function(f) f.Description).ToArray)
+        Dim unreadable = Master.eLang.UnreadableFiles
+        lblGeneralLanguageFiles.Visible = unreadable.Count > 0
+        If unreadable.Count > 0 Then
+            lblGeneralLanguageFiles.Text = String.Format(Master.eLang.GetString(1501, "These files in the folder ""Translations"" cannot be used: {0}. Language files of older versions do not work anymore."), String.Concat(String.Join(", ", unreadable.Take(3)), If(unreadable.Count > 3, ", ...", String.Empty)))
+        End If
     End Sub
 
     Private Sub LoadLanguages()

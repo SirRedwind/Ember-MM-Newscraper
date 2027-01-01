@@ -146,7 +146,7 @@ static class EmberOnlyChanges
 
     static int Main()
     {
-        string root = Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "runs", Guid.NewGuid().ToString("N"))).FullName;
+        string root = Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "runs", Guid.NewGuid().ToString("N").Replace('d', 'x'))).FullName;
         Master.SettingsPath = Directory.CreateDirectory(Path.Combine(root, "profile")).FullName;
         Master.eSettings = new Settings { TVUseFrodo = true, TVShowNFOFrodo = true, TVEpisodeNFOFrodo = true, TVSeasonPosterFrodo = true, MovieUseFrodo = true, MovieNFOFrodo = true };
         APIXML.ScraperLanguages.Languages.Add(new clsXMLScraperLanguages.LanguageProperty { Name = "Test", Abbreviation = "de-DE" });

@@ -111,7 +111,7 @@ static class MediaInfoPersistentCache
     static void Regression(string sample, bool baseline, bool x64)
     {
         Check(Environment.Is64BitProcess == x64, "requested fixture architecture");
-        string root = Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "runs", Guid.NewGuid().ToString("N"))).FullName;
+        string root = Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "runs", Guid.NewGuid().ToString("N").Replace('d', 'x'))).FullName;
         string profile = Directory.CreateDirectory(Path.Combine(root, "profile")).FullName;
         string media = Path.Combine(root, "episode.mkv");
         File.Copy(sample, media);

@@ -79,7 +79,7 @@ static class MediaInfoReuse
 
     static void Regression(string sample)
     {
-        var folder = Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "runs", Guid.NewGuid().ToString("N"))).FullName;
+        var folder = Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "runs", Guid.NewGuid().ToString("N").Replace('d', 'x'))).FullName;
         var path = Path.Combine(folder, "episode.mkv");
         File.Copy(sample, path);
         var item = Episode(path);

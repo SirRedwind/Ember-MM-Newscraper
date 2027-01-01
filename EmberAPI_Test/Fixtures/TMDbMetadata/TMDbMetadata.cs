@@ -417,7 +417,7 @@ static class TMDbMetadata
     static void VerifySeasonParentSave(ref Database.DBElement season)
     {
         Master.SettingsPath = Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "SeasonParentFixture",
-            Guid.NewGuid().ToString("N"))).FullName;
+            Guid.NewGuid().ToString("N").Replace('d', 'x'))).FullName;
         Master.DB.Connect_MyVideos();
         try
         {
@@ -730,7 +730,7 @@ static class TMDbMetadata
     {
         // Run beside the app, shipped DB schema, translations and SQLite libraries.
         string app = AppDomain.CurrentDomain.BaseDirectory;
-        Master.SettingsPath = Directory.CreateDirectory(Path.Combine(app, "InteractiveFixture", Guid.NewGuid().ToString("N"))).FullName;
+        Master.SettingsPath = Directory.CreateDirectory(Path.Combine(app, "InteractiveFixture", Guid.NewGuid().ToString("N").Replace('d', 'x'))).FullName;
         Master.eSettings.TVImagesDisplayImageSelect = previewOnly;
         Master.eSettings.TVShowScraperMergePreview = previewOnly;
         Functions.CreateDefaultOptions();

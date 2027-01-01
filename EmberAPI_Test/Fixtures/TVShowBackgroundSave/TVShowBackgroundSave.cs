@@ -137,7 +137,7 @@ static class TVShowBackgroundSave
             Environment.Exit(1);
         };
         Check(Environment.Is64BitProcess == args.Contains("--x64"), "requested fixture architecture");
-        string root = Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "runs", Guid.NewGuid().ToString("N"))).FullName;
+        string root = Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "runs", Guid.NewGuid().ToString("N").Replace('d', 'x'))).FullName;
         Master.SettingsPath = Directory.CreateDirectory(Path.Combine(root, "profile")).FullName;
         string media = Directory.CreateDirectory(Path.Combine(root, "media")).FullName;
         Master.eSettings = new Settings { TVUseFrodo = true, TVShowNFOFrodo = true };
