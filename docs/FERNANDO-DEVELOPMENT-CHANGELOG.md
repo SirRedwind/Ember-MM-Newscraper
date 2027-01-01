@@ -4,7 +4,7 @@ This document is a technical handover for the `fernando-development` branch. It 
 
 The committed history covered here begins at `75ee9986d86c08b32e116a79c54b6d829c8abd3a`.
 
-## Movie set folder and language list (1.20.3, 2027-01-01)
+## Movie set folder and language list (1.20.3, 2027-01-01, accepted 2027-01-01)
 
 - The NFO of a movie set was not saved if its folder did not exist yet ("Could not find a part of the path"). Ember creates the folder now. Reported by M S G.
 - *Settings > General > Interface Language* listed a file for developers that shows the number of each text instead of the text ("Unknown (db-DB)"). It is not offered anymore, and an Ember that uses it shows English again. Reported by derCubeNutzer.
